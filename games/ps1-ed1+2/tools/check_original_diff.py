@@ -390,8 +390,17 @@ def scan(name):
                 why, detail = r
                 defects.append((label, (s, e), why, detail))
         changed_spans = touched
+        # 겹침 판정 = 「lo < e 이고 hi > s 인 구간이 있나」. 전수 곱(수십만 × 수천)이 빌드 한 번에
+        # 35초를 먹어 — lo 로 정렬 + hi 의 접두 최댓값 + 이분 탐색으로 같은 답을 낸다(11-27, 결과 불변).
+        import bisect
+        from itertools import accumulate
+
+        _cs = sorted(changed_spans)
+        _los = [lo for lo, _hi in _cs]
+        _pmax = list(accumulate((hi for _lo, hi in _cs), max))
         for s, e in orig_spans:
-            if any(not (e <= lo or s >= hi) for lo, hi in changed_spans):
+            _k = bisect.bisect_left(_los, e)  # lo < e 인 구간 수
+            if _k and _pmax[_k - 1] > s:
                 continue  # 우리가 손댄 span — 위에서 이미 봤다
             if build[s:e] == orig[s:e]:
                 try:

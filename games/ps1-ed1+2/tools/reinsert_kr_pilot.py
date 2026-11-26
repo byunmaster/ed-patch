@@ -3917,7 +3917,7 @@ def scene_list(scenes=None):
     return names
 
 
-def iter_candidates(scenes=None):
+def _iter_candidates_raw(scenes=None):
     """전 씬을 돌며 `(씬, eid, JP raw, 재조립 후보, 번역 항목)` 을 낸다 — **검출기 공용 순회**.
 
     검출기마다 `_scn_layout` → `scn_jp/*.json` → `load_translations` → `build_candidate`
@@ -3948,6 +3948,67 @@ def iter_candidates(scenes=None):
                     continue
                 if cand is not None:
                     yield name, eid, raw[eid], cand, t
+
+
+def _cand_cache_key():
+    """후보 캐시의 입력 지문 — 결과에 영향을 줄 수 있는 것 전부(소스·정본·파생·공용 조판·원본·환경)."""
+    h = hashlib.sha1()
+    here = os.path.dirname(os.path.abspath(__file__))
+    game = os.path.dirname(here)
+    repo = os.path.dirname(os.path.dirname(game))
+    skip = {"build", "dist", "review", "__pycache__", ".git"}
+    roots = [game, os.path.join(repo, "shared")]
+    for root in roots:
+        for dp, dns, fns in os.walk(root):
+            dns[:] = sorted(d for d in dns if d not in skip and d != "tests" and d != "docs")
+            for fn in sorted(fns):
+                if fn.endswith((".py", ".json", ".tsv", ".txt")):
+                    fp = os.path.join(dp, fn)
+                    h.update(os.path.relpath(fp, repo).encode())
+                    with open(fp, "rb") as f:
+                        h.update(hashlib.sha1(f.read()).digest())
+    st = os.stat(SRC)  # 원본 이미지 — 크기·mtime(250MB 라 내용 해시는 안 한다)
+    h.update(f"{SRC}|{st.st_size}|{st.st_mtime_ns}".encode())
+    for k in sorted(os.environ):
+        if k.startswith("ED_") and k != "ED_CAND_CACHE":
+            h.update(f"{k}={os.environ[k]}".encode())
+    h.update(sys.version.encode())
+    return h.hexdigest()
+
+
+def iter_candidates(scenes=None):
+    """`_iter_candidates_raw` + **게이트 한정 디스크 캐시**(`ED_CAND_CACHE=<폴더>` 가 있을 때만).
+
+    같은 후보 순회(조판 포함)를 게이트 안 검사기 스무 곳이 각자 다시 만들었다(곳당 10~25초).
+    입력 지문(소스·정본·파생·공용 조판·원본·ED_* 환경)이 같을 때만 재사용한다 — 하나라도
+    바뀌면 지문이 달라져 새로 만든다. 환경변수가 없으면 옛 동작 그대로다.
+    """
+    cdir = os.environ.get("ED_CAND_CACHE")
+    if not cdir:
+        yield from _iter_candidates_raw(scenes)
+        return
+    import pickle
+
+    key = _cand_cache_key()
+    path = os.path.join(cdir, f"cand-{key}.pkl")
+    allc = None
+    if os.path.exists(path):
+        try:
+            with open(path, "rb") as f:
+                allc = pickle.load(f)
+        except Exception:  # noqa: BLE001 — 깨진 캐시는 버리고 새로 만든다
+            allc = None
+    if allc is None:
+        allc = list(_iter_candidates_raw(None))
+        os.makedirs(cdir, exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "wb") as f:
+            pickle.dump(allc, f, protocol=4)
+        os.replace(tmp, path)
+    for item in allc:
+        if scenes and item[0] not in scenes:
+            continue
+        yield item
 
 
 _REV_SYL = None
