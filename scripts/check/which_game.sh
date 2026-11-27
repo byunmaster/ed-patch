@@ -35,6 +35,19 @@ case "${1:-}" in
         #   `games/<타이틀>-re` 를 찾다 못 찾고 **「게이트 없음」으로 넘어가며 ✅ 를 찍는다**
         #   — 초록이 「깨끗하다」가 아니라 **「아무도 안 돌렸다」**가 된다(2026-09-14 실측).
         g="${br#game/}"
+        # 🔴 **기종 브랜치**(`game/md` — 마스터 11-28 「md-ed1, md-ed2 를 md 워커가 통합」):
+        #   `games/md` 는 없고 `games/md-ed1`·`games/md-ed2` 가 있다 → 그 기종의 게임 **전부**.
+        #   ⚠ 이걸 안 하면 아래 루프가 원래 이름으로 떨어져 「그런 게임이 없다」가 되고,
+        #   게이트가 **아무 게임도 안 돌린다**(초록 = 「아무도 안 돌렸다」, 09-14 와 같은 꼴).
+        case "$g" in
+          *-*) ;;
+          *)
+            if [ ! -d "$ROOT/games/$g" ] && ls -d "$ROOT/games/$g"-ed* >/dev/null 2>&1; then
+              for d in "$ROOT/games/$g"-ed*; do basename "$d"; done | say branch
+              exit 0
+            fi
+            ;;
+        esac
         while [ ! -d "$ROOT/games/$g" ]; do
           case "$g" in
             *-*) g="${g%-*}" ;;                # 꼬리를 한 칸씩 벗긴다

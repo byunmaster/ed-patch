@@ -85,7 +85,9 @@ def main():
     hit = [f for f in files if f.startswith(CODE) and not f.startswith(DATA)]
     prose = [f for f in files if f.startswith(PROSE)]
     game = [f for f in files if f.startswith("games/")]
-    own = f"games/{br[len('game/') :]}/"
+    tag = br[len("game/") :]
+    # 기종 브랜치(`game/md` → `games/md-ed1/`·`games/md-ed2/`, 마스터 11-28)는 그 기종 게임이 전부 자기 것
+    own = (f"games/{tag}/",) if "-" in tag else (f"games/{tag}/", f"games/{tag}-ed")
     other = [f for f in game if not f.startswith(own)]
     print(f"  브랜치 {br} — 바뀐 파일 {len(files)} (자기 게임 {len(game) - len(other)})")
     if hit:

@@ -150,6 +150,22 @@ else
   echo "만들었다: $WT  (브랜치 $BR${SUF:+ — game/$GAME 에서 땄다})"
 fi
 
+# 🔴 **기종 트리**(`md` → `games/md-ed1`·`games/md-ed2`, 마스터 11-28 「md 워커가 통합」) —
+#   한 트리에 그 기종 게임이 다 든다. 아래 원본·파생물·허브 연결을 **게임마다** 돈다.
+#   ⚠ 기종 트리의 브랜치는 이 스크립트가 따지 않는다 — 관리자가 main 에서 따서 롬 브랜치 커밋을
+#   가져온 뒤 연다(없으면 빈 main 브랜치가 생겨 롬 작업이 안 보인다).
+PLAT_ROOT="$ROOT"
+[ -d "$WT/games" ] && PLAT_ROOT="$WT"
+if [ -d "$PLAT_ROOT/games/$GAME" ]; then
+  GAMES="$GAME"
+else
+  GAMES=$(cd "$PLAT_ROOT/games" && ls -d "$GAME"-ed* 2>/dev/null || true)
+  [ -n "$GAMES" ] || { echo "  ⚠ games/$GAME · games/$GAME-ed* 가 없다 — 이름을 확인한다"; GAMES="$GAME"; }
+  [ "$GAMES" = "$GAME" ] || echo "  기종 트리 — 게임: $(echo $GAMES)"
+fi
+TREE_GAME="$GAME"
+for GAME in $GAMES; do
+
 # originals — 그 게임이 선언한 것만 건다
 # ⚠ **워크트리 것을 먼저 본다** — 목록은 게임 소유라 게임 브랜치가 갱신한다.
 #   main 것만 보면 게임이 원본을 하나 더 쓰게 됐을 때 조용히 안 걸린다.
@@ -231,6 +247,8 @@ for sub in derived build; do
     echo "  ⚠ 허브에 실물 games/$GAME/work/$sub 가 있다 — 링크하지 않았다(지우고 다시 돌려라)"
   fi
 done
+done   # for GAME in $GAMES
+GAME="$TREE_GAME"
 
 # ⚠ `.venv` 는 워크트리에 안 따라온다 — `check.sh`·`test.sh` 가 `$ROOT/.venv` 를 찾는다.
 #   없으면 스톡 python3 로 떨어져 빌드 한복판에서 죽는다(실측 2026-08-18: 빌드는 직접
