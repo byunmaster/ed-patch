@@ -53,9 +53,14 @@ def game_of(br):
     안 따랐던 것이다. **4-D — 같은 지식이 두 곳에 있으면 갈린다.**
     """
     g = br[len("game/") :]
+    # 기종 브랜치(`game/md` → `md-ed1`·`md-ed2`, 마스터 11-28) — 정본과 같은 규칙
+    if "-" not in g and not os.path.isdir(os.path.join(ROOT, "games", g)):
+        plat = [x for x in game_dirs() if x.startswith(f"{g}-ed")]
+        if plat:
+            return plat
     while "-" in g and not os.path.isdir(os.path.join(ROOT, "games", g)):
         g = g.rsplit("-", 1)[0]
-    return g if os.path.isdir(os.path.join(ROOT, "games", g)) else br[len("game/") :]
+    return [g if os.path.isdir(os.path.join(ROOT, "games", g)) else br[len("game/") :]]
 
 
 class TestWhichGame(unittest.TestCase):
@@ -79,7 +84,7 @@ class TestWhichGame(unittest.TestCase):
         """🔴 둘이 어긋나면 「게이트는 이 게임을 봤는데 근거는 저 게임」이 된다."""
         games, why = run(), run("--why")[0]
         if why == "branch":
-            self.assertEqual(games, [game_of(branch())])
+            self.assertEqual(games, game_of(branch()))
         else:
             self.assertEqual(games, game_dirs())
 
@@ -174,6 +179,12 @@ class TestWorktreeSuffix(unittest.TestCase):
         root = sandbox(self.tmp, "game/ss-ed3-re", ["ss-ed3", "ps1-ed1+2"])
         self.assertEqual(run_in(root, "--why"), ["branch"])
         self.assertEqual(run_in(root), ["ss-ed3"])
+
+    def test_기종_브랜치면_그_기종_게임_전부(self):
+        """`game/md` — `games/md` 는 없고 `md-ed1`·`md-ed2` 가 있다(마스터 11-28 기종 통합)."""
+        root = sandbox(self.tmp, "game/md", ["md-ed1", "md-ed2", "ss-ed3"])
+        self.assertEqual(run_in(root), ["md-ed1", "md-ed2"])
+        self.assertEqual(run_in(root, "--why"), ["branch"])
 
     def test_끝내_못_찾으면_원래_이름을_낸다(self):
         """못 찾은 걸 **숨기지 않는다** — 부르는 쪽(`check.sh`·`test.sh`)이 실패로 친다."""
