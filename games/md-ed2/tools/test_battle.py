@@ -19,7 +19,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common
 
-SRC = common.WORK / "build" / "md-ed2" / "ed2-kr.bin"  # 제품 롬(옛 debug 칸은 11-27 에 걷었다)
+import os as _os
+
+SRC = Path(_os.environ.get("TEST_BATTLE_SRC", str(common.WORK / "build" / "md-ed2" / "ed2-kr.bin")))  # 제품 롬(옛 debug 칸은 11-27 에 걷었다) — 시험 칸 롬을 쓰려면 TEST_BATTLE_SRC
 OUT = common.WORK / "build" / "test-battle" / "ed2-kr (TESTBATTLE).bin"
 ENTRY = 0xB738
 RETURN_TO = 0xB742
