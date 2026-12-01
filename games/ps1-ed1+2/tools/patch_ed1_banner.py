@@ -149,7 +149,7 @@ def cave_span(ed):
     from patch_hang_punct import free_run
 
     n = len(cave_code()) * 4
-    off, _avail = free_run(ed, (0x0BF5DC, 0x0C105C, 0x09AF74, 0x09C9F4), n)  # 조사 훅 고정 자리를 피한다
+    off, _avail = free_run(ed, (0x0BF5DC, 0x0C105C, 0x09AF74, 0x09C9F4, 0x0C8FD4), n)  # 조사 훅 고정 자리 + 디버그 상태 워드(0x800D87D4, 0 으로 비어 있어 0 런으로 보인다)를 피한다
     return off, n
 
 
