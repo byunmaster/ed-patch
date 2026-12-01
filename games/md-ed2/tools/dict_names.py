@@ -83,8 +83,18 @@ def fit(value: str, width: int, name: str) -> str:
     """사전 값을 폭 `width`B 칸에 맞춘다. 못 맞추면 빌드 실패로 둔다(호출쪽이 알린다)."""
     if _bytes(value) <= width:
         return value
-    # (ED1 은 「의 」를 합성 글자 「의␣」로 접었다 — halfspace 훅 이식 전이라 여기선 바로 띄어쓰기를 뗀다)
-    v = value.replace(" ", "")
+    # 「의 」·「운 」을 합성 글자(「의␣」·「운␣」, `halfspace.COMPOSITES`, 2B — 렌더러 훅이 글자 + 4px 전진으로 그린다, 빌드가 이미 건다)로 접는다 — 띄어쓰기가 살아남는다(마스터 11-29 「마리스카의친서·길모아의무지개… 띄어쓰기」).
+    import halfspace
+
+    v = value
+    for pua, base in halfspace.COMPOSITES:
+        if base + " " in v:
+            v = v.replace(base + " ", pua, 1)
+            if _bytes(v) <= width:
+                return v
+    for pua, base in halfspace.COMPOSITES:
+        v = v.replace(pua, base)
+    v = v.replace(" ", "")
     if _bytes(v) > width:
         raise SystemExit(
             f"{name}: 사전 값 {value!r} 가 칸 {width}B 를 넘는다 — 사전 후보/예외로 올린다"

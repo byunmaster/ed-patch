@@ -537,7 +537,13 @@ def _handler(lay: dict) -> tuple[bytes, dict]:
     _list_code(a, "i", lay, "iptr_tbl", "icnt_tbl", "inpages", "r3", "item")  # 아이템 — 이름 목록에서 고르면 파티 첫 칸 빈 소지품에 하나
     a.lab("giveitem")  # d0 = 목록 번호(0 부터, 아이템 번호 − 1) → 가방(`$FF1B10` 28칸, 0 = 빈 칸 — MD I 과 같은 칸, 돈 `$FF1B2C` 바로 앞)의 빈 칸에 넣는다(꽉 찼으면 마지막 칸을 덮는다)
     # 🔴 예전엔 파티 첫 칸 레코드 +0x1E 의 「소지품 6칸(0xEF = 빈 칸)」에 넣었는데 그 칸은 **주문 슬롯**(+0x1D 부터 7칸 — 주문 얻기 코드 `0x45C6`·`0xA1C2` 가 쓰는 칸)이라 고른 아이템이 주문으로 들어갔다(마스터 11-29 「아이템 선택해도 소지아이템에 추가되지 않고 주문이 추가돼」).
-    a.e("5200")  # addq.b #1,d0 — 아이템 번호
+    # d0 = 줄 번호 → 이름표 번호(`iid_tbl`) → 원판 변환(`0x6F78`)으로 지급 번호 — 원판은 번호 ≥ 100 을 이름표 −22 로 읽는다(`0x6F5E`)
+    a.e("48e70040")  # movem.l a1,-(a7)
+    a.e("43f9" + f"{lay['iid_tbl']:08x}")  # lea iid_tbl,a1
+    a.e("0280000000ff")  # andi.l #$ff,d0
+    a.e("10310000")  # move.b (a1,d0.w),d0
+    a.e("4eb900006f78")  # jsr $6F78.l
+    a.e("4cdf0200")  # movem.l (a7)+,a1
     a.e("41f9" + f"{BAG:08x}")  # lea BAG,a0
     a.e("741b")  # moveq #27,d2
     a.lab("gl")
@@ -636,27 +642,10 @@ def _handler(lay: dict) -> tuple[bytes, dict]:
     # (LEVEL 은 보지 않는다 — LEVEL=0x62 는 「벽통과」 토글이라 전투없음만 켠 때도 듣게 한다. 11-29 emucap: 벽통과 끔 + 전투없음 켬인데 전투가 걸렸다)
     a.e("4a39" + f"{IGN:08x}")  # tst.b IGN
     a.bs("67", "bn")
-    # 몬스터 접촉 전투만 막는다 — 접촉한 물체(a1 = 객체 풀 `$FF1CBC~`)의 종류가 몬스터(0x38~0x3b · 0x3d · 0x3f)이거나 d7 = 0xFF(월드맵 슬라임·접촉 길).
-    # 보스·스토리는 종류 0x3c(고드윈 II) · 0x3e(말 거는 사람) · d7 = 조우 번호(고드윈 II = 0)로 통과. 던전 몬스터(맵 0x19 따위)는 d7 = 조우 번호(0x13)라 d7 만으로는 못 가른다 — 종류로 가른다(11-29 emucap·헤드리스, 복귀 0x674).
-    a.e("0c0700ff")  # cmpi.b #$ff,d7
-    a.bs("67", "bok")
-    a.e("b3fc00ff1cbc")  # cmpa.l #$FF1CBC,a1
-    a.bs("65", "bn")
-    a.e("b3fc00ff1ebc")  # cmpa.l #$FF1EBC,a1
-    a.bs("64", "bn")
-    a.e("0c2900380001")  # cmpi.b #$38,1(a1)
-    a.bs("67", "bok")
-    a.e("0c2900390001")
-    a.bs("67", "bok")
-    a.e("0c29003a0001")
-    a.bs("67", "bok")
-    a.e("0c29003b0001")
-    a.bs("67", "bok")
-    a.e("0c29003d0001")
-    a.bs("67", "bok")
-    a.e("0c29003f0001")
-    a.bs("66", "bn")
-    a.lab("bok")
+    # 몬스터 접촉 전투만 막는다 — d7 = 조우 번호(0 = 스크립트 보스: 고드윈 II). 월드맵 슬라임은 0xFF, 던전 몬스터는 그 맵의 조우 번호(곶 계열 0x13 · 네사의 변토 0x11 …) — 0 이 아니면 막는다.
+    # (처음엔 접촉 물체 종류로 가렸다 — 네사의 변토 몬스터가 종류 0x3c·0x3e 로 고드윈 II·말 거는 사람과 겹쳐 마스터 a7576ce9 에서 전투가 났다. 종류는 믿을 수 없고 d7 가 갈랐다, 11-29 임시 기록 롬 실측.)
+    a.e("4a07")  # tst.b d7
+    a.bs("67", "bn")
     a.e("0c97" + f"{0x10E0:08x}")  # cmpi.l #$10E0,(a7)
     a.bs("66", "bi2")
     a.e("0279ffbf00ff1852")  # andi.w #$FFBF,$FF1852.l
@@ -795,7 +784,16 @@ def apply(rom, cs) -> int:
     for k, pg in enumerate(WARP_PAGES[:1]):  # 한 줄 스크롤 — 창 정의·표는 맨 앞 7줄 하나만 두고 램에서 다시 채운다
         tables[f"tbl_town{k}"] = make_tbl({SUBL[i]: n for i, (n, _d, _s) in enumerate(pg)}, True)
     buf_ = bytes(buf)
-    items = [buf_[ITEM_TBL + ITEM_STRIDE * (i + 1) : ITEM_TBL + ITEM_STRIDE * (i + 1) + 14].strip(b" ") for i in range(ITEM_COUNT)]
+    # 목록 줄 = 이름표 번호(1~136) 중 원판에 이름이 없는 칸(빈 칸 · 「？？…SIN」 더미 · 「ＭＧ…의 책」 자리표시)을 뺀 것 — 마스터 11-29 「빈칸을 고르면 길모아의 별」.
+    # 지급 번호 = 이름표 번호를 원판 변환(`0x6F78`: 번호 ≥ 0x4E 면 +0x16)으로 되돌린 것 — 원판은 아이템 번호 ≥ 100 을 이름표 번호 −22 로 읽는다(`0x6F5E`).
+    rows = []
+    for i in range(1, ITEM_COUNT + 1):
+        nm = buf_[ITEM_TBL + ITEM_STRIDE * i : ITEM_TBL + ITEM_STRIDE * i + 14].strip(b" ")
+        if not nm or nm.startswith((b"\x81\x48", b"\x82\x6c")):
+            continue
+        rows.append(i)
+    items = [buf_[ITEM_TBL + ITEM_STRIDE * i : ITEM_TBL + ITEM_STRIDE * i + 14].strip(b" ") for i in rows]
+    iidx = bytes(rows)
     for k, pg in enumerate(ITEM_PAGES[:1]):
         tables[f"tbl_item{k}"] = make_tbl({SUBL[i]: items[n] for i, n in enumerate(pg)}, True)
     layout_defs = {"dbg": (7, CURSOR, [9, 0, 4, 16, 14, 13, 18], "tbl_dbg")}
@@ -830,7 +828,7 @@ def apply(rom, cs) -> int:
     iptr_tbl = struct.pack(">I", pos["item0"])
     icnt_tbl = bytes([WARP_ROWS])
     # 한 줄 스크롤용 — 라벨 글 전체(항목당 두 칸 20B) · 줄별 램 표 자리(52 + 10×라벨 번호)
-    ilab = b"".join(_wide_label(cs, items[i]) for i in range(ITEM_COUNT))
+    ilab = b"".join(_wide_label(cs, items[i]) for i in range(len(items)))
     wlab = b"".join(_wide_label(cs, n) for n, _d, _s in WARP_PLACES)
     offtab = struct.pack(">7H", *[52 + 10 * SUBL[r] for r in range(WARP_ROWS)])
     import dialog
@@ -844,7 +842,7 @@ def apply(rom, cs) -> int:
     tmpl = bytes(full[0])
     recs = b"".join(bytes(f[i] for i in var) for f in full)
     idx = bytes(var)
-    for name, blob in (("ptr", ptr_tbl), ("cnt", cnt_tbl), ("iptr", iptr_tbl), ("icnt", icnt_tbl), ("rec", recs), ("tmpl", tmpl), ("idx", idx), ("ilab", ilab), ("wlab", wlab), ("offtab", offtab)):
+    for name, blob in (("ptr", ptr_tbl), ("cnt", cnt_tbl), ("iptr", iptr_tbl), ("icnt", icnt_tbl), ("rec", recs), ("tmpl", tmpl), ("idx", idx), ("ilab", ilab), ("iid", iidx), ("wlab", wlab), ("offtab", offtab)):
         blobs[name] = blob
         pos[name] = at
         at += (len(blob) + 1) & ~1
@@ -856,13 +854,14 @@ def apply(rom, cs) -> int:
         "npages": len(WARP_PAGES),
         "iptr_tbl": pos["iptr"],
         "icnt_tbl": pos["icnt"],
-        "inpages": len(ITEM_PAGES),
+        "inpages": -(-len(items) // WARP_ROWS),
+        "iid_tbl": pos["iid"],
         "rec_tbl": pos["rec"],
         "tmpl_tbl": pos["tmpl"],
         "idx_tbl": pos["idx"],
         "nvar": len(var),
         "warp_n": len(WARP_PLACES),
-        "item_n": ITEM_COUNT,
+        "item_n": len(items),
         "warp_lab": pos["wlab"],
         "item_lab": pos["ilab"],
         "warp_tbl": pos["tbl_town0"],

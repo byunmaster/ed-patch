@@ -41,34 +41,43 @@ import josa
 PUA = ""  # 「의␣」 자리표시 — 문안엔 이 글자 하나로 적는다
 BASE = "의"
 SPACE = " "
+# 합성 글자 목록(자리표시, 바탕 글자) — 첫째가 원조 「의␣」, 둘째 「운␣」는 「성스러운 지팡이」(15B → 14B) 용(MD I 과 같다 — MD I 마스터 승인 10-19, MD II 이식 11-29)
+COMPOSITES = ((PUA, BASE), ("\ue0f0", "운"))
+PUA2 = COMPOSITES[1][0]
+PUAS = tuple(p for p, _ in COMPOSITES)
 EXTRA_BYTES = 2  # 4px = 4bpp 2바이트(위 ⚠)
 SITE = 0xB844  # bsr.w $9b32
 DRAW = 0xBAEA
 TRAMP = josa.DEAD_HANDLER + 18
 CODE_OFF = 0x220  # wrap 꼬리 예약 안 오프셋(wordwrap 본체 540B = 0x21C 뒤)
-CODE_LEN = 50
+CODE_LEN = 56
 PRIME = 0x818C  # 이름 꼬리 「′」(원판 글자) — 글리프 잉크가 왼쪽 7px 뿐이고 오른쪽 5px 가 비어 조사가 떠 보였다
 EXTRA_PX = EXTRA_BYTES * 2
 
 
 def plain(s: str) -> str:
     """검사·사전 대조용 — 합성 글자를 보통 글자 + 반각 공백으로 펼친다."""
-    return s.replace(PUA, BASE + SPACE)
+    for pua, base in COMPOSITES:
+        s = s.replace(pua, base + SPACE)
+    return s
 
 
 def ensure_glyph() -> None:
-    hangul.CUSTOM_GLYPHS.setdefault(PUA, hangul.glyph_fill(BASE))
+    for pua, base in COMPOSITES:
+        hangul.CUSTOM_GLYPHS.setdefault(pua, hangul.glyph_fill(base))
 
 
 def chars() -> set[str]:
     ensure_glyph()
-    return {PUA}
+    return set(PUAS)
 
 
 def code(cs) -> bytes:
-    c = int.from_bytes(cs.encode_char(PUA), "big")
+    c1, c2 = (int.from_bytes(cs.encode_char(p), "big") for p in PUAS)
     b = bytearray()
-    b += struct.pack(">HH", 0x0C40, c)  # cmpi.w #CODE,d0
+    b += struct.pack(">HH", 0x0C40, c1)  # cmpi.w #CODE1,d0
+    b += bytes([0x67, 0x12])  # beq.s A (+18)
+    b += struct.pack(">HH", 0x0C40, c2)  # cmpi.w #CODE2,d0
     b += bytes([0x67, 0x0C])  # beq.s A (+12)
     b += struct.pack(">HH", 0x0C40, PRIME)  # cmpi.w #0x818C,d0
     b += bytes([0x67, 0x16])  # beq.s B (+22)
@@ -110,7 +119,7 @@ if __name__ == "__main__":
     if "--asm" in sys.argv:
 
         class _CS:
-            hangul = {PUA: 0}
+            hangul = dict.fromkeys(PUAS, 0)
 
             def encode_char(self, _c):
                 return b"\xaa\xbb"

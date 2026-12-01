@@ -18,6 +18,7 @@ import font
 ALLOWED = {
     (0, frozenset({0x815B, 0x815C, 0x817C})),
     (0, frozenset({0x8ADC, 0x8B6E})),
+    (0, frozenset({0x8AD4, 0x9069})),  # 「운」·「운␣」 합성 글자(성스러운 지팡이, 11-29)
     (1, frozenset({0x30, 0x4F})),
     (2, frozenset({0x30, 0x4F})),  # HUD 숫자 8×8 · 8×12 도 원판이 0·O 를 같게 그렸다
     (3, frozenset({0x30, 0x4F})),
