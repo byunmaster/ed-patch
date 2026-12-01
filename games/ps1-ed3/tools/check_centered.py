@@ -22,10 +22,7 @@ import common
 
 TOL = 1  # 좌우 여백 차(px)
 # 알려진 한계 — 이 줄은 가운데를 못 맞춘다(사유가 풀리면 지운다). 기준: (자리, 줄) → 사유
-EXEMPT = {
-    ("장 끝 MR43V0", "A"): "가운데 0px 안은 시트 압축이 +393B 라 아카이브 여유 332B 를 넘는다(arcpack) — 한 칸 옮긴 안이 최선",
-    ("장 끝 MR43V0", "B"): "같은 이유",
-}
+EXEMPT = {}  # 1장 끝 MR43V0 A·B 는 시트 압축을 최소 분할(`gmfz.compress(optimal=True)`, −849B)로 바꿔 가운데 0px 안이 들어가 풀었다(11-29)
 
 
 def margin_problems(items, tol=TOL):
@@ -77,7 +74,7 @@ def chapter_items():
             lo = max(0, min(x for _w, x in cells))
             hi = min(C.SCREEN_W, max(x for _w, x in cells) + 16)
             x0, w = rep[f"{st}_x"]
-            out.append((f"장 끝 {name}", st, x0 - lo, hi - (x0 + w)))
+            out.append((f"장 끝 {name}", st, x0, C.SCREEN_W - (x0 + w)))  # 기준 = 화면 가운데(원판 띠 칸 범위가 아니다 — 1장 끝 B 줄이 화면에서 −13px 였다, 마스터 11-29)
     return out
 
 
