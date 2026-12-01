@@ -16,6 +16,7 @@ import os
 import re
 import struct
 import sys
+import unicodedata
 from pathlib import Path
 from typing import ClassVar
 
@@ -143,6 +144,8 @@ DEBUG_SKIP_STUB = _asm(
     [
         bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
         ("b", 0x66, "normal"),  # bne 평소
+        bytes.fromhex("0839 0006 00ff1853".replace(" ", "")),  # btst #6,$FF1853 — 전투 중(`$FF1852` 0x40)이면 평소로: 이 자리가 전투 턴에도 불려 세리오스 턴이 안 왔다(마스터 11-27 「자동전투 하면 세리오스 턴이 아예 안 와」, 11-27 하네스로 잡음)
+        ("b", 0x66, "normal"),
         bytes.fromhex("4a39") + _ENC,  # tst.b $FFB311 — 조우 끄기 토글
         ("b", 0x66, "skip"),  # bne 건너뜀
         bytes.fromhex(
@@ -242,12 +245,13 @@ QA_CAM = _asm(
 )
 QA_CAM_PATCH = bytes.fromhex("4ef9") + QA_CAM_AT.to_bytes(4, "big") + bytes.fromhex("4e71")
 
-# 타일 패턴 DMA(`0x1AF18`, 슬롯 16칸 × 512B 를 **매 프레임** VRAM 으로 올리는 서브루틴) — 고속 걸음 리듬의 프레임 초과 주범(11-28 헤드리스: 이 루틴을 빼면 간격 2프레임이 16~56% → 8~24%).
-# 고속이 켜졌을 때만 네 프레임에 한 번만 올린다(애니메이션 타일이 15fps 가 된다). 꺼져 있으면 원판 그대로.
+# 걷기 그림 넘김(`0x110C` — 걸음마다 불러 몸짓 비트(+1 의 0x40 좌우 뒤집힘·0x01)를 뒤집는다. 호출자 `0x17C0E`·`0x18D82`) — 고속(걸음 지연 1)에서는 걸음이 프레임마다라
+# 몸짓이 매 프레임 뒤집혀 주인공 좌우 방향이 깜빡인다(마스터 11-29, 헤드리스 실측: 객체 레코드 +1 이 OFF 28회/90프레임 → ON 84회). 고속이 켜졌을 때만 네 걸음에 한 번 넘긴다. 꺼져 있으면 원판 그대로.
+# (옛 「타일 패턴 DMA 4프레임 1회」 스텁은 같은 자리에서 걷어냈다 — 걸음 리듬 효과가 컸으나 캐릭터 패턴까지 늦춘다는 의심.)
 QA_PAT_AT = QA_CAM_AT + len(QA_CAM)
-QA_PAT_SITE = 0x1AF18
-QA_PAT_OLD = bytes.fromhex("43f900ff5690")  # lea.l $FF5690.l,a1
-QA_PAT_TOGGLE = 0xFFC683  # 프레임 홀짝(디버그 토글 램 `$FFC680` 대)
+QA_PAT_SITE = 0x110C
+QA_PAT_OLD = bytes.fromhex("48e78000303900ff1856")  # movem.l d0,-(a7) ; move.w $FF1856.l,d0
+QA_PAT_TOGGLE = 0xFFC683  # 걸음 카운터
 QA_PAT = _asm(
     [
         bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
@@ -256,16 +260,72 @@ QA_PAT = _asm(
         ("b", 0x67, "orig"),
         bytes.fromhex("5239") + QA_PAT_TOGGLE.to_bytes(4, "big"),  # addq.b #1,$FFC683
         bytes.fromhex("02390003") + QA_PAT_TOGGLE.to_bytes(4, "big"),  # andi.b #3,$FFC683
-        ("b", 0x66, "skip"),  # 4프레임에 한 번만 올린다
+        ("b", 0x66, "skip"),  # 네 걸음에 한 번만 넘긴다
         ("L", "orig"),
         QA_PAT_OLD,
-        bytes.fromhex("4ef90001af1e"),  # jmp $1AF1E
+        bytes.fromhex("4ef900001116"),  # jmp $1116
         ("L", "skip"),
         bytes.fromhex("4e75"),  # rts
     ]
 )
-QA_PAT_PATCH = bytes.fromhex("4ef9") + QA_PAT_AT.to_bytes(4, "big")
+QA_PAT_PATCH = bytes.fromhex("4ef9") + QA_PAT_AT.to_bytes(4, "big") + bytes.fromhex("4e714e71")
+# 월드맵 고속 — 한 걸음 두 칸(마스터 11-29 「md2 는 필드도 고속이 되는데 md1 도 되지 않나」). 월드맵은 걸음당 메인 루프 작업(CPU)이 걸음 지연보다 길어 지연을 줄여도 안 빨라진다 →
+# **걸음 한 번의 이동량을 2배**로. 객체 이동 루틴의 `0x18C08 jsr $1A568`(방향 증분 d3·d4 를 구하는 호출, 6B) 뒤에 이어지는 `add.b d3,d1 / add.b d4,d2` 가 새 좌표를 만든다 —
+# 그 호출을 스텁으로 돌려 증분을 구한 뒤 고속 켬 · 월드맵(`$FF1ADA`=0x18) · 플레이어(`$FF1CBC`)일 때만 d3·d4 를 2배로. 충돌·조우 판정은 도착 칸에서 한 번(칸 둘 폭의 장애물은 못 건넌다 —
+# 월드맵 지형은 2칸 폭 단위). 꺼져 있으면 원판 그대로. ⚠ `0x18C12` 가 분기 목적지라 그 자리를 덮으면 안 된다(처음에 덮어 월드맵이 죽었다).
+QA_STEP_SITE = 0x18C08
+QA_STEP_OLD = bytes.fromhex("4eb90001a568")  # jsr $1A568.l
+QA_STEP = _asm(
+    [
+        bytes.fromhex("4eb90001a568"),  # jsr $1A568.l — 원래 호출(d3·d4 = 증분)
+        bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
+        ("b", 0x66, "n"),
+        bytes.fromhex("4a39") + _MOVE,  # tst.b $FFC682 — 고속 토글
+        ("b", 0x67, "n"),
+        bytes.fromhex("0c390018 00ff1ada".replace(" ", "")),  # cmpi.b #$18,$FF1ADA — 월드맵
+        ("b", 0x66, "n"),
+        bytes.fromhex("b3fc00ff1cbc"),  # cmpa.l #$FF1CBC,a1 — 플레이어
+        ("b", 0x66, "n"),
+        bytes.fromhex("d603d804"[:0]),  # (자리)
+        bytes.fromhex("d603"),  # add.b d3,d3
+        bytes.fromhex("d804"),  # add.b d4,d4
+        ("L", "n"),
+        bytes.fromhex("4e75"),  # rts
+    ]
+)
+# 월드맵 고속 — 카메라 따라붙기(마스터 11-29 「화면이 캐릭터 속도를 못 따라와 멀어진다」). 카메라 갱신(`0x193DE`, 플레이어 칸 → 카메라 기준 칸 · 목표 `$FF2084/6` 를 한 번에 8px)은
+# 걸음마다 한 번만 불리는데 걸음이 두 칸(16px)이라 걸음마다 8px 씩 뒤처진다. 목표를 한 번에 16px 움직이면(처음 시도 — `subq/addq #8` 을 두 번) 지도 줄 갱신이 8px 단위라
+# 줄이 건너뛰어 가로 띠가 깨졌다(11-29 emucap) → **목표 증가는 8px 로 두고 호출을 늘린다**: 프레임 루프(`0x1ACEE jsr $4438`, 6B — `beq` 목적지)에 스텁을 걸어 고속 켬 · 월드맵(`$FF1ADA`=0x18) ·
+# 맵 전환 중 아님(`$FF343A`≠0xFD)일 때 프레임마다 카메라 갱신을 한 번 더 부른다(기준 칸이 이미 따라붙었으면 아무것도 안 바뀐다 · 목표≠현재, 곧 그 프레임에 걸음이 이미 목표를 옮겼으면 건너뛴다 — 한 프레임 16px 는 줄 갱신이 못 따라 띠가 깨진다). 현재값은 11-28 스텁(`0x1974C`)이 목표까지 한 프레임에 따라붙는다.
+QA_CAMF_SITE = 0x1ACEE
+QA_CAMF_OLD = bytes.fromhex("4eb900004438")  # jsr $4438.l
+QA_CAMF = _asm(
+    [
+        QA_CAMF_OLD,
+        bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
+        ("b", 0x66, "n"),
+        bytes.fromhex("4a39") + _MOVE,  # tst.b $FFC682 — 고속 토글
+        ("b", 0x67, "n"),
+        bytes.fromhex("0c390018 00ff1ada".replace(" ", "")),  # cmpi.b #$18,$FF1ADA — 월드맵
+        ("b", 0x66, "n"),
+        bytes.fromhex("0c3900fd00ff343a"),  # cmpi.b #$fd,$FF343A — 맵 전환 중
+        ("b", 0x67, "n"),
+        bytes.fromhex("48e7fffe"),  # movem.l d0-d7/a0-a6,-(a7)
+        bytes.fromhex("303900ff2084"),  # move.w $FF2084,d0 — 목표
+        bytes.fromhex("b07900ff2080"),  # cmp.w $FF2080,d0 — 현재와 같을 때만(이 프레임에 걸음이 이미 목표를 옮겼으면 8px 를 넘지 않도록 건너뛴다)
+        ("b", 0x66, "r"),
+        bytes.fromhex("303900ff2086"),
+        bytes.fromhex("b07900ff2082"),
+        ("b", 0x66, "r"),
+        bytes.fromhex("4eb9000193de"),  # jsr $193DE.l — 카메라 갱신
+        ("L", "r"),
+        bytes.fromhex("4cdf7fff"),  # movem.l (a7)+,d0-d7/a0-a6
+        ("L", "n"),
+        bytes.fromhex("4e75"),  # rts
+    ]
+)
 QA_LV_AT = QA_PAT_AT + len(QA_PAT)
+# (스텁 본체는 꼬리 목록 칸 끝에 둔다 — 디버그 스텁 사슬 칸이 모자라서. 연결은 `0x18C0E` 의 jmp)
 QA_LV_SITE = 0x27350
 QA_LV_OLD = bytes.fromhex("61000008 4cdf7fff".replace(" ", ""))
 QA_LV = _asm(
@@ -300,7 +360,7 @@ assert QA_LV_AT + len(QA_LV) <= ARCHIVE_TOP - 0x280, hex(QA_LV_AT + len(QA_LV))
 # 줄을 고를 때마다 목적지 표를 다음 칸으로(기본 +1 · 방향 위=+10 · 왼쪽=−1 · 아래=−10 을 쥐고 고르면) 순회하며, 문 서비스(`$FF208C` 문 서술자 34B +
 # `$FF1853` 비트 2 — `gpgx_mapmove.go` 와 같은 길)로 그 씬의 첫 문 도착 좌표에 들어간다. 표 = 씬 번호 순, 칸 = 맵 id(워드)·도착 x·도착 y.
 # 목적지 = 다른 씬 모듈에서 그 맵 id 로 들어오는 문 서술자를 빌드가 원판 대본에서 뽑은 것(결정적: 씬 번호 순 첫 항목). 현재 칸은 `$FFC684`.
-QA_WARP_AT = ARCHIVE_TOP - 0xE00
+QA_WARP_AT = ARCHIVE_TOP - 0x1400  # (0xE00 → 0x1400: 워프 표가 칸마다 8B 로 커져(배경 그림 바이트) 뒤 사슬이 모자랐다 — 앞쪽 원판 FF 런(0x1F1CFC~)이 넉넉하다)
 QA_WARP_IDX = 0xFFC684
 WARP_SITE = 0x26E00
 WARP_OLD_LEN = 0x26
@@ -309,12 +369,16 @@ WARP_OLD = bytes.fromhex(
 )  # 앞 18B 만 대조(뒤는 같은 줄 분기)
 
 
-def _qa_warp_table() -> bytes:
+WARP_GFX_BYTES = (0x00, 0x04, 0x05, 0x0B, 0x0F, 0x1F)  # 문 서술자에서 배경 그림을 정하는 바이트(도착 칸 표 뒤 8B/칸 = 이 여섯 + 지명 번호 + 패딩)
+WARP_EXT_DEST = (0x208C, 0x2090, 0x2091, 0x2097, 0x209B, 0x20AB, 0x209E)  # 위 일곱의 문 서술자(`$FF208C`~) 안 자리
+
+
+def _qa_warp_info() -> tuple[bytes, list[int]]:
     """(맵 id.w, x.b, y.b) × 씬 수 — 씬 순서(=번호)대로, 그 씬으로 들어오는 첫 문 서술자의 도착 좌표. 들어오는 문이 없는 씬은 건너뛴다."""
     rom0 = common.rom()
     ids = struct.unpack(">225H", rom0[0x134DDC : 0x134DDC + 450])
     where = {v: i for i, v in enumerate(ids)}
-    first: dict[int, tuple[int, int]] = {}
+    first: dict[int, tuple[int, int, int]] = {}
     for sc in range(225):
         b = (common.OUT_DIR / f"text/script/{sc:03d}.bin").read_bytes()
         for o in range(0, len(b) - 34, 2):
@@ -327,8 +391,20 @@ def _qa_warp_table() -> bytes:
                 and b[o + 0x1B] == 0xFF
                 and where[w] not in first
             ):
-                first[where[w]] = (b[o + 1], b[o + 2])
-    return b"".join(struct.pack(">HBB", ids[k], *first[k]) for k in sorted(first))
+                first[where[w]] = (b[o + 1], b[o + 2], b[o + 0x12], bytes(b[o + k] for k in WARP_GFX_BYTES))
+    tab = b"".join(struct.pack(">HBB", ids[k], first[k][0], first[k][1]) for k in sorted(first))
+    # 🔴 문 서술자 +0x12 = HUD 지명 번호(`$FF1ACB` 로 들어간다 — 하네스 11-29: 틀에서 이 바이트만 바꿔도 지명이 바뀐다) — 틀(씬 156 의 해적섬 문)의 값을 그대로 쓰면 어디로 워프해도 HUD 가 「해적섬」으로 뜬다(마스터 11-29). 칸마다 따로 둔다(표 뒤 N바이트).
+    # 🔴 배경 그림(마스터 11-29 「워프하면 데이터는 그 마을인데 배경만 해적섬」): 틀의 문 서술자에서 맵 id·좌표만 바꾸면 타일 세트가 틀(해적섬)의 것이라 다른 마을의 방이 해적섬 타일로 그려진다 —
+    # 하네스 11-29(`gfxsub`: 틀에서 칸 바이트를 하나씩 되돌려 화면 비교): 바이트 +0·+4·+5·+0xB·+0xF(·+0x1F) 가 있어야 원 문 서술자와 같은 그림이 나온다. 칸마다 8B(위 여섯 + 지명 번호 +0x12 + 패딩).
+    ext = b"".join(first[k][3] + bytes([first[k][2], 0]) for k in sorted(first))
+    return tab + ext, sorted(first)
+
+
+def _qa_warp_table() -> bytes:
+    return _qa_warp_info()[0]
+
+
+QA_WARP_SCENES = _qa_warp_info()[1]  # 표 칸 → 씬 번호(워프 목록 이름)
 
 
 def _qa_warp(n: int) -> bytes:
@@ -363,6 +439,7 @@ def _qa_warp(n: int) -> bytes:
             bytes.fromhex("0442") + n.to_bytes(2, "big"),  # subi.w #N,d2
             ("L", "ok"),
             bytes.fromhex("13c2") + QA_WARP_IDX.to_bytes(4, "big"),  # move.b d2,idx
+            bytes.fromhex("3002"),  # move.w d2,d0 — 칸 번호(구역 표 색인용)
             bytes.fromhex("43f900ff208c"),  # lea $FF208C.l,a1
             ("r", bytes.fromhex("45fa"), "tmpl"),  # lea tmpl(pc),a2
             bytes.fromhex("7621"),  # moveq #33,d3
@@ -375,6 +452,11 @@ def _qa_warp(n: int) -> bytes:
             bytes.fromhex("33d800ff2098"),  # move.w (a0)+,$FF2098.l — 맵 id
             bytes.fromhex("13d800ff208d"),  # move.b (a0)+,$FF208D.l — 도착 x
             bytes.fromhex("13d000ff208e"),  # move.b (a0),$FF208E.l — 도착 y
+            ("r", bytes.fromhex("41fa"), "tab"),  # lea tab(pc),a0
+            bytes.fromhex("41e8") + (4 * n).to_bytes(2, "big"),  # lea 4N(a0),a0 — 칸별 8B 표(배경 그림 바이트 여섯 + 지명 번호)
+            bytes.fromhex("3200"),  # move.w d0,d1
+            bytes.fromhex("e749"),  # lsl.w #3,d1
+            *[bytes.fromhex("13f0") + (0x1000 + i).to_bytes(2, "big") + (0xFF0000 + dst).to_bytes(4, "big") for i, dst in enumerate(WARP_EXT_DEST)],  # move.b (i,a0,d1.w),$FF20xx.l
             bytes.fromhex("00390004 00ff1853".replace(" ", "")),  # ori.b #4,$FF1853 — 맵 이동 요청
             _SND,
             bytes.fromhex("4cdf070f"),  # movem.l (a7)+,d0-d3/a0-a2
@@ -388,7 +470,7 @@ def _qa_warp(n: int) -> bytes:
 
 # 워프 줄(`0x26E00`)은 제품 롬의 「기타 > 디버그」 메뉴에서도 쓴다(원판 줄은 막혀 있다 — 파란 글씨·소리만) → 조건 없이 굽는다
 QA_WARP_TAB = _qa_warp_table()
-QA_WARP = _qa_warp(len(QA_WARP_TAB) // 4)
+QA_WARP = _qa_warp(len(QA_WARP_SCENES))
 QA_WARP_AT_TAB = QA_WARP_AT + len(QA_WARP)
 assert QA_WARP_AT % 2 == 0 and len(QA_WARP) % 2 == 0, (hex(QA_WARP_AT), len(QA_WARP))
 assert QA_WARP_AT + len(QA_WARP) + len(QA_WARP_TAB) <= ARCHIVE_TOP - 0x500
@@ -539,17 +621,19 @@ _SND_RAW = bytes.fromhex("13fc001b00ff2024")  # move.b #$1b,$FF2024 (소리)
 DBG_VALUE_COL = 15  # 이름 칸(바이트) — 뒤에 값 6B 가 같은 자리에 서서 ＯＦＦ 끝이 창 안쪽 오른쪽 끝에 붙는다(11-27 마스터 「OFF 를 오른쪽으로」). 글 21B 라 번호 세 칸(30B)을 이어 쓴다
 _VOFF = "ＯＦＦ"
 _VON = "ＯＮ　"
-DBG_WIDE = {  # 번호(세 칸) → (이름, 값) — 끔 라벨 · 켬 라벨. 타일 번호 단어가 이어지는 번호 묶음(1~7 · 10~23)만 쓴다
-    1: ("고속이동", _VOFF),
-    6: ("고속이동", _VON),
-    10: ("벽통과", _VOFF),
-    13: ("벽통과", _VON),
-    16: ("전투없음", _VOFF),
-    19: ("전투없음", _VON),
+DBG_WIDE = {  # 번호 → (이름, 값, 칸 수) — 끔 라벨은 세 칸(타일 24) · 켬 라벨은 값이 짧아 두 칸(19B). 켬·끔은 같은 타일 자리를 쓴다
+    1: ("고속이동", _VOFF, 3),
+    4: ("고속이동", "ＯＮ", 2),
+    10: ("벽통과", _VOFF, 3),
+    13: ("벽통과", "ＯＮ", 2),
+    15: ("전투없음", _VOFF, 3),
+    18: ("전투없음", "ＯＮ", 2),
 }
-DBG_TILE_BASE = {1: 0x32, 6: 0x32, 10: 0x7A, 13: 0x7A, 16: 0x92, 19: 0x92, 4: 0xAA, 22: 0xB4}  # 라벨 번호 → 타일 자리(세 칸 24 · 두 칸 16) — 켬·끔은 같은 자리
+# 라벨 번호 → 타일 자리. 한 줄에 보이는 라벨만 겹치지 않으면 된다 — {1,4} · {10,13} · {15,18} 은 같은 자리(토글 뒤 한 번에 다시 쓴다)
+DBG_TILE_BASE = {1: 0x32, 4: 0x32, 10: 0x7A, 13: 0x7A, 15: 0x92, 18: 0x92, 6: 0xAA, 20: 0xB6, 22: 0xDA, 23: 0xE2}
 DBG_LABELS: dict[int, str] = {}  # 8B 안 라벨(없음)
-DBG_WIDE_TEXT = {4: "레벨 ＵＰ", 22: "소지금 1만"}  # 글만 있는 라벨(두 칸 = 타일 16개). 번호 7·8·9·24·25 는 실화면에서 비거나 앞 네 칸이 잘려(「소지금」→「금」, 11-27) 안 쓴다
+# 글만 있는 라벨(번호 → 글, 칸 수). 아이템·워프 줄은 목록 창을 여는 줄(마스터 11-27 「워프·아이템은 이름 목록만」)이라 한 칸이면 된다. 번호 7·8·9·24·25 는 쓰지 못한다(11-27 실화면)
+DBG_WIDE_TEXT = {6: ("경험치 ＵＰ", 2), 20: ("소지금 1만 증가", 2), 22: ("아이템", 1), 23: ("  워프", 1)}
 DBG_WIDTH = 0x90  # 창 폭(원판 0x50 — 시스템·전투설정 창과 같은 0x90) — 라벨 16B 가 들어가고 긴 값(ＯＦＦ)이 오른쪽 안쪽 끝에 붙게(11-27 마스터 「OFF 도 오른쪽에 붙게」)
 DBG_TBL_SRC = 0x28674  # 서술자 +0x30 이 가리키는 표(단어 26 = 0x34B) 바로 뒤에 8B+00 00 칸이 번호순으로 이어진다
 DBG_TBL_HEAD = 0x34
@@ -569,10 +653,27 @@ def _debug_pick_stub() -> bytes:
             ("b", 0x67, "exp"),
             bytes.fromhex("0c000004"),
             ("b", 0x67, "gold"),
+            bytes.fromhex("0c000005"),
+            ("b", 0x67, "warps"),  # 줄 5 = 워프, 줄 6 = 아이템(마스터 11-28 「워프 아이템 순서」)
+            bytes.fromhex("0c000006"),
+            ("b", 0x67, "items"),
             ("b", 0x60, "again"),
+            ("L", "items"),
+            bytes.fromhex("4eb9") + LIST_AT.to_bytes(4, "big"),  # jsr LIST_AT — 아이템 목록 창(B 로 돌아온다)
+            bytes.fromhex("13fc000600ff1af3"),  # move.b #6,$FF1AF3 — 다시 열 때 커서는 아이템 줄
+            bytes.fromhex("4ef900026cb8"),  # jmp $26CB8 — 디버그 창을 통째로 다시 연다
+            ("L", "warps"),
+            bytes.fromhex("4eb9") + WARPLIST_AT.to_bytes(4, "big"),  # jsr — 워프 목록 창
+            bytes.fromhex("08390002 00ff1853".replace(" ", "")),  # btst #2,$FF1853 — 이동을 골랐으면
+            ("b", 0x67, "wback"),
+            bytes.fromhex("103c00ff"),  # move.b #$ff,d0
+            bytes.fromhex("4e75"),  # rts — 디버그 메뉴를 닫는다(워프 요청이 서 있어 기타 메뉴까지 닫힌다)
+            ("L", "wback"),
+            bytes.fromhex("13fc000500ff1af3"),  # move.b #5,$FF1AF3 — 커서는 워프 줄
+            bytes.fromhex("4ef900026cb8"),
             ("L", "gold"),
             ("r", bytes.fromhex("4eba"), "goldfn"),
-            ("b", 0x60, "again"),
+            ("b", 0x60, "again"),  # HUD 갱신이 창 버퍼·타일을 덮어 창이 깨진다(마스터 11-29 캡처 02) — 토글과 같은 길로 창을 다시 그린다
             ("L", "t0"),
             bytes.fromhex("0a390001") + _MOVE,  # 고속이동
             ("b", 0x60, "again"),
@@ -581,14 +682,33 @@ def _debug_pick_stub() -> bytes:
             ("b", 0x60, "again"),
             ("L", "t2"),
             bytes.fromhex("0a390001") + _ENC,  # 전투없음
-            ("L", "again"),
-            _SND_RAW,
-            bytes.fromhex("4ef900026cb8"),  # jmp $26CB8 — 창을 다시 그린다(깜빡임 없는 값 갱신은 줄 그리기 루틴 해독 뒤 — 시험에서 라벨만 다시 그리기는 안 먹었다)
+            ("L", "again"),  # 소리는 창 엔진이 이미 낸다(결정 6 · 취소 7, emucap BP 로 확인) — 예전엔 여기서 `$FF2024`=0x1B 를 더 썼는데 그 칸은 메뉴에서 상태 스택 첫 칸이라 쓰면 안 된다(MD II 확인)
+            # 값 칸만 다시 그린다(깜빡임 없음 — 마스터 11-27): 창 열기(`27DDA`)는 `27F4A` 에서 창 버퍼를 0 으로 밀어 비웠다 다시 그리느라 토글마다 25프레임 깜빡였다.
+            # 틀·바탕 지우기(`27F4A`)는 빼고 그 뒤 순서(`280A6` → `28F22` → `280BC` 글 → `28252` 화면으로 옮김 → `282D6`)만 부른 뒤, `$24(a1)`=0xFD 로
+            # 커서 루프(`28FAC`)가 창을 다시 열지 않게 해 재진입한다. 마지막 `282D6`·`28252` 를 빼면 버퍼만 바뀌고 화면은 그대로다(시험 11-27).
+            bytes.fromhex("43f900fffe82"),  # lea $FFFE82.l,a1 — 창 서술자(램 사본)
+            bytes.fromhex("4eb900026f80"),  # jsr $26F80.l — 줄 라벨 번호 갱신(우리 스텁)
+            bytes.fromhex("4eb900027f4a"),  # jsr $27F4A.l — 창 열기의 첫 단계(창 크기 계산 → 버퍼 0 으로 → 틀·바탕 만들기). 안 지우면 ＯＦＦ 의 ㅍ 자국이 ＯＮ 뒤에 남고, 버퍼만 0 으로 지우면 틀이 같이 사라진다(마스터 11-28 「커서 이동하면 테두리가 사라져」)
+            bytes.fromhex("4eb9000280a6"),  # jsr $280A6.l
+            bytes.fromhex("4eb900028f22"),  # jsr $28F22.l
+            bytes.fromhex("4eb9000280bc"),  # jsr $280BC.l — 글(라벨 칸)
+            bytes.fromhex("4eb900028252"),  # jsr $28252.l — 버퍼를 화면으로
+            bytes.fromhex("4eb9000282d6"),  # jsr $282D6.l
+            bytes.fromhex("137c00fd0024"),  # move.b #$FD,$24(a1) — 커서 루프가 창을 다시 열지 않게
+            bytes.fromhex("4ef900026d0e"),  # jmp $26D0E.l — lea a1 + jsr $28FAC(커서 루프)
             ("L", "exp"),
-            bytes.fromhex("103c001c"),  # move.b #$1c,d0 — 경험치UP 코드(스텁이 파티 창을 연다)
-            bytes.fromhex("4ef900026e42"),  # jmp $26E42 — 창을 닫고 d0 로 돌아간다
+            ("r", bytes.fromhex("4eba"), "expfn"),  # 경험치 UP — 선택 창 없이 파티 전원을 다음 레벨까지(마스터 11-27)
+            ("b", 0x60, "again"),  # 위와 같다 — HUD 갱신 뒤 창을 다시 그린다
+            # 창을 다시 그리지 않고 커서 루프로 돌아간다(마스터 11-29 「경험치 UP·소지금을 고르면 디버그 창이 사라졌다 다시 그려진다 — 모든 디버그 창은 뭘 골라도 다시 그려지지 않아야」).
+            # 두 줄의 라벨은 값을 안 보이므로 글을 고칠 일이 없다(토글만 ON/OFF 글을 값 칸 다시 쓰기로 바꾼다)
+            ("L", "nore"),
+            bytes.fromhex("43f900fffe82"),  # lea $FFFE82.l,a1
+            bytes.fromhex("137c00fd0024"),  # move.b #$FD,$24(a1) — 커서 루프가 창을 다시 열지 않게
+            bytes.fromhex("4ef900026d0e"),  # jmp $26D0E.l — 커서 루프
             ("L", "goldfn"),
             _debug_gold(),
+            ("L", "expfn"),
+            _debug_exp(),
         ]
     )
 
@@ -627,6 +747,94 @@ LVHUD = bytes.fromhex("4cdf7fff") + _HUD_REFRESH + bytes.fromhex("4e75")  # 복�
 LVHUD_PATCH = bytes.fromhex("4ef9") + LVHUD_AT.to_bytes(4, "big")
 assert LVHUD_AT + len(LVHUD) <= ARCHIVE_TOP - 0x280, hex(LVHUD_AT + len(LVHUD))
 
+# 월드맵 몬스터 접촉 전투 — 전투 시작 루틴 `0x5EAE`(a1 = 접촉한 오브젝트: `$FF3474`·`$FF2076` 에 쓰고 `$FF3606`·`$FF1852`|=0x40 으로 전투를 청한다, 11-27 emucap BP 로 잡음 —
+# 접촉 복귀 주소 0x0F42). 「전투없음」이 켜져 있으면 캐리를 지우고 돌아가 건너뛴다(걸음 카운터 `0x22FD8` 는 월드맵에서 안 불린다). 🔴 `0x5B98`(복귀 0x5B9E)은 이벤트가 아니라 **몬스터가 쫓아와 플레이어에 닿는** 길이다(11-27 emucap: 새 게임 초반 월드맵에서 숨은 슬러그가 닿아 전투) — 막는다. 이벤트·보스는 스크립트 분기표(복귀 0x670)만 통과.
+BATTLE_SITE = 0x5EAE
+BOSS_BLOCKS = (25, 26, 44, 49, 81, 84, 95, 104, 108, 109)  # 이벤트·보스 전투 블록(devlog 11-24 · 엔딩 108·109)
+BATTLE_OLD = bytes.fromhex("23c900ff3474")  # move.l a1,$FF3474.l
+BATTLE_AT = LVHUD_AT + len(LVHUD)
+BATTLE_AT += BATTLE_AT % 2
+BATTLE_STUB = _asm(
+    [
+        bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
+        ("b", 0x66, "n"),
+        bytes.fromhex("4a39") + _ENC,  # tst.b $FFC681 — 전투없음
+        ("b", 0x67, "n"),
+        bytes.fromhex("0c97") + (0x670).to_bytes(4, "big"),  # cmpi.l #$670,(a7) — 씬 스크립트 명령 분기표(`0x660` jsr (a6))로 부른 전투(보스 등) 통과(11-27 실측: 최종 보스 연출이 막혔다)
+        ("b", 0x66, "ign"),  # 스크립트가 아니면(몬스터가 쫓아와 닿는 길 등) 무시
+        # 스크립트 전투(복귀 0x670) 중 **이벤트·보스 전투 블록**(d7 = 전투 블록 번호 — 이벤트 전투 25·26·44·49·81·84·95·104 · 최종 108·109)만 통과시키고 나머지(동굴 몬스터 따위)는 무시한다.
+        # 예전엔 몬스터 종류(0x30~0x37 · +5 = 0)로 가렸는데 곶의 동굴에만 맞았다 — 유혈·시련의 동굴 등은 종류가 달라(0x2e·0x0e·0x26·0x18·0x1e) 전투가 걸렸다(마스터 11-29, 헤드리스 물체 표 전수).
+        # (마스터 11-29 「몬스터를 없애지 말고 전투 진입만 무시」 — 심볼은 그대로 보인다.)
+        *[
+            x
+            for blk in BOSS_BLOCKS
+            for x in (bytes.fromhex("0c07") + bytes([0, blk]), ("b", 0x67, "n"))  # cmpi.b #blk,d7 ; beq n
+        ],
+        ("L", "ign"),
+        # 접촉 경로(복귀 0x0F42)는 `0x0F2A` 가 `5EAE` 를 부르기 **전에** `$FF1852 |= 0x40` 으로 전투를 이미 청해 둔다 — 건너뛰기만으론 전투가 걸린다(11-29 emucap: 켬 + 슬러그 접촉 → 전투). 그 비트를 지운다.
+        bytes.fromhex("0c97") + (0xF42).to_bytes(4, "big"),  # cmpi.l #$F42,(a7)
+        ("b", 0x66, "ig2"),
+        bytes.fromhex("0279ffbf00ff1852"),  # andi.w #$FFBF,$FF1852.l
+        ("L", "ig2"),
+        bytes.fromhex("023c00fe"),  # andi.b #$fe,ccr — 전투 안 건다
+        bytes.fromhex("4e75"),  # rts
+        ("L", "n"),
+        bytes.fromhex("23c900ff3474"),  # move.l a1,$FF3474.l — 덮어쓴 원래 명령
+        bytes.fromhex("4ef9") + (0x5EB4).to_bytes(4, "big"),  # jmp $5EB4
+    ]
+)
+BATTLE_PATCH = bytes.fromhex("4ef9") + BATTLE_AT.to_bytes(4, "big")
+assert BATTLE_AT + len(BATTLE_STUB) <= ARCHIVE_TOP - 0x280, hex(BATTLE_AT + len(BATTLE_STUB))
+
+# (월드맵·동굴 몬스터 심볼 숨김 `0x457A` 스텁은 걷어냈다 — 마스터 11-29 「전투없음 = 몬스터는 그대로 보이고 접촉 전투 진입만 무시」. 동굴 몬스터의 스크립트 전투는 위 BATTLE_STUB 이 무시한다)
+HIDE_AT = BATTLE_AT + len(BATTLE_STUB)
+HIDE_AT += HIDE_AT % 2
+HIDE_STUB = b""
+
+# 필드 몬스터 전투 시작 `0x22BB0`(몬스터 접촉 처리 `0x229CC…`·`0x22D26…` 가 부른다 — 월드맵 랜덤 조우의 그룹 번호 `$FF203D` 를 쓰는 `0x34A8` 의 부모, 11-27 emucap 호출 복귀 0x22BC4 로 잡음).
+# 「전투없음」이 켜져 있으면 바로 돌아가(호출자는 모두 그 뒤 `ori #1,ccr` 로 이어진다) 전투를 안 건다. 이벤트·보스 전투는 이 입구를 안 거친다(0x5B98 → 0x5EAE).
+ENCST_SITE = 0x22BB0
+ENCST_OLD = bytes.fromhex("48e7fffe23c900ff3470")  # movem.l d0-d7/a0-a6,-(a7) ; move.l a1,$FF3470.l
+ENCST_AT = HIDE_AT + len(HIDE_STUB)
+ENCST_AT += ENCST_AT % 2
+ENCST_STUB = _asm(
+    [
+        bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
+        ("b", 0x66, "n"),
+        bytes.fromhex("0839 0006 00ff1853".replace(" ", "")),  # btst #6,$FF1853 — 전투 중이면 평소(이 입구도 전투 턴에 불린다)
+        ("b", 0x66, "n"),
+        bytes.fromhex("4a39") + _ENC,  # tst.b $FFC681
+        ("b", 0x67, "n"),
+        bytes.fromhex("4e75"),  # rts — 전투 안 건다
+        ("L", "n"),
+        ENCST_OLD,
+        bytes.fromhex("4ef9") + (0x22BBA).to_bytes(4, "big"),  # jmp $22BBA
+    ]
+)
+ENCST_PATCH = bytes.fromhex("4ef9") + ENCST_AT.to_bytes(4, "big") + bytes.fromhex("4e714e71")
+assert ENCST_AT + len(ENCST_STUB) <= ARCHIVE_TOP - 0x280, hex(ENCST_AT + len(ENCST_STUB))
+
+# 던전·동굴 몬스터 접촉 전투 — 몬스터 접촉 처리 안의 `0x22A06 jsr $69AE`(동굴 몬스터는 월드맵 `0x22BB0` 길이 아니라 이 길로 `$FF3606=9` 를 청한다, 11-27 emucap: 전투없음 ON 인데도
+# 동굴 몬스터에 닿으면 전투 요청이 섰다). 그 호출 자리만 우리 스텁으로 돌린다 — `0x69AE` 자체는 스크립트 분기표(보스·이벤트 전투)도 부르니 건드리지 않는다.
+CAVEB_SITES = (0x22A06, 0xE5E8, 0xF0D4, 0xF668, 0xF702)  # 몬스터 접촉 처리·편성 번호로 부르는 접촉 길의 `jsr $69AE`(스크립트 분기표 `0x7E8` 은 그대로)
+CAVEB_OLD = bytes.fromhex("4eb9000069ae")
+CAVEB_AT = ENCST_AT + len(ENCST_STUB)
+CAVEB_AT += CAVEB_AT % 2
+CAVEB_STUB = _asm(
+    [
+        bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
+        ("b", 0x66, "n"),
+        bytes.fromhex("4a39") + _ENC,  # tst.b $FFC681
+        ("b", 0x67, "n"),
+        bytes.fromhex("4e75"),  # rts — 전투 안 건다
+        ("L", "n"),
+        bytes.fromhex("4ef9") + (0x69AE).to_bytes(4, "big"),  # jmp $69AE
+    ]
+)
+CAVEB_PATCH = bytes.fromhex("4eb9") + CAVEB_AT.to_bytes(4, "big")
+assert CAVEB_AT + len(CAVEB_STUB) <= ARCHIVE_TOP - 0x280, hex(CAVEB_AT + len(CAVEB_STUB))
+
+
 
 def _debug_gold() -> bytes:
     """소지금 +10000(상한 999999)."""
@@ -642,6 +850,32 @@ def _debug_gold() -> bytes:
             bytes.fromhex("23c100ff1b2c"),  # move.l d1,$FF1B2C.l
             _HUD_REFRESH,
             bytes.fromhex("221f"),  # move.l (a7)+,d1
+            bytes.fromhex("4e75"),  # rts
+        ]
+    )
+
+
+def _debug_exp() -> bytes:
+    """경험치 UP — 파티 4칸 전부 「다음 레벨까지」 채운다. 엔진의 레벨→필요 경험치 함수 `$40E2`(레벨업 처리 `0x27328` 이 `$C(a2)` 에 넣는 값과 같다)를 쓰고, 레벨업 자체는 원래 시점(전투 정산)에 일어난다."""
+    return _asm(
+        [
+            bytes.fromhex("48e7e080"),  # movem.l d0-d2/a0,-(a7)
+            bytes.fromhex("41f900ff1dbc"),  # lea $FF1DBC.l,a0 — 파티 4칸 × 0x40
+            bytes.fromhex("7403"),  # moveq #3,d2
+            ("L", "lp"),
+            bytes.fromhex("7000"),  # moveq #0,d0
+            bytes.fromhex("10280003"),  # move.b 3(a0),d0 — 레벨
+            ("b", 0x67, "nx"),  # 빈 칸
+            bytes.fromhex("4eb9000040e2"),  # jsr $40E2.l → d0 = 다음 레벨 총 경험치
+            bytes.fromhex("2228000c"),  # move.l $c(a0),d1
+            bytes.fromhex("b280"),  # cmp.l d0,d1
+            ("b", 0x64, "nx"),  # bcc — 이미 이상이면 그대로
+            bytes.fromhex("2140000c"),  # move.l d0,$c(a0)
+            ("L", "nx"),
+            bytes.fromhex("d1fc00000040"),  # adda.l #$40,a0
+            ("r", bytes.fromhex("51ca"), "lp"),  # dbra d2,lp
+            _HUD_REFRESH,
+            bytes.fromhex("4cdf0107"),  # movem.l (a7)+,d0-d2/a0
             bytes.fromhex("4e75"),  # rts
         ]
     )
@@ -697,20 +931,20 @@ def _debug_label_stub() -> bytes:
         [
             bytes.fromhex("30290010"),  # move.w $10(a1),d0
             bytes.fromhex("4bf10010"),  # lea.l $10(a1,d0.w),a5
-            *sel(7, _MOVE, 1, 6, "a"),
+            *sel(7, _MOVE, 1, 4, "a"),
             *sel(0xA, _WALLF, 10, 13, "b"),
-            *sel(0xD, _ENC, 16, 19, "c"),
+            *sel(0xD, _ENC, 15, 18, "c"),
             bytes.fromhex("4e75"),  # rts
         ]
     )
 
 
-def _debug_desc(orig: bytes, tbl_at: int) -> bytes:
+def _debug_desc(orig: bytes, tbl_at: int, ids: list[int] | None = None, ret_mask: int | None = None) -> bytes:
     d = bytearray(orig[DBG_DESC_SRC : DBG_DESC_SRC + DBG_DESC_LEN])
     old = bytes.fromhex("10070d09070d0a070d0e070d0f070d12070d")
     i = bytes(d).find(old)
     assert i == 0x37, bytes(d).hex()
-    ids = [1, 10, 16, 4, 22]  # 줄 0~4 의 라벨 번호(켜고 끄는 셋 · 레벨 UP · 소지금 1만)
+    ids = ids or [1, 10, 15, 6, 20, 23, 22]  # 줄 0~6 의 라벨 번호(켜고 끄는 셋 · 경험치 UP · 소지금 · 워프 · 아이템)
     rows = b"".join(bytes([k, 7, 13]) for k in ids)
     n = len(ids)
     # 서술자 안에 목록이 18B 뿐이라 더 긴 목록은 뒤(0x49~)로 이어진다 — 길이를 늘려 돌려준다
@@ -725,6 +959,8 @@ def _debug_desc(orig: bytes, tbl_at: int) -> bytes:
     out[2:4] = (0x38).to_bytes(2, "big")
     out[4:6] = DBG_WIDTH.to_bytes(2, "big")  # 창 폭
     out[0x28] = DBG_WIDTH - 12  # 커서 틀 폭 = 창 폭 − 12 — 줄 전체를 감싼다(MD II 실측, 시스템 창 0x90→0x84)
+    if ret_mask is not None:
+        out[0x22:0x24] = ret_mask.to_bytes(2, "big")  # 커서 루프가 돌려받는 키(+0x22) — 목록 창은 왼쪽·오른쪽(쪽 넘김)도 돌려받는다
     return bytes(out)
 
 
@@ -743,17 +979,401 @@ def _debug_label_table(rom, cs) -> bytes:
         assert len(b) <= 8, (text, len(b))
         o = DBG_TBL_HEAD + 10 * k
         out[o : o + 10] = b + b"\x20" * (8 - len(b)) + b"\x00\x00"
-    wide = {k: cs.encode(nm) + b"\x20" * (DBG_VALUE_COL - len(cs.encode(nm))) + cs.encode(v) for k, (nm, v) in DBG_WIDE.items()}
-    for k, b in wide.items():  # 세 칸 = 타일 24개 — 그 뒤 번호의 타일을 덮지 않게 24B 로 끊는다
-        assert len(b) <= 24, (k, len(b))
+    for k, (nm, v, ncell) in DBG_WIDE.items():
+        nb = cs.encode(nm)
+        b = nb + b"\x20" * (DBG_VALUE_COL - len(nb)) + cs.encode(v)
+        size = 10 * ncell  # 글 + 00 이 칸에 들어가야 한다
+        assert len(b) < size, (k, len(b))
         o = DBG_TBL_HEAD + 10 * k
-        out[o : o + 30] = b + b"\x20" * (24 - len(b)) + b"\x00" * 6
-    for k, t in DBG_WIDE_TEXT.items():  # 두 칸 = 타일 16개
+        out[o : o + size] = b + b"\x20" * (size - 1 - len(b)) + b"\x00"
+    for k, (t, ncell) in DBG_WIDE_TEXT.items():
         b = cs.encode(t)
-        assert len(b) <= 16, (k, len(b))
+        size = 10 * ncell
+        assert len(b) < size, (k, len(b))
         o = DBG_TBL_HEAD + 10 * k
-        out[o : o + 20] = b + b"\x20" * (16 - len(b)) + b"\x00" * 4
+        out[o : o + size] = b + b"\x20" * (size - 1 - len(b)) + b"\x00"
     return bytes(out)
+
+
+# 아이템 목록 창(마스터 11-27 「워프·아이템은 이름 목록을 보여 주고 고르는 것만」) — 디버그 창과 같은 라벨 타일 창을 쪽마다 다시 연다.
+# 쪽 = 7줄(창 높이 128 — 디버그 창과 같다), 라벨은 줄마다 두 칸(이름 14B 까지). 왼쪽·오른쪽 = 이전·다음 쪽(커서 루프가 돌려받게 +0x22 에 0x0C 를 더했다), C = 가방 빈 칸에 한 개, B = 닫기.
+# 라벨 글은 램 표(`$FFF400` — 쪽마다 아이템 이름 표 `0x338BE`(14B 오른쪽 맞춤 + 06)에서 앞 공백을 걷고 복사)이고 서술자 +0x30 이 그걸 가리킨다.
+LIST_AT = QA_WARP_AT - 0x1800  # 꼬리 빈 자리(워프 조각 앞 — 원판 FF 런이 0x1F1CFC 부터 이어진다)
+
+
+# 날개 목록·지명 목록(`0x1006` 의 목록 그리기 루프 — 줄마다 이름 문자열 a1 을 고르고 `0x1046 move.l #$FDECBA98,d0`(6B) 뒤 `0x978C` 가 그린다)은 HUD 지명 표(`0x34110`~)의 글을 그대로 쓴다.
+# 표의 글은 HUD 칸에 가운데 맞추려 앞에 공백을 이름 길이에 따라 다르게 채워 둬서(원판은 한 칸) 목록에서 이름마다 들쭉날쭉 가운데로 보인다(마스터 11-29 「워프의날개 목록이 중앙정렬」 — 원판은 왼쪽 정렬, 11-29 원판 롬 실화면).
+# 표 범위(`0x34110`~`0x34500`)의 문자열이면 앞 공백을 걷고 원판처럼 한 칸만 남긴다. 다른 문자열은 그대로.
+NAMETRIM_SITE = 0x1046
+NAMETRIM_OLD = bytes.fromhex("203cfdecba98")  # move.l #$FDECBA98,d0
+NAMETRIM = _asm(
+    [
+        bytes.fromhex("b3fc00034110"),  # cmpa.l #$34110,a1
+        ("b", 0x65, "o"),  # bcs
+        bytes.fromhex("b3fc00034500"),  # cmpa.l #$34500,a1
+        ("b", 0x64, "o"),  # bcc
+        bytes.fromhex("7000"),  # moveq #0,d0
+        ("L", "s"),
+        bytes.fromhex("0c110020"),  # cmpi.b #$20,(a1)
+        ("b", 0x66, "d"),
+        bytes.fromhex("5289"),  # addq.l #1,a1
+        bytes.fromhex("5240"),  # addq.w #1,d0
+        ("b", 0x60, "s"),
+        ("L", "d"),
+        bytes.fromhex("4a40"),  # tst.w d0
+        ("b", 0x67, "o"),
+        bytes.fromhex("5389"),  # subq.l #1,a1 — 한 칸 남긴다
+        ("L", "o"),
+        NAMETRIM_OLD,  # move.l #$FDECBA98,d0
+        bytes.fromhex("4e75"),  # rts
+    ]
+)
+
+
+# 디버그 워프 뒤 이벤트 깃발 되돌리기 — 매 프레임 도는 VBlank 머리(`0xB618 ori.b #1,$FF00E7`, 8B)에 건 카운트다운. 워프 줄이 깃발 128B(`$FF1B5C`~)를 `$FFF900` 에 저장하고
+# `$FFC688` 에 180 을 써 두면, 180프레임 뒤(맵이 다 열린 뒤) 저장해 둔 값으로 되돌린다 — 도착 스크립트가 켠 「방문」 깃발(해적섬 등)이 날개 목록에 남지 않게(마스터 11-29).
+VBHOOK_SITE = 0xB618
+VBHOOK_OLD = bytes.fromhex("0039000100ff00e7")  # ori.b #1,$FF00E7.l
+VBHOOK = _asm(
+    [
+        bytes.fromhex("4a7900ffc688"),  # tst.w $FFC688.l — 디버그 워프 뒤 깃발 되돌리기 카운트다운
+        ("b", 0x67, "np"),
+        bytes.fromhex("537900ffc688"),  # subq.w #1,$FFC688.l
+        ("b", 0x66, "np"),
+        bytes.fromhex("48e780c0"),  # movem.l d0/a0-a1,-(a7)
+        bytes.fromhex("41f900fff900"),  # lea $FFF900.l,a0
+        bytes.fromhex("43f900ff1b5c"),  # lea $FF1B5C.l,a1
+        bytes.fromhex("303c007f"),  # move.w #127,d0
+        ("L", "rsf"),
+        bytes.fromhex("12d8"),  # move.b (a0)+,(a1)+
+        ("r", bytes.fromhex("51c8"), "rsf"),  # dbra d0,rsf
+        bytes.fromhex("4cdf0301"),  # movem.l (a7)+,d0/a0-a1
+        ("L", "np"),
+        VBHOOK_OLD,
+        bytes.fromhex("4e75"),  # rts
+    ]
+)
+
+
+# 워프 목록 = 원판 워프의 날개와 같은 목적지(마스터 11-29 「디버그 워프목록을 실제 워프의날개 목록과 동일하게」). 원판 날개(`0x7EE8`)는 맵 id 0x2012(씬 94)와 지명 번호
+# `$FF1AFD` 만 정해 이동을 청하고, 씬 94 가 그 번호의 마을 입구(이벤트 진행 전 상태)로 데려간다 — 헤드리스로 번호 1~62 를 전부 돌려 보니 1~27 · 32~38 · 48~63 이 각자의 입구로 도착하고
+# 28~31 · 39~47 은 무효(앞 번호로 돌아간다), 54(용의 알)는 49 로 돌아간다. 이름 = HUD 지명 표의 글 그대로(접미 포함 · 공백 없음 · 원판 날개 목록과 같다).
+WING_PLACES = [*range(1, 28), *range(32, 39), *range(48, 54), *range(55, 64)]
+
+
+WARP_SUFFIX: tuple[str, ...] = ()  # 접미를 떼지 않는다 — MD I 은 HUD 지명 표 글 그대로(마스터 11-29 정정 「ed1은 접미가 붙고 ed2는 안 붙어 hud 와 워프 목록이 동일하니 맞춰」)
+
+
+def _warp_places() -> list[tuple[str, int]]:
+    """워프 목록 줄 = (지명, 지명 번호). 지명 표 `place_a`(번호 1~6) · `place_b`(번호 7~27 · 32~38 · 48~63 의 44칸 — 순서대로)."""
+    nm = dict_names.names()
+    order_a = list(range(1, 7))
+    order_b = [*range(7, 28), *range(32, 39), *range(48, 64)]
+    assert len(order_a) == 6 and len(order_b) == 44, (len(order_a), len(order_b))
+    by: dict[int, str] = {}
+    for tbl, order in (("place_a", order_a), ("place_b", order_b)):
+        for i, k in enumerate(order):
+            ours = nm[tbl][str(i)]["ours"]
+            if ours:
+                nm_ = ours.replace(" ", "").replace("\u3000", "")
+                for suf in WARP_SUFFIX:  # 마스터 11-29 「접미 빼고 띄어쓰기도 빼고」 — 목록 글만(HUD 지명 표는 그대로)
+                    if nm_.endswith(suf) and len(nm_) > len(suf):
+                        nm_ = nm_[: -len(suf)]
+                        break
+                by[k] = nm_
+    missing = [k for k in WING_PLACES if k not in by]
+    if missing:
+        raise SystemExit(f"워프 목록: 지명 표에 이름이 없는 번호 {missing}")
+    return [(by[k], k) for k in WING_PLACES]
+
+
+WARP_PLACES = _warp_places()
+WARPLIST_MAXN = len(WARP_PLACES)
+LIST_RAM = 0xFFF400  # 램 라벨 표(0x138B) — 코드가 안 쓰는 칸(램 참조 전수에서 0건)
+LIST_PAGE = 0xFFC690  # 쪽 번호(맵 이동에 안 지워지는 칸)
+LIST_ROWS = 7
+LIST_EDGE_FLAG = 0xFFC687  # 목록 창이 열려 있는 동안 1 — 창 엔진 키 처리(`0x29070`)가 끝 줄에서만 위·아래를 돌려주게 하는 표지
+
+
+def _edge_stub(bne_to: int, nogo: int) -> bytes:
+    """창 엔진 키 처리(`and.w $22(a1),d1 / bne.w`)의 자리 — 원래 반환 마스크에 걸리면 그대로 돌려주고, 목록 창이 열려 있으면 **맨 위 줄에서 위 · 맨 아래 줄에서 아래**만 추가로 돌려준다
+    (중간 줄은 원판 창이 직접 움직여 빠르다 — 마스터 11-28 「전체 스크롤 + 빠른 커서」). d0 = 눌린 키, a1 = 창, a2 = 커서 칸."""
+    return _asm(
+        [
+            bytes.fromhex("3200"),  # move.w d0,d1
+            bytes.fromhex("c2690022"),  # and.w $22(a1),d1
+            ("b", 0x66, "go"),
+            bytes.fromhex("4a39") + LIST_EDGE_FLAG.to_bytes(4, "big"),  # tst.b FLAG
+            ("b", 0x67, "nogo"),
+            bytes.fromhex("08000000"),  # btst #0,d0 (위)
+            ("b", 0x67, "chkd"),
+            bytes.fromhex("4a12"),  # tst.b (a2) — 커서가 맨 윗줄?
+            ("b", 0x67, "go"),
+            ("L", "chkd"),
+            bytes.fromhex("08000001"),  # btst #1,d0 (아래)
+            ("b", 0x67, "nogo"),
+            bytes.fromhex("1429000d"),  # move.b $d(a1),d2
+            bytes.fromhex("5302"),  # subq.b #1,d2 — 마지막 줄 번호
+            bytes.fromhex("b412"),  # cmp.b (a2),d2
+            ("b", 0x67, "go"),
+            ("L", "nogo"),
+            bytes.fromhex("4ef9") + nogo.to_bytes(4, "big"),
+            ("L", "go"),
+            bytes.fromhex("4ef9") + bne_to.to_bytes(4, "big"),
+        ]
+    )
+
+
+EDGE_SITE = 0x29070  # c2690022 66000056 (8B) → jmp 스텁 + nop
+EDGE_OLD = bytes.fromhex("c269002266000056")
+LIST_H = [1, 10, 15, 6, 20, 12, 17]
+LIST_BASE = [0x32, 0x7A, 0x8A, 0x9A, 0xAA, 0xBA, 0xCA]
+ITEM_NAME_TBL = 0x338BE
+ITEM_MAX = 117
+LIST_PAGES = (ITEM_MAX + LIST_ROWS - 1) // LIST_ROWS
+
+
+def _list_table(rom) -> bytes:
+    src = bytes(rom.buf[DBG_TBL_SRC : DBG_TBL_SRC + DBG_TBL_HEAD])
+    out = bytearray(src) + bytearray(b"\x20" * 8 + b"\x00\x00") * 26
+    for h, base in zip(LIST_H, LIST_BASE):
+        out[2 * h : 2 * h + 2] = base.to_bytes(2, "big")
+    return bytes(out)
+
+
+def _debug_list(tbl_rom: int, desc_rom: int, desc_len: int, names: int = 0, maxn: int = ITEM_MAX, warp: tuple[int, int, int] | None = None) -> bytes:
+    """목록 창 처리기(인자 없음 — 레지스터 보존, 취소(B)로 돌아온다). 아이템: C = 가방 빈 칸에 한 개. 워프(warp=(표 주소, 길이)): C = 그 칸 맵으로 이동 요청.
+    창은 처음 한 번만 열고, 쪽 넘김(←→)·스크롤(끝 줄에서 ↑↓)은 라벨 글만 다시 그린다(마스터 11-28 「목록창이 사라졌다 나오지 않게, 위아래도 스크롤」).
+    `$FFC690`(단어) = 맨 윗줄의 항목 번호(0부터), 커서 줄은 `$FF1AF3`. 줄 안 위아래 이동은 원판 커서 루프의 이동(`293BC`)을 그대로 부른다 — 위·아래도 돌려받는 키(+0x22)에 넣었기 때문이다."""
+    last = maxn - LIST_ROWS  # 맨 윗줄 번호의 최댓값
+    top = LIST_PAGE.to_bytes(4, "big")
+    return _asm(
+        [
+            bytes.fromhex("48e7fffe"),  # movem.l d0-d7/a0-a6,-(a7)
+            bytes.fromhex("13fc0001") + LIST_EDGE_FLAG.to_bytes(4, "big"),  # move.b #1,FLAG — 끝 줄 위·아래를 돌려받는다
+            bytes.fromhex("4279") + top,  # clr.w top
+            ("r", bytes.fromhex("6100"), "fill"),  # bsr fill — 램 라벨 표
+            # --- 서술자 복사 · 커서 처음으로 · 창 열고 선택 대기
+            bytes.fromhex("41f9") + desc_rom.to_bytes(4, "big"),  # lea desc,a0
+            bytes.fromhex("43f900fffe82"),  # lea $FFFE82,a1
+            bytes.fromhex("303c") + (desc_len - 1).to_bytes(2, "big"),  # move.w #LEN-1,d0
+            ("L", "cp2"),
+            bytes.fromhex("12d8"),  # move.b (a0)+,(a1)+
+            ("r", bytes.fromhex("51c8"), "cp2"),
+            bytes.fromhex("423900ff1af3"),  # clr.b $FF1AF3 — 커서 줄
+            bytes.fromhex("43f900fffe82"),  # lea $FFFE82,a1
+            bytes.fromhex("4eb90002a4c6"),  # jsr $2A4C6.l
+            bytes.fromhex("4e714e714e71"),  # (jsr $26F80 자리 — 그 자리는 디버그 창 줄 라벨 스텁이라 목록 서술자의 줄 0~2 라벨 번호를 토글 상태 번호(1/4·10/13·15/18)로 덮어써, 토글이 켜진 줄이 빈다(마스터 11-28 월드맵 빈 줄))
+            bytes.fromhex("4eb900028fac"),  # jsr $28FAC.l
+            ("L", "got"),
+            bytes.fromhex("3029001e"),  # move.w $1e(a1),d0
+            bytes.fromhex("08000004"),  # btst #4,d0 (B)
+            ("b", 0x66, "cancel"),
+            bytes.fromhex("08000002"),  # btst #2,d0 (왼쪽)
+            ("b", 0x66, "prev"),
+            bytes.fromhex("08000003"),  # btst #3,d0 (오른쪽)
+            ("b", 0x66, "next"),
+            bytes.fromhex("08000000"),  # btst #0,d0 (위)
+            ("b", 0x66, "up"),
+            bytes.fromhex("08000001"),  # btst #1,d0 (아래)
+            ("b", 0x66, "down"),
+            # --- C: 고른 줄 번호(d1, 1부터)
+            bytes.fromhex("7200"),  # moveq #0,d1
+            bytes.fromhex("3239") + top,  # move.w top,d1
+            bytes.fromhex("7400"),  # moveq #0,d2
+            bytes.fromhex("143900ff1af3"),  # move.b $FF1AF3,d2
+            bytes.fromhex("d242"),  # add.w d2,d1
+            bytes.fromhex("5241"),  # addq.w #1,d1
+            bytes.fromhex("0c41") + maxn.to_bytes(2, "big"),  # cmpi.w #MAX,d1
+            ("b", 0x62, "again"),  # bhi
+            *(
+                [
+                    bytes.fromhex("5341"),  # subq.w #1,d1
+                    bytes.fromhex("41f9") + warp[1].to_bytes(4, "big"),  # lea idxmap,a0 — 줄 → 지명 번호
+                    bytes.fromhex("7400"),  # moveq #0,d2
+                    bytes.fromhex("14301000"),  # move.b (a0,d1.w),d2
+                    bytes.fromhex("43f900ff208c"),  # lea $FF208C.l,a1
+                    ("r", bytes.fromhex("45fa"), "tmpl"),  # lea tmpl(pc),a2
+                    bytes.fromhex("7621"),  # moveq #33,d3
+                    ("L", "cpw"),
+                    bytes.fromhex("12da"),  # move.b (a2)+,(a1)+
+                    ("r", bytes.fromhex("51cb"), "cpw"),  # dbra d3,cpw
+                    bytes.fromhex("3002"),  # move.w d2,d0 — 날개와 같은 길: d0 = 지명 번호
+                    bytes.fromhex("4eb900007ee8"),  # jsr $7EE8.l — `$FF1AFD`=번호 · 지명 0 · 맵 id 0x2012(원판 날개의 이동 요청)
+                    # 이벤트 깃발 128B 를 저장해 두고(도착 스크립트가 켜는 「방문」 깃발을 되돌린다 — 마스터 11-29 「디버그 워프로 안 간 해적섬이 날개 목록에 생김」) 180프레임 뒤 프레임 루프가 되돌린다
+                    bytes.fromhex("41f900ff1b5c"),  # lea $FF1B5C.l,a0
+                    bytes.fromhex("43f900fff900"),  # lea $FFF900.l,a1
+                    bytes.fromhex("303c007f"),  # move.w #127,d0
+                    ("L", "svf"),
+                    bytes.fromhex("12d8"),  # move.b (a0)+,(a1)+
+                    ("r", bytes.fromhex("51c8"), "svf"),  # dbra d0,svf
+                    bytes.fromhex("33fc00b400ffc688"),  # move.w #180,$FFC688.l
+                    bytes.fromhex("0039000400ff1853"),  # ori.b #4,$FF1853.l — 맵 이동 요청
+                    ("b", 0x60, "cancel"),
+                ]
+                if warp
+                else [
+                    bytes.fromhex("41f900ff1b10"),  # lea $FF1B10.l,a0 — 가방 28칸
+                    bytes.fromhex("741b"),  # moveq #27,d2
+                    ("L", "fs"),
+                    bytes.fromhex("4a18"),  # tst.b (a0)+
+                    ("b", 0x67, "put"),
+                    ("r", bytes.fromhex("51ca"), "fs"),  # dbra d2,fs
+                    ("b", 0x60, "again"),
+                    ("L", "put"),
+                    bytes.fromhex("1141ffff"),  # move.b d1,-1(a0)
+                ]
+            ),
+            ("L", "again"),
+            bytes.fromhex("137c00fd0024"),  # move.b #$FD,$24(a1) — 창을 다시 열지 않고 커서 루프로
+            bytes.fromhex("4eb900028fac"),  # jsr $28FAC.l
+            ("b", 0x60, "got"),
+            # --- 쪽 넘김: 맨 윗줄 ∓7 (끝에서 한 번 더 누르면 반대쪽 끝으로)
+            ("L", "prev"),
+            bytes.fromhex("3039") + top,  # move.w top,d0
+            ("b", 0x67, "pw"),  # beq → 처음에서 ← = 마지막 쪽
+            bytes.fromhex("0440") + LIST_ROWS.to_bytes(2, "big"),  # subi.w #7,d0
+            ("b", 0x6C, "sp"),  # bge
+            bytes.fromhex("7000"),  # moveq #0,d0
+            ("b", 0x60, "sp"),
+            ("L", "pw"),
+            bytes.fromhex("303c") + last.to_bytes(2, "big"),  # move.w #LAST,d0
+            ("b", 0x60, "sp"),
+            ("L", "next"),
+            bytes.fromhex("3039") + top,
+            bytes.fromhex("0c40") + last.to_bytes(2, "big"),  # cmpi.w #LAST,d0
+            ("b", 0x67, "nw"),  # beq → 끝에서 → = 처음
+            bytes.fromhex("0640") + LIST_ROWS.to_bytes(2, "big"),  # addi.w #7,d0
+            bytes.fromhex("0c40") + last.to_bytes(2, "big"),  # cmpi.w #LAST,d0
+            ("b", 0x6F, "sp"),  # ble
+            bytes.fromhex("303c") + last.to_bytes(2, "big"),  # move.w #LAST,d0
+            ("b", 0x60, "sp"),
+            ("L", "nw"),
+            bytes.fromhex("7000"),
+            ("b", 0x60, "sp"),
+            # --- 줄 이동: 줄 안이면 원판 커서 이동, 위·아래 끝 줄이면 한 줄 스크롤(목록 끝에서는 반대쪽으로 감김)
+            ("L", "up"),
+            bytes.fromhex("4a3900ff1af3"),  # tst.b $FF1AF3
+            ("b", 0x66, "ustep"),
+            bytes.fromhex("3039") + top,
+            ("b", 0x67, "uw"),
+            bytes.fromhex("5340"),  # subq.w #1,d0
+            ("b", 0x60, "sp"),
+            ("L", "uw"),
+            bytes.fromhex("13fc000600ff1af3"),  # move.b #6,$FF1AF3 — 커서는 마지막 줄
+            bytes.fromhex("303c") + last.to_bytes(2, "big"),
+            ("b", 0x60, "sp"),
+            ("L", "ustep"),
+            bytes.fromhex("7001"),  # moveq #1,d0 (위)
+            ("b", 0x60, "step"),
+            ("L", "down"),
+            bytes.fromhex("0c3900060 0ff1af3".replace(" ", "")),  # cmpi.b #6,$FF1AF3
+            ("b", 0x65, "dstep"),  # bcs
+            bytes.fromhex("3039") + top,
+            bytes.fromhex("0c40") + last.to_bytes(2, "big"),
+            ("b", 0x67, "dw"),
+            bytes.fromhex("5240"),  # addq.w #1,d0
+            ("b", 0x60, "sp"),
+            ("L", "dw"),
+            bytes.fromhex("423900ff1af3"),  # clr.b $FF1AF3 — 커서는 첫 줄
+            bytes.fromhex("7000"),
+            ("b", 0x60, "sp"),
+            ("L", "dstep"),
+            bytes.fromhex("7002"),  # moveq #2,d0 (아래)
+            ("L", "step"),
+            ("r", bytes.fromhex("6100"), "stepfn"),  # bsr stepfn — 커서만 한 줄 옮긴 뒤 키 대기로 돌아온다
+            ("b", 0x60, "got"),
+            # --- 맨 윗줄 d0 로 라벨 글만 다시 그린다(깜빡임·창 닫힘 없음 — 디버그 창 값 갱신과 같은 방식)
+            ("L", "sp"),
+            # 쪽 넘김·끝 줄 스크롤 때도 일반 커서 이동과 같은 소리(원판 `0x293F4` 와 같은 호출 — d2=1, d3=5, `jsr $6776`; 마스터 11-28)
+            bytes.fromhex("48e7f000"),  # movem.l d0-d3,-(a7)
+            bytes.fromhex("143c0001"),  # move.b #1,d2
+            bytes.fromhex("7600"),  # moveq #0,d3
+            bytes.fromhex("163c0005"),  # move.b #5,d3
+            bytes.fromhex("4eb900006776"),  # jsr $6776.l
+            bytes.fromhex("4cdf000f"),  # movem.l (a7)+,d0-d3
+            bytes.fromhex("33c0") + top,  # move.w d0,top
+            ("r", bytes.fromhex("6100"), "fill"),
+            bytes.fromhex("43f900fffe82"),  # lea $FFFE82,a1
+            bytes.fromhex("4e714e714e71"),  # (jsr $26F80 자리 — 쪽 넘김·스크롤에도 라벨 스텁이 남아 있어 줄 0~2 가 비었다: 마스터 11-29 「아이템 목록 맨 위 두 줄 빔」, 첫 그리기만 고쳤던 것)
+            bytes.fromhex("4eb900027f4a"),  # jsr $27F4A.l — 크기 계산 · 버퍼 0 · 틀·바탕
+            bytes.fromhex("4eb9000280a6"),  # jsr $280A6.l
+            bytes.fromhex("4eb900028f22"),  # jsr $28F22.l
+            bytes.fromhex("4eb9000280bc"),  # jsr $280BC.l — 글(라벨 칸)
+            bytes.fromhex("4eb900028252"),  # jsr $28252.l — 버퍼를 화면으로
+            bytes.fromhex("4eb9000282d6"),  # jsr $282D6.l
+            ("b", 0x60, "again"),
+            ("L", "cancel"),
+            bytes.fromhex("4239") + LIST_EDGE_FLAG.to_bytes(4, "big"),  # clr.b FLAG
+            bytes.fromhex("43f900fffe82"),
+            bytes.fromhex("4eb90002835a"),  # jsr $2835A.l — 창 닫기
+            bytes.fromhex("4cdf7fff"),  # movem.l (a7)+,d0-d7/a0-a6
+            bytes.fromhex("4e75"),  # rts
+            # --- 커서 한 줄(d0 = 1 위 · 2 아래): 원판 커서 루프의 이동 길(`290A2`)을 그대로 — 이동 뒤 같은 루프가 키 대기로 이어진다
+            ("L", "stepfn"),
+            bytes.fromhex("48e7fffe"),  # movem.l d0-d7/a0-a6,-(a7) — 루프 끝(`29120`)이 복원한다
+            bytes.fromhex("49f900ff1ff0"),  # lea $FF1FF0.l,a4
+            bytes.fromhex("24690012"),  # movea.l $12(a1),a2
+            bytes.fromhex("4eb9000293bc"),  # jsr $293BC.l — 커서 한 줄
+            bytes.fromhex("4ef900028fd4"),  # jmp $28FD4.l — 커서 다시 그리기 → 키 대기
+            # --- 램 라벨 표 채우기: 템플릿 복사 + 줄마다 (맨 윗줄 + 줄 번호) 번째 이름
+            ("L", "fill"),
+            bytes.fromhex("48e7fffe"),  # movem.l d0-d7/a0-a6,-(a7)
+            bytes.fromhex("41f9") + tbl_rom.to_bytes(4, "big"),  # lea tbl,a0
+            bytes.fromhex("43f9") + LIST_RAM.to_bytes(4, "big"),  # lea LIST_RAM,a1
+            bytes.fromhex("303c0137"),  # move.w #$137,d0
+            ("L", "cp"),
+            bytes.fromhex("12d8"),  # move.b (a0)+,(a1)+
+            ("r", bytes.fromhex("51c8"), "cp"),  # dbra d0,cp
+            bytes.fromhex("7600"),  # moveq #0,d3
+            bytes.fromhex("3639") + top,  # move.w top,d3
+            ("r", bytes.fromhex("47fa"), "hl"),  # lea hl(pc),a3
+            bytes.fromhex("7a00"),  # moveq #0,d5
+            ("L", "row"),
+            bytes.fromhex("7000"),  # moveq #0,d0
+            bytes.fromhex("10335000"),  # move.b (a3,d5.w),d0
+            bytes.fromhex("c0fc000a"),  # mulu #10,d0
+            bytes.fromhex("45f9") + (LIST_RAM + DBG_TBL_HEAD).to_bytes(4, "big"),  # lea LIST_RAM+0x34,a2
+            bytes.fromhex("d5c0"),  # adda.l d0,a2
+            bytes.fromhex("3203"),  # move.w d3,d1
+            bytes.fromhex("d245"),  # add.w d5,d1
+            bytes.fromhex("5241"),  # addq.w #1,d1 — 항목 번호
+            bytes.fromhex("0c41") + maxn.to_bytes(2, "big"),  # cmpi.w #MAX,d1
+            ("b", 0x62, "blank"),  # bhi
+            bytes.fromhex("c2fc000f"),  # mulu #15,d1
+            bytes.fromhex("41f9") + (names or ITEM_NAME_TBL).to_bytes(4, "big"),  # lea names,a0
+            bytes.fromhex("d1c1"),  # adda.l d1,a0
+            bytes.fromhex("7c0d"),  # moveq #13,d6
+            ("L", "skp"),
+            bytes.fromhex("0c180020"),  # cmpi.b #$20,(a0)+
+            ("b", 0x66, "found"),
+            ("r", bytes.fromhex("51ce"), "skp"),  # dbra d6,skp
+            ("b", 0x60, "done"),
+            ("L", "found"),
+            bytes.fromhex("5388"),  # subq.l #1,a0
+            ("L", "cpn"),
+            bytes.fromhex("1018"),  # move.b (a0)+,d0
+            bytes.fromhex("0c000006"),  # cmpi.b #6,d0
+            ("b", 0x67, "done"),
+            bytes.fromhex("14c0"),  # move.b d0,(a2)+
+            ("r", bytes.fromhex("51ce"), "cpn"),  # dbra d6,cpn
+            ("L", "done"),
+            bytes.fromhex("4212"),  # clr.b (a2)
+            ("L", "blank"),
+            bytes.fromhex("5245"),  # addq.w #1,d5
+            bytes.fromhex("0c450007"),  # cmpi.w #7,d5
+            ("b", 0x66, "row"),
+            bytes.fromhex("4cdf7fff"),  # movem.l (a7)+,d0-d7/a0-a6
+            bytes.fromhex("4e75"),  # rts
+            ("L", "hl"),
+            bytes(LIST_H) + b"\x00",
+            *([("L", "tmpl"), (common.OUT_DIR / "text/script/156.bin").read_bytes()[0xEA : 0xEA + 34]] if warp else []),
+        ]
+    )
+
+
+_LS = len(_debug_list(0, 0, 1))
+WARPLIST_AT = LIST_AT + _LS + (_LS % 2)  # 워프 목록 처리기(아이템 처리기 바로 뒤)
 
 
 def _menu_debug_rows(rom, cs) -> None:
@@ -785,6 +1405,76 @@ def _menu_debug_rows(rom, cs) -> None:
         + b"\xff" * (tbl_at - lab_at - len(lab))
         + tbl,
     )
+    ltbl = _list_table(rom)
+    slen = len(_debug_list(0, 0, 1))
+    wlen = len(_debug_list(0, 0, 1, maxn=WARPLIST_MAXN, warp=(0, 0, 0)))
+    wstub_at = LIST_AT + slen + (slen % 2)
+    ltbl_at = wstub_at + wlen + (wlen % 2)  # 처리기 둘(아이템 · 워프) → 라벨 표 → 서술자 → 워프 이름 칸
+    ldesc_at = ltbl_at + len(ltbl)
+    ldesc_at += ldesc_at % 2
+    ldesc = _debug_desc(bytes(rom.buf), LIST_RAM, ids=LIST_H, ret_mask=0x013C)
+    wnames_at = ldesc_at + len(ldesc)
+    wnames_at += wnames_at % 2
+    wnames = bytearray(b"\x20" * 14 + b"\x06")  # 번호 0 칸(안 쓴다 — 번호는 1부터)
+    for nm, _ti in WARP_PLACES:
+        t = cs.encode(nm)
+        assert len(t) <= 14, (nm, len(t))
+        wnames += b"\x20" * (14 - len(t)) + t + b"\x06"
+    widx_at = wnames_at + len(wnames)
+    widx = bytes(ti for _nm, ti in WARP_PLACES)
+    edge_at = widx_at + len(widx)
+    edge_at += edge_at % 2
+    edge = _edge_stub(0x290CC, EDGE_SITE + 8)  # bne.w 의 목적지 0x290CC · 원래 다음 명령 0x29078
+    lend = edge_at + len(edge)
+    step_at = lend + lend % 2
+    cam_at = step_at + len(QA_STEP) + len(QA_STEP) % 2
+    trim_at = cam_at + len(QA_CAMF)
+    trim_at += trim_at % 2
+    vb_at = trim_at + len(NAMETRIM)
+    vb_at += vb_at % 2
+    lend = vb_at + len(VBHOOK)
+    assert lend <= QA_WARP_AT, (hex(lend), hex(QA_WARP_AT))
+    lstub = _debug_list(ltbl_at, ldesc_at, len(ldesc))
+    wstub = _debug_list(ltbl_at, ldesc_at, len(ldesc), names=wnames_at, maxn=WARPLIST_MAXN, warp=(QA_WARP_AT_TAB, widx_at, len(QA_WARP_SCENES)))
+    assert len(lstub) == slen and len(wstub) == wlen
+    lblob = (
+        lstub.ljust(wstub_at - LIST_AT, b"\xff")
+        + wstub.ljust(ltbl_at - wstub_at, b"\xff")
+        + ltbl.ljust(ldesc_at - ltbl_at, b"\xff")
+        + ldesc.ljust(wnames_at - ldesc_at, b"\xff")
+        + bytes(wnames)
+        + widx
+        + b"\xff" * (edge_at - widx_at - len(widx))
+        + edge.ljust(step_at - edge_at, b"\xff")
+        + QA_STEP.ljust(len(QA_STEP) + len(QA_STEP) % 2, b"\xff")
+        + QA_CAMF.ljust(trim_at - cam_at, b"\xff")
+        + NAMETRIM.ljust(vb_at - trim_at, b"\xff")
+        + VBHOOK
+    )
+    if set(rom.buf[LIST_AT:lend]) != {0xFF}:
+        raise SystemExit("목록 창: 꼬리 빈 자리가 비어 있지 않다")
+    rom.allowed["debug-list"] = (LIST_AT, lend)
+    rom.write("debug-list", LIST_AT, lblob)
+    if bytes(rom.buf[EDGE_SITE : EDGE_SITE + 8]) != EDGE_OLD:
+        raise SystemExit("목록 창 가장자리: 0x29070 원본이 다르다")
+    rom.allowed["debug-list-edge-site"] = (EDGE_SITE, EDGE_SITE + 8)
+    rom.write("debug-list-edge-site", EDGE_SITE, bytes.fromhex("4ef9") + edge_at.to_bytes(4, "big") + bytes.fromhex("4e71"))
+    if bytes(rom.buf[QA_STEP_SITE : QA_STEP_SITE + 6]) != QA_STEP_OLD:
+        raise SystemExit("월드맵 고속 걸음: 0x18C08 원본이 다르다")
+    rom.allowed["debug-step-site"] = (QA_STEP_SITE, QA_STEP_SITE + 6)
+    rom.write("debug-step-site", QA_STEP_SITE, bytes.fromhex("4eb9") + step_at.to_bytes(4, "big"))
+    if bytes(rom.buf[QA_CAMF_SITE : QA_CAMF_SITE + 6]) != QA_CAMF_OLD:
+        raise SystemExit("월드맵 고속 카메라: 0x1ACEE 원본이 다르다")
+    rom.allowed["debug-camf-site"] = (QA_CAMF_SITE, QA_CAMF_SITE + 6)
+    rom.write("debug-camf-site", QA_CAMF_SITE, bytes.fromhex("4eb9") + cam_at.to_bytes(4, "big"))
+    if bytes(rom.buf[NAMETRIM_SITE : NAMETRIM_SITE + 6]) != NAMETRIM_OLD:
+        raise SystemExit("목록 지명 앞 공백: 0x1046 원본이 다르다")
+    rom.allowed["list-nametrim-site"] = (NAMETRIM_SITE, NAMETRIM_SITE + 6)
+    rom.write("list-nametrim-site", NAMETRIM_SITE, bytes.fromhex("4eb9") + trim_at.to_bytes(4, "big"))
+    if bytes(rom.buf[VBHOOK_SITE : VBHOOK_SITE + 8]) != VBHOOK_OLD:
+        raise SystemExit("VBlank 머리: 0xB618 원본이 다르다")
+    rom.allowed["debug-vbhook-site"] = (VBHOOK_SITE, VBHOOK_SITE + 8)
+    rom.write("debug-vbhook-site", VBHOOK_SITE, bytes.fromhex("4eb9") + vb_at.to_bytes(4, "big") + bytes.fromhex("4e71"))
     for lbl, site, old, new in (
         ("debug-lea", DBG_LEA_SITE, DBG_DESC_SRC.to_bytes(4, "big"), desc_at.to_bytes(4, "big")),
         (
@@ -821,6 +1511,9 @@ def _menu_debug_rows(rom, cs) -> None:
         ("debug-cam", QA_CAM_AT, QA_CAM),
         ("debug-pat", QA_PAT_AT, QA_PAT),
         ("debug-lvhud", LVHUD_AT, LVHUD),
+        ("debug-battle", BATTLE_AT, BATTLE_STUB),
+        ("debug-encst", ENCST_AT, ENCST_STUB),
+        ("debug-caveb", CAVEB_AT, CAVEB_STUB),
     ):
         if set(rom.buf[at2 : at2 + len(body)]) != {0xFF}:
             raise SystemExit(f"{lbl}: 꼬리 빈 자리({at2:#x})가 비어 있지 않다")
@@ -833,6 +1526,9 @@ def _menu_debug_rows(rom, cs) -> None:
         ("debug-pat-site", QA_PAT_SITE, QA_PAT_OLD, QA_PAT_PATCH),
         ("debug-skip-site", DEBUG_SKIP_SITE, None, DEBUG_SKIP_PATCH),
         ("debug-lvhud-site", LVHUD_SITE, LVHUD_OLD, LVHUD_PATCH),
+        ("debug-battle-site", BATTLE_SITE, BATTLE_OLD, BATTLE_PATCH),
+        ("debug-encst-site", ENCST_SITE, ENCST_OLD, ENCST_PATCH),
+        *((f"debug-caveb-site-{site:x}", site, CAVEB_OLD, CAVEB_PATCH) for site in CAVEB_SITES),
     ):
         if old is not None and bytes(rom.buf[site : site + len(old)]) != old:
             raise SystemExit(f"{lbl}: {site:#x} 의 원본 명령이 다르다")
@@ -1548,6 +2244,9 @@ def collect_chars(tm: dict) -> set[str]:
     chars.update(field_names.chars())  # 대본 블록 91 지명 표(문안 스트림 밖) — 늘 굽는다
     chars.update(party_template.chars())  # 블록 141 파티 합류 레코드(소니아) — 늘 굽는다
     chars.update(actor_names.chars())  # 블록 161 배우 이름 레코드(문안 스트림 밖) — 늘 굽는다
+    chars.update(c for nm, v, _n in DBG_WIDE.values() for c in nm + v)  # 디버그 창 라벨(문안 밖) — 늘 굽는다
+    chars.update(c for t, _n in DBG_WIDE_TEXT.values() for c in t)
+    chars.update(c for nm, _ti in WARP_PLACES for c in nm)  # 워프 목록 지명(문안 밖)
     return chars
 
 
