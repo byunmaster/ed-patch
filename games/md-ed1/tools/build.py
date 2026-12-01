@@ -220,7 +220,52 @@ QA_WALL = _asm(
     ]
 )
 # ⏸ 보류(굽지 않는다 — qa-debug 가 사라져 켜는 길이 없다, 메뉴 「경험치UP」은 +1 레벨) 「경험치UP」 한 번에 +10 레벨(상한 99) — 원판은 +1(`0x27350` 의 `bsr.w $2735A`). 같은 자리에서 jmp 로 빠져나가 한 번에 최대 10번 레벨업 루틴을 부르고, 경험치를 새 레벨 문턱으로 다시 쓴다.
-QA_LV_AT = QA_WALL_AT + len(QA_WALL)
+# 카메라 추적 속도(마스터 11-28 「화면이 따라오는 속도를 높여봐. 빠름과 같으면 고속이동이 있을 필요가 없지」) — 필드 스크롤은 걸음마다 목표값(`$FF2084`)이
+# 8px 씩 바뀌고 현재값이 프레임당 `d4`px 씩 따라간다(`0x1974C`: 기본 4, 시스템 이동속도가 보통이면 2·느림이면 1 로 줄인다). 고속(보행 지연 1)은 프레임당 8px 를
+# 걸으므로 카메라가 뒤처진다 — 고속이 켜졌을 때(디버그 `$FF01B2`=0x62 + `$FFC682`≠0)만 한 프레임에 목표까지 따라붙게 한다(목표는 8px 단위라 넘치지 않는다 — 값이 8px 걸음의 배수가 아닐 때만 안 맞는데 현재값도 같은 단위로만 움직인다). 꺼져 있으면 원판 흐름 그대로.
+QA_CAM_AT = QA_WALL_AT + len(QA_WALL)
+QA_CAM_SITE = 0x1974C
+QA_CAM_OLD = bytes.fromhex("0839000200ff185d")  # btst.b #2,$FF185D.l
+QA_CAM = _asm(
+    [
+        bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
+        ("b", 0x66, "orig"),
+        bytes.fromhex("4a39") + _MOVE,  # tst.b $FFC682 — 고속 토글
+        ("b", 0x67, "orig"),
+        bytes.fromhex("3800 9842 6a02 4444".replace(" ", "")),  # d4 = |목표 − 현재|(x) — 고속은 한 프레임에 목표까지 따라붙는다(8px 단위 목표라 넘치지 않는다)
+        bytes.fromhex("3a01 9a43 6a02 4445".replace(" ", "")),  # d5 = |목표 − 현재|(y)
+        bytes.fromhex("4e75"),  # rts
+        ("L", "orig"),
+        QA_CAM_OLD,  # 원래 명령
+        bytes.fromhex("4ef900019754"),  # jmp $19754
+    ]
+)
+QA_CAM_PATCH = bytes.fromhex("4ef9") + QA_CAM_AT.to_bytes(4, "big") + bytes.fromhex("4e71")
+
+# 타일 패턴 DMA(`0x1AF18`, 슬롯 16칸 × 512B 를 **매 프레임** VRAM 으로 올리는 서브루틴) — 고속 걸음 리듬의 프레임 초과 주범(11-28 헤드리스: 이 루틴을 빼면 간격 2프레임이 16~56% → 8~24%).
+# 고속이 켜졌을 때만 네 프레임에 한 번만 올린다(애니메이션 타일이 15fps 가 된다). 꺼져 있으면 원판 그대로.
+QA_PAT_AT = QA_CAM_AT + len(QA_CAM)
+QA_PAT_SITE = 0x1AF18
+QA_PAT_OLD = bytes.fromhex("43f900ff5690")  # lea.l $FF5690.l,a1
+QA_PAT_TOGGLE = 0xFFC683  # 프레임 홀짝(디버그 토글 램 `$FFC680` 대)
+QA_PAT = _asm(
+    [
+        bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
+        ("b", 0x66, "orig"),
+        bytes.fromhex("4a39") + _MOVE,  # tst.b $FFC682 — 고속 토글
+        ("b", 0x67, "orig"),
+        bytes.fromhex("5239") + QA_PAT_TOGGLE.to_bytes(4, "big"),  # addq.b #1,$FFC683
+        bytes.fromhex("02390003") + QA_PAT_TOGGLE.to_bytes(4, "big"),  # andi.b #3,$FFC683
+        ("b", 0x66, "skip"),  # 4프레임에 한 번만 올린다
+        ("L", "orig"),
+        QA_PAT_OLD,
+        bytes.fromhex("4ef90001af1e"),  # jmp $1AF1E
+        ("L", "skip"),
+        bytes.fromhex("4e75"),  # rts
+    ]
+)
+QA_PAT_PATCH = bytes.fromhex("4ef9") + QA_PAT_AT.to_bytes(4, "big")
+QA_LV_AT = QA_PAT_AT + len(QA_PAT)
 QA_LV_SITE = 0x27350
 QA_LV_OLD = bytes.fromhex("61000008 4cdf7fff".replace(" ", ""))
 QA_LV = _asm(
@@ -246,7 +291,7 @@ LVHUD_SITE = 0x27354
 LVHUD_OLD = bytes.fromhex("4cdf7fff4e75")
 LVHUD_AT = QA_LV_AT + len(QA_LV)
 LVHUD_AT += LVHUD_AT % 2
-assert QA_SPEED_AT % 2 == 0 and QA_WALL_AT % 2 == 0 and QA_LV_AT % 2 == 0, (
+assert QA_SPEED_AT % 2 == 0 and QA_WALL_AT % 2 == 0 and QA_CAM_AT % 2 == 0 and QA_PAT_AT % 2 == 0 and QA_LV_AT % 2 == 0, (
     hex(QA_SPEED_AT),
     hex(QA_WALL_AT),
 )
@@ -773,6 +818,8 @@ def _menu_debug_rows(rom, cs) -> None:
         ("debug-warp", QA_WARP_AT, wb),
         ("debug-speed", QA_SPEED_AT, QA_SPEED),
         ("debug-wall", QA_WALL_AT, QA_WALL),
+        ("debug-cam", QA_CAM_AT, QA_CAM),
+        ("debug-pat", QA_PAT_AT, QA_PAT),
         ("debug-lvhud", LVHUD_AT, LVHUD),
     ):
         if set(rom.buf[at2 : at2 + len(body)]) != {0xFF}:
@@ -782,6 +829,8 @@ def _menu_debug_rows(rom, cs) -> None:
     for lbl, site, old, new in (
         ("debug-speed-site", QA_SPEED_SITE, QA_SPEED_OLD, QA_JMP(QA_SPEED_AT)),
         ("debug-wall-site", QA_WALL_SITE, QA_WALL_OLD, QA_JMP(QA_WALL_AT)),
+        ("debug-cam-site", QA_CAM_SITE, QA_CAM_OLD, QA_CAM_PATCH),
+        ("debug-pat-site", QA_PAT_SITE, QA_PAT_OLD, QA_PAT_PATCH),
         ("debug-skip-site", DEBUG_SKIP_SITE, None, DEBUG_SKIP_PATCH),
         ("debug-lvhud-site", LVHUD_SITE, LVHUD_OLD, LVHUD_PATCH),
     ):
