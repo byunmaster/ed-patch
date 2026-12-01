@@ -16,11 +16,14 @@ PY="$ROOT/.venv/bin/python"
 [ -x "$PY" ] || PY=python3
 
 fail=0
+_gate_t0=$(date +%s)
 
 # ⚠ 파이프는 종료 코드를 먹는다 — 출력을 먼저 받고 종료 코드를 따로 본다(ss-ed3 게이트와 같은 이유).
 _run() {
   _gate=$1; _tail=$2; shift 2
+  _t0=$(date +%s)
   _out=$("$@" 2>&1) && _rc=0 || _rc=$?
+  _dt=$(( $(date +%s) - _t0 ))
   if [ "$_tail" -gt 0 ]; then
     # 🔴 `tail` 이 잘라 낸 앞부분의 🔴 줄은 **따로 올린다** — ss-ed1+2 에서 합계 줄이 가려져
     #    일본어가 남은 빌드가 초록으로 보였다(09-27 관리자 공통 점검).
@@ -30,6 +33,8 @@ _run() {
     fi
     printf '%s\n' "$_out" | tail -"$_tail" | sed 's/^/   /'
   else printf '%s\n' "$_out" | sed 's/^/   /'; fi
+  # ⏱ 단계마다 걸린 시간(다음 점검용, 마스터 11-27) — 3초 미만은 소음이라 안 찍는다. 한 프로세스 러너는 안에서 따로 찍는다.
+  [ "$_dt" -lt 3 ] || echo "   ⏱ ${_dt}s"
   [ "$_rc" -eq 0 ] || [ "$_gate" = warn ] || fail=1
 }
 run()  { _run gate "$@"; }
@@ -75,27 +80,15 @@ echo "  ── 고유명사 정본이 원본과 맞나"
 run 0 "$PY" "$G/tools/check_glossary.py" --disc ed3
 # ED4 정본 대조는 ps1-ed4 게이트로 옮김(10-24, 정본이 씬 대본 이름까지 담게 됨)
 
-echo "  ── 조사 일치(F8) · 일본어 잔존(F7)"
-# 🔴 게이트다 — 이름 뒤 조사가 받침과 맞나·병기가 안 풀린 채 남았나 / 「옮겼다」고 올린 자리에 가나·한자가 섞였나.
-#    ⚠ 미번역은 실패가 아니다(옮긴 자리만 본다 — 늘 빨간불이면 아무도 안 본다).
-run 0 "$PY" "$G/tools/check_josa.py" --disc ed3
-run 0 "$PY" "$G/tools/check_jp_left.py" --disc ed3
+echo "  ── 정적 전수 한 프로세스 (조사 · 일본어 잔존 · 재조판 · 줄·쪽 지표 · 한 줄 문장 · 가운데 맞춤 · 이름 메아리 · 조판 규칙 · 변수 간격 · 말투 경보 · 문장부호 · 구운 조판 · 번역 정본 · 멤버 예산)"
+# 🔴 게이트다 — 검사 열넷이 각자 정본 전량을 읽고 같은 창을 다시 조판하던 것(합 약 90초)을 **한 프로세스**에서 돌려 순수 함수 둘
+#    (`typeset.reflow` · `script.load_effective`)을 기억한다(마스터 11-27 「조판 공유」). 디스크 캐시가 아니라 낡은 결과 재사용이 없다.
+#    각 검사는 예전과 같은 코드·인자라 출력·종료 코드가 같다(단계 목록 `tools/gate_static.py:STEPS`). 단계마다 ⏱ 시간을 찍는다.
+run 0 "$PY" "$G/tools/gate_static.py"
 # 🔴 문안에 사용자 영역(PUA) 글자가 섞이면 실패 — 다른 기종 문안을 가져오다 딸려 온 자리표시 글자가 다른 글리프로 구워진다(10-18 md-ed2). 일부러 쓰는 것은 허용 목록.
 run 0 "$PY" "$G/tools/check_pua.py"
-echo "  ── 창 단위 재조판 (어절 단위 · 한 줄 24글리프 · 띄어 쓴 정본 이름 한 줄 — 마스터 10-20)"
-run 0 "$PY" "$G/tools/check_reflow.py"
 
-echo "  ── 줄·쪽 나눔 지표 (번역 규칙 2-16 — 래칫: 기준선보다 늘면 실패)"
-# 🔴 게이트다(래칫, 마스터 10-26) — 쪽 끝 한 어절 고아(a) · 문장 중간 한 낱말로 끝나는 쪽(b) · 문장 중간 손 개행(c) · 절째 내리면 들어가는데 쪼갠 줄(d)을
-#    조판 결과 전수로 센다. 눈으로 검수한 뒤에도 남던 부류라 기계 지표로 잡는다. 기준선은 `wrap_metrics_baseline.json`.
-run 0 "$PY" "$G/tools/wrap_metrics.py" --check
 
-echo "  ── 한 줄 문장(2-10) · 쉼표(2-13) 정적 전수 (래칫 — 마스터 11-03)"
-# 🔴 게이트다 — 한 줄에 드는 문장이 두 줄로 쪼개진 창 · 「뺀다」 부류 쉼표 후보를 구운 글로 센다. 후보는 결함 수가 아니다(남기는 부류가 섞임) —
-#    명백한 꼴만 고치고 나머지는 `screen_rules_baseline.json` 에 둔다. 기준선보다 늘면 실패.
-run 0 "$PY" "$G/tools/check_screen_rules.py" --check
-echo "  ── 가운데 맞춤 전수(2-8) — 줄 끝 부호를 뺀 실제 픽셀 폭, 좌우 여백 차 1px (마스터 11-03)"
-run 0 "$PY" "$G/tools/check_centered.py"
 
 echo "  ── 월드맵 패널 넘침(칸 수 안에 드는가)"
 # 🔴 게이트다 — 패널 줄이 원판 칸을 넘으면 그 항목은 일본어로 남는다. (제어 열 보존은 build 가 서서 지킨다.)
@@ -105,21 +98,10 @@ echo "  ── 자기 표 0 (게임 폴더에 JP→KR 이름·라벨 표가 남�
 # 🔴 게이트다 — 사전·정본이 유일한 출처다(마스터 10-08). 스태프롤만 예외(게임마다 제작진이 다르다).
 run 0 "$PY" "$G/tools/check_own_tables.py"
 
-echo "  ── 이름창≠본문 메아리(F4) · 조판 규칙(F3)"
-# 🔴 게이트다 — 본문이 화자 이름으로 시작하면 화면에 이름이 두 번 나온다 / 줄바꿈 뒤 줄 머리 부호·어절 쪼갬·폭 초과.
-run 0 "$PY" "$G/tools/check_name_echo.py" --disc ed3
-run 0 "$PY" "$G/tools/check_typeset_rules.py" --disc ed3
 
 echo "  ── 마스터 판정 문안 (되돌림 방지 — master_rulings.json)"
 # 🔴 게이트다 — 검수·재조판이 마스터 판정을 원문만 보고 되돌린 사고(ss-ed3 10-29: 「로그 씨」 세 번 · 「폐하」)를 막는다. 판정을 받으면 json 에 한 줄 더한다.
 run 0 "$PY" scripts/check/master_rulings.py --game ps1-ed3
-run 0 "$PY" "$G/tools/check_var_spacing.py"
-echo "  ── 말투 경보(래칫 — 반말 줄 속 듣는 이 -시- · 원문 대비 길이 급감, 11-13) · 「그대」 금지는 master_rulings"
-run 0 "$PY" "$G/tools/check_register_alarms.py" --disc ed3
-echo "  ── 문장부호 전수(1-1·1-3·2-12 — 전각 ！？ · ・ · 띄어 쓴 … · 원문 점 n→… round(n/3) · ！？ 순서, 11-13)"
-run 0 "$PY" "$G/tools/check_punct.py"
-echo "  ── 구운 조판 전수 (첫 칸 공백 · 고아 부호 · 빈 줄 · 부호 앞뒤 공백 · 낱말 속 접힘 · 넘침 — 마스터 10-31)"
-run 0 "$PY" "$G/tools/check_baked_layout.py"
 
 echo "  ── 재삽입 구조 (포인터가 다 풀리고 항등 재구축이 바이트 동일한가)"
 # 🔴 게이트다 — 항등 재구축이 깨지면 우리 파서가 구조를 잘못 읽는 것이고,
@@ -139,14 +121,6 @@ echo "  ── 조판 상수가 원본을 담나"
 run 0 "$PY" "$G/tools/typeset.py" --disc ed3 --check
 run 0 "$PY" "$G/tools/typeset.py" --disc ed4 --check
 
-echo "  ── 번역 정본 (원문 지문 · 조판)"
-# 🔴 게이트다 — 색인이 밀리면 **번역이 남의 자리에 붙는다.** 원문 지문이 그걸 잡는다.
-#    ⚠ 진행률은 실패로 안 친다(할 일이지 실패가 아니다).
-run 6 "$PY" "$G/tools/script.py" --disc ed3 --check
-
-echo "  ── 멤버 크기 예산 (번역이 든 아카이브가 제자리에서 재배치되나)"
-# 🔴 게이트다(래칫) — 멤버는 아카이브 안에서 크기가 고정이다. 빌드는 첫 실패에서 서므로 전수를 여기서 센다.
-#    못 줄인 초과는 member_budget_baseline.json 에 멤버별로 있고, 늘거나 새로 넘으면 실패한다(구조 일 목록).
 run 4 "$PY" "$G/tools/check_member_budget.py" --disc ed3
 run 6 "$PY" "$G/tools/script.py" --disc ed4 --check
 
@@ -182,8 +156,10 @@ echo "  ── 실제 빌드 (시험 롬을 끝까지 굽는다 — 쓰기 단�
 #    정본이 아직 없어 못 굽는다(`--test` 가 가장 가까운 실빌드). 무거운 일이라 `heavy.sh` 로 줄을 선다. 약 2분.
 _gd="$G/work/build/test-gate"
 rm -rf "$_gd"
+_bt0=$(date +%s)
 _bout=$(ED_BUILD_TAG=test-gate sh "$ROOT/scripts/heavy.sh" "$PY" "$G/tools/build.py" --disc ed3 --test 2>&1) && _brc=0 || _brc=$?
 printf '%s\n' "$_bout" | tail -3 | sed 's/^/   /'
+echo "   ⏱ 실빌드 $(( $(date +%s) - _bt0 ))s (heavy 줄서기 포함)"
 _bin=$(ls "$_gd"/*.bin 2>/dev/null | head -1 || true)
 if [ "$_brc" -ne 0 ]; then echo "   🔴 빌드가 실패했다(rc $_brc)"; fail=1
 elif [ -z "$_bin" ] || [ ! -s "$_bin" ]; then echo "   🔴 빌드가 성공했다는데 산출물이 없다"; fail=1
@@ -229,5 +205,6 @@ if [ "$_fprc" -ne 0 ]; then
 fi
 rm -f "$_fpf"
 
+echo "  ⏱ 이 게임 게이트 합계 $(( $(date +%s) - _gate_t0 ))s"
 if [ "$fail" -eq 0 ]; then echo "  ✅ 통과"; else echo "  🔴 실패"; fi
 exit "$fail"
