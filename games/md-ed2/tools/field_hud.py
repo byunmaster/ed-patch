@@ -31,7 +31,7 @@ ALIGN_PATCH = b"\x53\x01\xe2\x09"  # subq.b #1,d1(="K=1") + lsr.b #1,d1(원본 �
 WORLD_SITE = 0x228B0  # cmpi.b #6,(a1) 부터 복사 루프 직전(0x228C6)까지 22B — 원래는 06 이 아닌 공백을 끝까지 건너뛰는 루프
 WORLD_SITE_LEN = 22
 WORLD_RESUME = 0x228C6  # move.b (a1)+,d0 — 복사 루프(첫 글자부터)
-WORLD_RESERVE = 0xD0  # 트램펄린 칸 전체(build.FIELD_HUD_RESERVE) — 공백 트램펄린 14B + 월드 트램펄린 84B + 방위 붙임 트램펄린
+WORLD_RESERVE = 0x120  # 트램펄린 칸 전체(build.FIELD_HUD_RESERVE) — 공백 트램펄린 14B + 월드 트램펄린 84B + 방위 붙임 트램펄린
 
 # 월드 HUD 방위 둘(북동·남서 …) 붙여 쓰기(마스터 11-09 「북동 남서 등 방향은 띄어쓰기 없이 붙여써야해」) — 둘째 루틴의 마지막 복사(4B, 0x22AD8)가 방위 둘을 다 남긴 경우
 # (플래그 d1 의 남북 비트 0·1 · 동서 비트 2·3 이 둘 다 서 있음)에만 둘째 글자(동·서)를 **앞 공백이 짧은 변형 글리프**로 바꾼다 — 첫째 글자 칸에 구운 앞 공백 6px(이름과의 띄움)가
@@ -39,6 +39,11 @@ WORLD_RESERVE = 0xD0  # 트램펄린 칸 전체(build.FIELD_HUD_RESERVE) — 공
 JOIN_SITE = 0x22AD8
 JOIN_SITE_LEN = 24  # move.b d(a2),d(a3) × 4
 JOIN_RESUME = 0x22AF0  # move.b #6,0(a3) — 종결자
+# 첫째 루틴(0x22F9E~, 월드맵 아닌 필드·마을 HUD)도 같은 방식으로 붙인다(마스터 11-28 「hud 지명 방위는 남동 북서 붙여써야해」) — 동·서 글자를 쓰는 4명령(8B)을 트램펄린으로 돌려,
+# 남북이 이미 찍혔으면(d1 비트 0·1) 변형 글리프로 바꾼다. md-ed1 `field_hud.join_tramp` 와 같은 코드.
+JOIN1_SITE = 0x2304A  # move.w d6,d0 / lsr.w #8,d6 / move.b d6,(a2)+ / move.b d0,(a2)+
+JOIN1_SITE_LEN = 8
+JOIN1_RESUME = 0x23052  # bra.w $23066
 JOIN_LEAD_PX = 2  # 변형 글리프 앞 공백 — 콘덴스드 전진 8px 에서 첫째 칸(6+8)이 14, 둘째 칸이 12 피치 뒤 시작이라 2px 이면 글자 사이 간격이 8px 전진과 같다
 # (자리, 글자) — 즉값 이동/비교 명령의 피연산자 2B. 전부 같은 함수(`$1EC20`) 안. `글자`는
 # PUA 코드를 찾는 키(아래 DIR_PUA)일 뿐, 실제로 이 글자 하나짜리 코드를 굽지는 않는다.
@@ -107,14 +112,14 @@ def _load_condensed() -> dict:
     return raw
 
 
-def _condensed_strip(text: str, space_px: int) -> list[list[int]]:
-    """「공백 + text」를 이어 그린 연속 채움 비트맵(높이 CELL, 폭 = space_px + 8*len(text))."""
+def _condensed_strip(text: str, space_px: int, top: int = 2) -> list[list[int]]:
+    """「공백 + text」를 이어 그린 연속 채움 비트맵(높이 CELL, 폭 = space_px + 8*len(text)).
+    top=2: 잉크 행 2~12 — 이름 글리프(2~12, hangul.DIALOG_DY)와 같은 기준선(마스터 11-27 「한글 전체 1px 내림」, MD I 과 같다)."""
     bdf = _load_condensed()
     _bw, _bh, _bx, _by, _ = bdf.get("가", (0, 0, 0, 0, []))
     ref = _by + _bh
     width = space_px + CONDENSED_ADVANCE * len(text)
     grid = [[0] * width for _ in range(CELL)]
-    top = 1
     for k, ch in enumerate(text):
         bw, bh, bx, by, rows = bdf[ch]
         y0 = top + (ref - (by + bh))
@@ -278,8 +283,8 @@ def join_tramp(cs) -> bytes:
         fix.append((len(out), lab))
         out.extend(bytes([op, 0]))
 
-    for k in range(4):  # move.b (a2)+,-4+k(a3)
-        w(0x175A, (0x10000 - 4 + k) & 0xFFFF)
+    for k in range(4):  # move.b k(a2),-4+k(a3) — 원판 그대로(a2 를 올리지 않는다: `(a2)+` 로 쓰면 호출한 쪽의 a2 가 4B 밀려 월드 HUD 가 예외로 죽었다, 11-27)
+        w(0x176A, k, (0x10000 - 4 + k) & 0xFFFF)
     w(0x0801, 0)  # btst #0,d1
     bs(0x66, "ns")  # bne.s — 남북 비트 있음
     w(0x0801, 1)  # btst #1,d1
@@ -300,7 +305,8 @@ def join_tramp(cs) -> bytes:
         bs(0x66, nxt)
         w(0x177C, a0, 0xFFFE)  # move.b #hi',-2(a3)
         w(0x177C, a1, 0xFFFF)  # move.b #lo',-1(a3)
-        bs(0x60, "done")
+        if ch != "서":  # 마지막 갈래의 `bra.s done` 은 다음 명령으로 가는 변위 0 이라 `0x6000`(워드 분기)로 읽혀 월드맵에서 서쪽 방위를 붙일 때 엉뚱한 곳으로 뛰었다(11-27)
+            bs(0x60, "done")
         labels[nxt] = len(out)
     labels["done"] = len(out)
     w(0x4EF9)
@@ -308,6 +314,46 @@ def join_tramp(cs) -> bytes:
     for pos, lab in fix:
         d = labels[lab] - (pos + 2)
         assert 0 <= d < 128, (lab, d)
+        out[pos + 1] = d
+    return bytes(out)
+
+
+def join1_tramp(cs) -> bytes:
+    """첫째 루틴 방위 붙임 트램펄린 — 남북이 이미 찍혔으면 d6 의 동·서를 짧은 앞 공백 변형으로 바꾸고 원래 4명령을 한다."""
+    out = bytearray()
+    fix: list[tuple[int, str]] = []
+    labels: dict[str, int] = {}
+
+    def w(*ws: int) -> None:
+        for x in ws:
+            out.extend(struct.pack(">H", x))
+
+    def bs(op: int, lab: str) -> None:
+        fix.append((len(out), lab))
+        out.extend(bytes([op, 0]))
+
+    w(0x0801, 0)  # btst #0,d1
+    bs(0x66, "both")
+    w(0x0801, 1)  # btst #1,d1
+    bs(0x67, "orig")
+    labels["both"] = len(out)
+    for ch in ("동", "서"):
+        c = int.from_bytes(cs.encode_char(PUA_DIR[ch])[:2], "big")
+        a = int.from_bytes(cs.encode_char(PUA_DIR2[ch])[:2], "big")
+        nxt = f"n{ch}"
+        w(0x0C46, c)  # cmpi.w #c,d6
+        bs(0x66, nxt)
+        w(0x3C3C, a)  # move.w #a,d6
+        if ch != "서":  # 마지막 갈래의 bra.s 는 변위 0 이라 워드 분기로 읽힌다(11-27 사고)
+            bs(0x60, "orig")
+        labels[nxt] = len(out)
+    labels["orig"] = len(out)
+    w(0x3006, 0xE04E, 0x14C6, 0x14C0)  # move.w d6,d0 / lsr.w #8,d6 / move.b d6,(a2)+ / move.b d0,(a2)+
+    w(0x4EF9)
+    out.extend(struct.pack(">I", JOIN1_RESUME))
+    for pos, lab in fix:
+        d = labels[lab] - (pos + 2)
+        assert 0 < d < 128, (lab, d)
         out[pos + 1] = d
     return bytes(out)
 
@@ -347,6 +393,17 @@ def plan(cs, tramp_at: int) -> list[tuple[str, int, bytes]]:
             + b"\x4e\x71" * ((JOIN_SITE_LEN - 6) // 2),
         )
     )
+    j1t = jt + len(jc)
+    j1c = join1_tramp(cs)
+    assert SPACE_TRAMP_LEN + len(code) + len(jc) + len(j1c) <= WORLD_RESERVE, (len(code), len(jc), len(j1c))
+    out.append(("field-hud-join1-tramp", j1t, j1c))
+    out.append(
+        (
+            "field-hud-join1-site",
+            JOIN1_SITE,
+            struct.pack(">H", 0x4EF9) + struct.pack(">I", j1t) + b"\x4e\x71" * ((JOIN1_SITE_LEN - 6) // 2),
+        )
+    )
     site = struct.pack(">H", 0x4EF9) + struct.pack(">I", wt)
     out.append(
         (
@@ -381,6 +438,7 @@ ORIG = {
     0x22B54: b"\x95\x74\x8b\xdf",  # 付近
     0x23084: b"\x95\x74\x8b\xdf",  # 付近
     0x23088: b"\x93\xfc\x8c\xfb",  # 入口
+    JOIN1_SITE: b"\x30\x06\xe0\x4e\x14\xc6\x14\xc0",  # move.w d6,d0 / lsr.w #8,d6 / move.b d6,(a2)+ / move.b d0,(a2)+
     SPACE_SITE: b"\x24\x4b\x43\xf9\x00\x02\x30\x88",  # movea.l a3,a2 + lea.l $23088,a1
     ALIGN_SITE: b"\x55\x01\xe2\x09",  # subq.b #2,d1 + lsr.b #1,d1
 }

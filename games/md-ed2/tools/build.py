@@ -60,7 +60,7 @@ TAIL_HI = common.FREE_TAIL[1]
 # 아카이브를 다시 눌러 16KB 를 비우므로 훅이 들어간다.
 JOSA_RESERVE = 0x400  # 조사 훅 기계어+표(글리프 표가 한글 코드 수에 비례 — 대사 번역으로 코드 900자 넘김) — 으로/로·과/와 포함
 WRAP_RESERVE = 0x260  # 어절 줄넘김 본체 540B(이름 속 틈 검사 포함) + 반각 「의␣」·「′」 되감기 50B
-FIELD_HUD_RESERVE = 0xD0  # 필드 HUD 트램펄린 — 공백 14B + 월드맵 앞 공백 건너뛰기(접미 폭별) 84B + 방위 붙임 106B
+FIELD_HUD_RESERVE = 0x120  # 필드 HUD 트램펄린 — 공백 14B + 월드맵 앞 공백 건너뛰기(접미 폭별) 84B + 방위 붙임 114B(a2 를 올리지 않는 복사 — 11-27)
 CAPTION_RESERVE = 0xA00  # 오프닝·엔딩 자막 표+문안(captions.RELOCATE)이 앉는 꼬리 칸
 SYSMSG_TAIL = sysmsg.TAIL_SIZE  # 시스템 메시지 중 꼬리로 옮기는 스트림(RELOCATE)의 칸
 # 🔴 씬 크기 표(블록당 BE16×4, 712B)를 **꼬리로 옮긴다** — 원래 자리(0x19DC3C)는 전투 아카이브 바로 뒤라, 전투 문안이 늘면 그 712B 가
@@ -138,6 +138,11 @@ class Rom:
             TAIL_HI - JOSA_RESERVE - WRAP_RESERVE - FIELD_HUD_RESERVE,
             TAIL_HI - JOSA_RESERVE - WRAP_RESERVE,
         ),
+        "field-hud-join1-tramp": (
+            TAIL_HI - JOSA_RESERVE - WRAP_RESERVE - FIELD_HUD_RESERVE,
+            TAIL_HI - JOSA_RESERVE - WRAP_RESERVE,
+        ),
+        "field-hud-join1-site": (field_hud.JOIN1_SITE, field_hud.JOIN1_SITE + field_hud.JOIN1_SITE_LEN),
         "field-hud-join-site": (field_hud.JOIN_SITE, field_hud.JOIN_SITE + field_hud.JOIN_SITE_LEN),
         "field-hud-world-site": (
             field_hud.WORLD_SITE,

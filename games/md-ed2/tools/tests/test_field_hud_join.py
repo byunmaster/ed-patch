@@ -35,9 +35,12 @@ class TestJoin(unittest.TestCase):
 
     def test_tramp_shape(self):
         code = field_hud.join_tramp(_Cs())
-        self.assertLessEqual(len(code), 112)
+        self.assertLessEqual(len(code), 114)
         self.assertEqual(code[-6:], b"\x4e\xf9" + struct.pack(">I", field_hud.JOIN_RESUME))
-        self.assertEqual(code[:2], b"\x17\x5a")  # move.b (a2)+,d(a3) 로 시작 — 원래 네 바이트 복사
+        # move.b k(a2),d(a3) 로 시작 — 원래 네 바이트 복사. `(a2)+` 로 쓰면 호출한 쪽 a2 가 밀린다
+        self.assertEqual(code[:2], b"\x17\x6a")
+        # 변위 0 짧은 분기(0x60/0x66/0x67 + 0x00)는 워드 분기로 읽힌다 — 마지막 갈래에서 월드맵이 예외로 죽었다(11-27)
+        self.assertNotIn(b"\x60\x00\x4e\xf9", code)
 
 
 if __name__ == "__main__":
