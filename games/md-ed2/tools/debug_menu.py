@@ -137,6 +137,16 @@ EDGE_OLD = bytes.fromhex("c269002266000056")
 EDGE_BNE = 0x2F6C4  # 원래 bne.w 의 목적지(= 0x2F66E + 0x56)
 EDGE_NOGO = 0x2F670  # 원래 다음 명령
 # 타일 패턴 DMA(`0x1E474`, 슬롯 16칸×512B 를 매 프레임 올림 — md-ed1 `0x1AF18` 과 같은 코드) — 고속이 켜졌을 때만 4프레임에 한 번(걸음 리듬 프레임 초과 완화, 마스터 11-28)
+BK_SITE = 0x31E9C  # 주문서 사용(`0x31E30`) — 「어디에 익힐까요」 선택 뒤 `jsr $2E93E(pc)` · `move.w (a7)+,sr` · `bcs.b $31E44`(취소 → 「누가」 되묻기) 8B
+BK_OLD = bytes.fromhex("4ebacaa046df65a0")
+BKWHO_SITE = 0x31E5C  # jsr $300DE.l — 「누가」 선택(6B)
+BKWHO_OLD = bytes.fromhex("4eb9000300de")
+BKFLAG = 0xFF1A40  # 「어디에」 취소 → 「누가」 자동 취소 표지(ROM 어디서도 안 쓰는 칸)
+TWO_SITE = 0x184C4  # jsr $1B1E6.l — 필드 메인 루프의 걸음 함수 호출(6B, MD I `0x16A46` 과 같은 자리) 바로 뒤가 카메라 갱신 `0x184CA jsr $1BCF2`
+TWO_OLD = bytes.fromhex("4eb90001b1e6")
+CAML_FN = 0x1BCF2
+TAIL_FN = 0x1E268  # 프레임 꼬리(MD I `0x1AD0C` 과 같은 코드)
+WORLD_SCENE = 0x002E  # 월드맵 씬(`$FF343C` 워드) — 월드맵은 원판 고속이 이미 듣는다
 PAT_SITE = 0x12AA  # 걷기 그림 넘김(몸짓 비트 0x40·0x01 뒤집기) 머리 10B: movem.l d0,-(a7) ; move.w $FF1856.l,d0 → jmp+nop·nop. 고속(걸음 지연 1)에서 매 프레임 뒤집혀 좌우 방향이 깜빡인다(마스터 11-29) — 네 걸음에 한 번만 넘긴다
 PAT_ORIG = bytes.fromhex("48e78000303900ff1856")
 PAT_RESUME = 0x12B4
@@ -180,6 +190,9 @@ def allowed() -> dict[str, tuple[int, int]]:
         "dbgmenu-cam": (CAM_SITE, CAM_SITE + 8),
         "dbgmenu-edge": (EDGE_SITE, EDGE_SITE + 8),
         "dbgmenu-pat": (PAT_SITE, PAT_SITE + 10),
+        "dbgmenu-two": (TWO_SITE, TWO_SITE + 6),
+        "dbgmenu-bk": (BK_SITE, BK_SITE + 8),
+        "dbgmenu-bkwho": (BKWHO_SITE, BKWHO_SITE + 6),
         "dbgmenu-battle": (BATTLE_START, BATTLE_START + 6),
     }
 
@@ -328,9 +341,7 @@ def _list_code(a: "_Asm", P: str, lay: dict, ptr: str, cnt: str, npg: str, entry
     a.e("5300")  # subq.b #1,d0
     a.e("13c0" + f"{REGION:08x}")
     a.bw("60", L("p"))
-    a.lab(L("uwr"))
-    a.e("13fc" + f"{mx:04x}" + f"{REGION:08x}")  # move.b #최댓값,top
-    a.e("13fc" + f"{WARP_ROWS - 1:04x}" + f"{CURSOR3:08x}")  # move.b #6,줄
+    a.lab(L("uwr"))  # 맨 위 — 원판 목록처럼 끝에서 멈춘다(마스터 11-30 「루프는 막고 스크롤·페이징만」)
     a.bw("60", L("p"))
     a.lab(L("dn"))  # 아래 끝 줄에서 ↓ — 한 줄 아래로(맨 아래면 맨 위로)
     a.bw("61", "snd")
@@ -342,9 +353,7 @@ def _list_code(a: "_Asm", P: str, lay: dict, ptr: str, cnt: str, npg: str, entry
     a.e("5200")  # addq.b #1,d0
     a.e("13c0" + f"{REGION:08x}")
     a.bw("60", L("p"))
-    a.lab(L("dwr"))
-    a.e("4239" + f"{REGION:08x}")
-    a.e("4239" + f"{CURSOR3:08x}")
+    a.lab(L("dwr"))  # 맨 아래 — 멈춘다
     a.bw("60", L("p"))
     a.lab(L("lf"))  # ← 7줄 앞(맨 위면 맨 아래 쪽으로)
     a.bw("61", "snd")
@@ -359,8 +368,8 @@ def _list_code(a: "_Asm", P: str, lay: dict, ptr: str, cnt: str, npg: str, entry
     a.lab(L("lf0"))
     a.e("7000")
     a.bw("60", L("lfs"))
-    a.lab(L("lfl"))
-    a.e("103c" + f"{mx:04x}")  # move.b #최댓값,d0
+    a.lab(L("lfl"))  # 첫 쪽 — 멈춘다
+    a.bw("60", L("p"))
     a.lab(L("lfs"))
     a.e("13c0" + f"{REGION:08x}")
     a.e("4239" + f"{CURSOR3:08x}")
@@ -377,8 +386,8 @@ def _list_code(a: "_Asm", P: str, lay: dict, ptr: str, cnt: str, npg: str, entry
     a.bw("63", L("rts"))  # bls
     a.e("103c" + f"{mx:04x}")
     a.bw("60", L("rts"))
-    a.lab(L("rtw"))
-    a.e("7000")
+    a.lab(L("rtw"))  # 마지막 쪽 — 멈춘다
+    a.bw("60", L("p"))
     a.lab(L("rts"))
     a.e("13c0" + f"{REGION:08x}")
     a.e("4239" + f"{CURSOR3:08x}")
@@ -685,6 +694,74 @@ def _handler(lay: dict) -> tuple[bytes, dict]:
     a.e("4ef9" + f"{PAT_RESUME:08x}")
     a.lab("pskip")
     a.e("4e75")
+    # 주문서 「어디에 익힐까요」 취소(마스터 11-30 「레스의 책 등 주문을 익히고 취소키를 눌러도 아이템 목록으로 못 돌아가고 「누가 익힐까요」가 떴다 사라지고 「어디에 익힐까요」가 다시 뜬다」) — 원판 흐름:
+    # 「누가」(`0x300DE`: 파티 활동 인원 < 2 이면 선택창 없이 첫 사람을 바로 고른다) → 「어디에」 → 취소하면 「누가」로 되돌아가는데 혼자일 때는 「누가」가 자동 통과라 같은 자리로 되돌아온다(빠져나갈 길이 없다).
+    # 「어디에」 취소 때 파티 활동 인원이 2 미만이면 「누가」를 건너뛰고 바로 끝낸다(`0x31F40`). 둘 이상이면 원판대로 「누가」 선택창(거기서 취소하면 끝난다).
+    if len(a.out) & 1:
+        a.e("00")
+    a.lab("bkstub")
+    a.e("4eb90002e93e")  # jsr $2E93E.l — 원래(pc 상대) 호출
+    a.e("46df")  # move.w (a7)+,sr
+    a.bs("64", "bkcont")  # bcc → 취소 아님
+    a.e("45f900ff1dbc")  # lea $FF1DBC.l,a2
+    a.e("7000")  # moveq #0,d0
+    a.e("7e03")  # moveq #3,d7
+    a.lab("bkl")
+    a.e("082a00070000")  # btst.b #7,0(a2)
+    a.bs("66", "bks")
+    a.e("5280")  # addq.l #1,d0
+    a.lab("bks")
+    a.e("d5fc00000040")  # adda.l #$40,a2
+    a.dbra("bkl", 7)
+    a.e("0c8000000002")  # cmpi.l #2,d0
+    a.bs("64", "bkgo")  # bcc → 둘 이상: 원판대로
+    a.e("13fc0001" + f"{BKFLAG:08x}")  # move.b #1,BKFLAG — 다음 「누가」를 취소로 돌려준다(원판 「누가」 취소와 똑같은 끝 길)
+    a.lab("bkgo")
+    a.e("4ef900031e44")  # jmp $31E44.l — 「누가」로
+    a.lab("bkcont")
+    a.e("4ef900031ea4")  # jmp $31EA4.l — 취소 아님: 원래 다음 명령
+    if len(a.out) & 1:
+        a.e("00")
+    a.lab("bkwho")  # 0x31E5C 의 `jsr $300DE` 대신 — BKFLAG 가 서 있으면 선택창 없이 취소(캐리)로 돌려준다
+    a.e("4a39" + f"{BKFLAG:08x}")  # tst.b BKFLAG
+    a.bs("67", "bkw1")
+    a.e("4239" + f"{BKFLAG:08x}")  # clr.b BKFLAG
+    a.e("4eb9000300de")  # jsr $300DE.l — 한 명이면 자동 선택(a2 · `$FF1AE2` 를 제대로 채운다)
+    a.e("003c0001")  # ori.b #1,ccr — 그리고 취소로 돌려준다
+    a.e("4e75")  # rts
+    a.lab("bkw1")
+    a.e("4ef9000300de")  # jmp $300DE.l — 원래 「누가」 선택
+    # 던전·필드 고속 두 걸음 + 카메라 따라붙기(마스터 11-30 「고속이동 때 카메라가 주인공을 따라오게」) — 던전은 메인 루프 한 바퀴의 연산이 걸음 지연보다 길어 지연을 1 로 줄여도 안 빨라진다.
+    # 걸음 증분(d3·d4)을 2배로 하면 1칸 폭 복도 모서리에서 충돌·미끄러짐 보정이 안 맞아 멈추므로(MD I 헤드리스 실측) **걸음 함수(`0x1B1E6`)를 한 바퀴에 두 번** 부른다.
+    # 걸음 둘이 줄 불러오기(한 바퀴 한 줄)를 건너뛰면 가로 줄무늬(11-30 캡처) → 걸음 → 카메라 → 프레임 꼬리(`0x1E268~0x1E44C` — 줄 불러오기·스크롤 그림자·현재값 맞춤, 스프라이트는 건너뜀) → 걸음 순서로
+    # 8px 마다 한 줄씩 올린다. 꼬리는 프레임 루프 머리(`0x1E18C`)가 푸시한 `$FF017A` 를 끝에서 빼고 rts 하므로 [복귀 주소][$FF017A] 순서로 쌓아 jmp 한다. 고속 켬 · 월드맵 아님 · 맵 전환·메뉴·전투 아님일 때만.
+    if len(a.out) & 1:
+        a.e("00")
+    a.lab("twostub")
+    a.e(TWO_OLD.hex())  # jsr $1B1E6.l — 원래 걸음
+    a.e(f"0c390062{LEVEL:08x}")  # cmpi.b #$62,LEVEL
+    a.bs("66", "twn")
+    a.e("4a39" + f"{SPD:08x}")  # tst.b SPD
+    a.bs("67", "twn")
+    a.e(f"0c7900{WORLD_SCENE:02x}00ff343c")  # cmpi.w #$2E,$FF343C — 월드맵
+    a.bs("67", "twn")
+    a.e("0c3900fd00ff343a")  # cmpi.b #$fd,$FF343A — 맵 전환 중
+    a.bs("67", "twn")
+    a.e("0c79000000ff1852")  # cmpi.w #0,$FF1852 — 전투·메뉴·이벤트 중이면 한 번만
+    a.bs("66", "twn")
+    a.e("48e7fffe")  # movem.l d0-d7/a0-a6,-(a7)
+    a.e("4ab900ff206a")  # tst.l $FF206A.l — 이벤트 이동 스크립트 실행기(`0x1BC4`, MD I `0x19EE` 와 같은 꼴)가 도는 중이면 방향키를 눌러도 두 걸음 제외(마스터 11-30 「전기종 이벤트로 이동할땐 고속 적용 안되게」)
+    a.bs("66", "twr")
+    a.e("303900ff1854")  # move.w $FF1854.l,d0 — 패드 방향키(11-30 밤 마스터 「md2도 자동이동 이벤트일때 고속켜져있으면 동선이 꼬이네」): 자동 걸음은 `$FF1852`=0 인데 패드가 0 이라 방향키 걸음만 두 걸음으로 거른다
+    a.e("0240000f")  # andi.w #$f,d0
+    a.bs("67", "twr")  # 방향키 없음 = 자동 걸음 → 한 번만
+    a.e("4eb9" + f"{CAML_FN:08x}")  # jsr $1BCF2.l — 첫 걸음 몫 카메라
+    a.e("487a000e2f3900ff017a4ef9" + f"{TAIL_FN:08x}")  # pea ret(pc) / move.l $FF017A,-(a7) / jmp $1E268 — 프레임 꼬리
+    a.e(TWO_OLD.hex())  # jsr $1B1E6.l — 둘째 걸음
+    a.lab("twr")
+    a.e("4cdf7fff")  # movem.l (a7)+,d0-d7/a0-a6
+    a.lab("twn")
+    a.e("4e75")
     # 목록 창 끝 줄 스텁 — d0 = 눌린 키, a1 = 창, a2 = 커서 칸
     if len(a.out) & 1:
         a.e("00")
@@ -907,6 +984,15 @@ def apply(rom, cs) -> int:
     rom.write(
         "dbgmenu-cam", CAM_SITE, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["camstub"]) + b"\x4e\x71"
     )
+    if rom.buf[TWO_SITE : TWO_SITE + 6] != TWO_OLD:
+        raise SystemExit("[debug-menu] 고속 두 걸음: 0x184C4 걸음 호출 원본이 다르다")
+    rom.write("dbgmenu-two", TWO_SITE, bytes.fromhex("4eb9") + struct.pack(">I", code_at + L["twostub"]))
+    if rom.buf[BKWHO_SITE : BKWHO_SITE + 6] != BKWHO_OLD:
+        raise SystemExit("[debug-menu] 주문서 취소: 0x31E5C 원본이 다르다")
+    rom.write("dbgmenu-bkwho", BKWHO_SITE, bytes.fromhex("4eb9") + struct.pack(">I", code_at + L["bkwho"]))
+    if rom.buf[BK_SITE : BK_SITE + 8] != BK_OLD:
+        raise SystemExit("[debug-menu] 주문서 취소: 0x31E9C 원본이 다르다")
+    rom.write("dbgmenu-bk", BK_SITE, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["bkstub"]) + b"\x4e\x71")
     rom.write("dbgmenu-pat", PAT_SITE, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["patstub"]) + b"\x4e\x71\x4e\x71")
     rom.write(
         "dbgmenu-edge", EDGE_SITE, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["edgestub"]) + b"\x4e\x71"
