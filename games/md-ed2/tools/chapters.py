@@ -21,7 +21,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import common
-import hangul
 import scene
 import textmap
 
@@ -47,68 +46,30 @@ NUM = {  # 번호 라벨 열쇠 — 정본 `@번호`
 }
 
 
-# ── 띠 전용 한글 글리프(마스터 11-09 「md장제목은 숫자는 그대로 두고 한글만 한칸 내리면 될것같아」) ──
-# 숫자(원판 전각 글리프)는 한글보다 한 줄 아래까지 내려와(숫자 9~20행 · 한글 9~19행) 숫자가 위로 붙어 보였다. 숫자는 그대로 두고 **띠에 오는 한글만 1px 아래**로 굽는다 —
-# 대사창·메뉴가 같이 쓰는 표 0 글리프는 안 건드리고, 띠 문안만 합성 글자(PUA U+E300~)로 바꾼다(field_hud·배너와 같은 `hangul.CUSTOM_GLYPHS` 길).
-BAND_DOWN = 1
-_BAND_BASE = 0xE300
-_band_map: dict[str, str] | None = None
-
-
-def _is_hangul(c: str) -> bool:
-    return "가" <= c <= "힣"
-
-
-def _has_digit(key: str) -> bool:
-    return any(c.isdigit() for c in (NUM.get(key) or ""))  # 전각 숫자(１)도 isdigit
-
-
+# (띠 전용 합성 글자는 11-27 에 걷었다 — 아래 `band_*` 는 문안을 그대로 돌려준다)
 def prologue_title() -> str | None:
     """서장 HUD 제목(`tables.py` chapter 0x3A194, 카드 없음) — 「서장」 + 반각 2칸 + 정본 제목."""
     t = canon.lookup("平和な日々", "chapter", "ed2")
     return None if t is None else "서장" + GAP + t
 
 
-def _band_syllables() -> list[str]:
-    # 띠 전부(서장~종장 · 마스터 11-10 「md1처럼 1px 아래로」 — 숫자 없는 서장·종장도) — 합성 글자 한 자가 표 항목 하나라 자리가 빠듯하다
-    texts = [t for k in STREAMS if (t := title_of(k))] + [prologue_title() or ""]
-    return sorted({c for s in texts for c in s if _is_hangul(c)})
-
-
-def _BOLD() -> dict:
-    """Galmuri11 Bold(획 2px — 원판 숫자·한자와 같은 굵기, 마스터 11-10 「볼드로 가자」) — 띠 전용, 나머지 글리프는 일반."""
-    return hangul._load_bdf(common.ROOT / "shared" / "fonts" / "Galmuri11-Bold.bdf", hangul.CELL, top=hangul.GLYPH_TOP, left=hangul.GLYPH_LEFT)
-
-
+# 장 제목 띠 글리프(마스터 11-27) — 띠도 메뉴·대사와 같은 갈무리 보통 꼴이라 따로 구운 합성 글자(PUA)가 필요 없다(11-10 Bold·1px 내림 합성 글자를 걷었다 —
+# 한글 기준선은 `hangul.DIALOG_DY` 가 모든 한글에 준다). 아래 함수들은 옛 이름 그대로 두되 문안을 건드리지 않는다.
 def band_pua(s: str) -> str:
-    """띠 문안의 한글을 1px 내린 합성 글자(PUA)로 — 숫자·공백·부호는 그대로."""
-    global _band_map
-    if _band_map is None:
-        _band_map = {c: chr(_BAND_BASE + i) for i, c in enumerate(_band_syllables())}
-    return "".join(_band_map.get(c, c) for c in s)
+    return s
 
 
 def band_plain(s: str) -> str:
-    """합성 글자(PUA)를 원래 한글로 — 이름·정본 검사가 띠 문안을 정본과 견줄 때."""
-    band_pua("")
-    inv = {v: k for k, v in _band_map.items()}
-    return "".join(inv.get(c, c) for c in s)
+    return s
 
 
 def band_title(key: str) -> str:
-    """HUD 띠 문안 — 한글을 Galmuri11 Bold 1px 내린 합성 글자로(마스터 11-10)."""
-    return band_pua(hud(key))
+    """HUD 띠 문안(앞 공백 포함 30B)."""
+    return hud(key)
 
 
 def band_chars() -> set[str]:
-    """띠 합성 글자 — 글리프를 등록하고 코드 배정 대상으로 알린다(`collect_chars()` 가 늘 굽는다)."""
-    band_pua("")
-    for ch, pua in _band_map.items():
-        g = hangul.extend_jamo_arms(_BOLD()[ch])
-        if any(g[-1]):
-            raise SystemExit(f"띠 글리프 {ch!r}: 마지막 행에 잉크가 있어 {BAND_DOWN}px 못 내린다")
-        hangul.CUSTOM_GLYPHS[pua] = [[0] * len(g[0]) for _ in range(BAND_DOWN)] + [list(r) for r in g[:-BAND_DOWN]]
-    return set(_band_map.values())
+    return set()
 
 
 def px(s: str) -> int:

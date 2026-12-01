@@ -1448,6 +1448,8 @@ def main(check_only: bool = False) -> None:
         lo, hi = debug_menu.DATA_AT - ARCHIVE_BASE, debug_menu.DATA_END - ARCHIVE_BASE
         if len(body) < hi:
             raise SystemExit("[debug-menu] 디버그 칸이 아카이브 안에 안 든다")
+        if len(sindex + main_blocks) > lo:  # 칸을 앞으로 넓혔을 때 실제 대본 자료를 잘라 먹지 않는지(0xFF 채움 구간만 쓴다)
+            raise SystemExit(f"[debug-menu] 대본 자료가 디버그 칸 앞({lo + ARCHIVE_BASE:#x})을 넘는다 — {len(sindex + main_blocks) - lo}B")
         rom.write("script-archive", ARCHIVE_BASE, body[:lo])
         rom.write("script-archive", ARCHIVE_BASE + hi, body[hi:])
     else:

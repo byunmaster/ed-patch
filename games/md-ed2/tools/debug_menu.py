@@ -16,8 +16,8 @@
 
 import struct
 
-DATA_AT = 0x1F7400  # 제품 롬 꼬리 0xFF 채움(0x1F7302~) — 창 정의·라벨 표·처리기(0x1790E 칸은 자막 모듈이 0 으로 덮어 못 쓴다)
-DATA_END = 0x1F8000
+DATA_AT = 0x1F7280  # 제품 롬 꼬리 0xFF 채움(0x1F7302~) — 창 정의·라벨 표·처리기(0x1790E 칸은 자막 모듈이 0 으로 덮어 못 쓴다)
+DATA_END = 0x1FA000  # 대본 아카이브 끝 0xFF 채움 여유(13KB) 앞쪽 2KB 를 쓴다 — 칸이 모자라면 더 넓힌다(R5_AT=0x1FA886 까지)
 
 STATE15_WORD = 0x2B604 + 2 * 15  # 상태 표 15번 칸(빈 칸)
 STATE_BASE = 0x2B604
@@ -41,57 +41,113 @@ SND = 0xFF2024
 # (라벨 번호 → 글). 디버그 창 자기 표(10B × n). 토글 줄은 끔·켬 두 라벨.
 # 워프 목적지 21곳 = 월드맵 문 레코드(warp.TOWN_RECORDS)의 마을. 구역(맵 id 윗 두 자리)별 한 창 — 창은 6줄까지(「기타」 창과 같은 크기).
 # 표기는 필드 HUD 지명 칸에 뜨는 마을 이름 그대로(헤드리스 실화면 11-27). 7140 은 HUD 지명이 없고 들어가면 다음 워프가 멈춰 뺐다.
-WARP_REGIONS = [
-    [(0x7010, "루디아"), (0x7020, "크루즈"), (0x7030, "베르가"), (0x7040, "네리아")],
-    [(0x7100, "론도"), (0x7110, "랄파"), (0x7120, "시리카"), (0x7130, "마스쿤")],
-    [
-        (0x7200, "요르도"),
-        (0x7210, "세리스"),
-        (0x7220, "낫슈"),
-        (0x7240, "스엘"),
-        (0x7250, "암다"),
-        (0x7260, "세달"),
-    ],
-    [(0x7300, "루드라"), (0x7310, "카울"), (0x7320, "바즈눈")],
-    [(0x7400, "리셸"), (0x7410, "나슬"), (0x7420, "파에토"), (0x7430, "콜크스")],
+# 워프 목적지 — 월드 모듈(블록 37-1) 문 항목 표의 마을·동굴 + 다른 맵 모듈 안에서 찾은 문 레코드(원판 맵 id 표 356 전 모듈 스캔, 헤드리스 도착 확인 11-27). (이름, 맵 id, 레코드가 든 (블록, 모듈, 오프셋) — 월드 항목은 None = warp.TOWN_RECORDS)
+# 순서 = 지역별 마을 → 그 밖 마을 → 동굴·던전. 이름은 필드 HUD 지명 표기 그대로(붙임).
+WARP_PLACES = [
+    ("엘아스타", 0x7000, None),
+    ("루디아", 0x7010, None),
+    ("크루즈", 0x7020, None),
+    ("베르가", 0x7030, None),
+    ("네리아", 0x7040, None),
+    ("론도", 0x7100, None),
+    ("랄파", 0x7110, None),
+    ("시리카", 0x7120, None),
+    ("마스쿤", 0x7130, None),
+    ("리젤", 0x7140, None),
+    ("요르도", 0x7200, None),
+    ("세리스", 0x7210, None),
+    ("낫슈", 0x7220, None),
+    ("세레", 0x7230, None),
+    ("스엘", 0x7240, None),
+    ("암다", 0x7250, None),
+    ("세달", 0x7260, None),
+    ("루드라", 0x7300, None),
+    ("카울", 0x7310, None),
+    ("바즈눈", 0x7320, None),
+    ("리셸", 0x7400, None),
+    ("나슬", 0x7410, None),
+    ("파에토", 0x7420, None),
+    ("콜크스", 0x7430, None),
+    ("이슈타", 0x7501, (77, 3, 0xCA4)),
+    ("아훌", 0x7510, (38, 2, 0x854)),
+    ("이즈", 0x7520, (81, 1, 0x1192)),
+    ("큐베라", 0x7540, (38, 2, 0x8C6)),
+    ("프로스", 0x7550, (85, 2, 0x8EC)),
+    ("윌", 0x7560, (39, 1, 0x888)),
+    ("베른", 0x7570, (39, 1, 0x8E8)),
+    ("유이시스", 0x7530, (9, 3, 0xA7A)),
+    ("곶의동굴", 0x1000, None),
+    ("시련의동굴", 0x1110, None),
+    ("왕가의묘", 0x1200, None),
+    ("늑대의입", 0x1400, None),
+    ("나락의입", 0x1410, (37, 1, 0x1E12)),
+    ("네사의변토", 0x1115, (25, 2, 0xA60)),
+    ("아네스의탑", 0x1520, (32, 1, 0x6BC)),
+    ("사피아의호수", 0x1530, (34, 0, 0xF2A)),
+    ("모건의집", 0x5500, (38, 2, 0x98E)),
+    ("그로스토스성", 0x0500, (83, 0, 0xFEE)),
+    ("안뜰", 0x0512, (12, 3, 0x1268)),
+    ("용암로", 0x0630, (18, 1, 0x3B8)),
+    ("테크니카", 0x0629, (20, 1, 0x346)),
+    ("옥좌의방", 0x0734, (21, 2, 0xFB0)),
 ]
-CURSOR2 = 0xFF1A39  # 구역 창 커서
+WARP_ROWS = 7  # 창 한 쪽 줄 수(MD I 목록과 같은 7줄 — 마스터 11-28 「줄 수 통일」, MD I 10줄이 막혀 MD II 를 맞춘다)
+ITEM_TBL = 0x3A890  # 아이템 이름 표(14B 오른쪽 맞춤 + 06, 15B 간격) — 한글판 이름을 그대로 읽어 목록 라벨로 쓴다
+ITEM_STRIDE = 15
+ITEM_COUNT = 136  # 표 139 중 번호 0(없음)과 뒤 둘(빈 칸)을 뺀 번호 1~136
+ITEM_PAGES = [list(range(k, min(k + WARP_ROWS, ITEM_COUNT))) for k in range(0, ITEM_COUNT, WARP_ROWS)]
+WARP_PAGES = [WARP_PLACES[k : k + WARP_ROWS] for k in range(0, len(WARP_PLACES), WARP_ROWS)]
 CURSOR3 = 0xFF1A3A  # 마을 창 커서
-REGION = 0xFF1A3B  # 고른 구역
+REGION = 0xFF1A3B  # 워프 목록의 현재 쪽
 DOOR_BUF = 0xFF208C  # 문 이동 처리기(0x195DC)가 읽는 35B 목적지 기록 — qa_debug 와 같은 기전(devlog 「워프 해결」)
-TOWN_DEF_LEN = 0x34 + 8 + 3 * 5  # 마을 창 정의 최대(6줄) — 모두 이 길이로 맞춰 복사한다
+TOWN_DEF_LEN = 0x34 + 8 + 3 * (WARP_ROWS - 1)  # 워프 쪽 창 정의 최대 — 모두 이 길이로 맞춰 복사한다
 
 LABELS = {
     # 켜고 끄는 값 표기는 그 게임 시스템 설정 창을 따른다(마스터 11-27) — 이 게임은 전각 ＯＮ/ＯＦＦ.
     # 전각 값이 붙은 라벨은 12~16B 라 번호 두 칸(20B)을 차지한다 — 켬/끔 라벨 번호는 둘 간격(처리기가 상태×2 를 더한다).
     # 번호 7·8 은 시작 번호로 쓰지 않는다(위 주석).
     0: "벽통과       ＯＦＦ",
-    2: "벽통과         ＯＮ",
+    2: "벽통과       ＯＮ  ",
     4: "전투없음     ＯＦＦ",
-    6: "전투없음       ＯＮ",
+    6: "전투없음     ＯＮ  ",
     9: "고속이동     ＯＦＦ",
-    11: "고속이동       ＯＮ",
+    11: "고속이동     ＯＮ  ",
     13: "워프",
-    14: "소지금 １만",
-    16: "경험치 UP",
+    14: "소지금 １만 증가",
+    16: "경험치 ＵＰ",
+    18: "아이템",
 }
-WIDE = (0, 2, 4, 6, 9, 11, 14)  # 두 칸을 쓰는 라벨 번호
-SUBL = (0, 2, 4, 6, 9, 11)  # 구역·마을 창 줄별 라벨 번호(두 칸씩, 7·8 은 시작 번호로 안 쓴다)
+WIDE = (0, 2, 4, 6, 9, 11, 14, 16)  # 두 칸을 쓰는 라벨 번호
+SUBL = (0, 2, 4, 6, 9, 11, 13, 15, 17, 19)  # 구역·마을 창 줄별 라벨 번호(두 칸씩, 7·8 은 시작 번호로 안 쓴다)
 DBG_WIDTH = 0x88  # 디버그 창 폭 — 라벨 16B(128px) + 여백
 SPD = 0xFF1A3D  # 고속 이동 플래그(켜면 C 없이도 방향키만으로 `$FF00E2`=1 — 원판 개발용 고속 이동, `0x188A6`)
 SPEED_AT = 0x188A6  # cmpi.b #$62,$FF01B2 (0C39 0062 00FF01B2) — 머리 6B 를 스텁으로
 SPEED_OLD = bytes.fromhex("0c39006200ff01b2")
 SPEED_ORIG = 0x188B2  # 원 흐름 이어 가기(디버그 레벨 0x62 + C 를 눌렀나 보는 곳)
 SPEED_OUT = 0x188E4
+# 카메라 추적(마스터 11-28 「화면이 따라오는 속도를 높여봐」) — `0x1C07A`: 목표를 따라가는 프레임당 px 를 정하는 서브루틴(기본 4, 보통이면 절반). 고속이 켜졌을 때만 한 프레임에 목표까지.
+CAM_SITE = 0x1C07A  # btst.b #2,$FF185D.l (0839 0002 00FF185D) 8B → jmp(6)+nop(2)
+CAM_ORIG = bytes.fromhex("0839000200ff185d")
+CAM_RESUME = 0x1C082
+# 목록 창 끝 줄 스크롤(마스터 11-28 「전체 목록으로 스크롤 + 빠른 커서」) — 창 엔진 키 처리 `0x2F668`(`and.w $22(a1),d1 / bne.w` 8B)을 스텁으로: 목록 창이 열려 있는 동안(표지 `$FF1A3F`)
+# 맨 윗줄에서 위 · 맨 아랫줄에서 아래만 처리기로 돌려주고, 중간 줄은 원판 창이 직접 움직인다(빠르다).
+EDGE_FLAG = 0xFF1A3F
+EDGE_SITE = 0x2F668
+EDGE_OLD = bytes.fromhex("c269002266000056")
+EDGE_BNE = 0x2F6C4  # 원래 bne.w 의 목적지(= 0x2F66E + 0x56)
+EDGE_NOGO = 0x2F670  # 원래 다음 명령
+# 타일 패턴 DMA(`0x1E474`, 슬롯 16칸×512B 를 매 프레임 올림 — md-ed1 `0x1AF18` 과 같은 코드) — 고속이 켜졌을 때만 4프레임에 한 번(걸음 리듬 프레임 초과 완화, 마스터 11-28)
+PAT_SITE = 0x12AA  # 걷기 그림 넘김(몸짓 비트 0x40·0x01 뒤집기) 머리 10B: movem.l d0,-(a7) ; move.w $FF1856.l,d0 → jmp+nop·nop. 고속(걸음 지연 1)에서 매 프레임 뒤집혀 좌우 방향이 깜빡인다(마스터 11-29) — 네 걸음에 한 번만 넘긴다
+PAT_ORIG = bytes.fromhex("48e78000303900ff1856")
+PAT_RESUME = 0x12B4
+PAT_TOG = 0xFF1A3E  # 4프레임 카운터(ROM 어디서도 안 쓰는 칸)
 MONEY = 0xFF1B2C  # 돈(BE 롱) — qa_debug 와 같은 칸(실측 10-24)
 MONEY_STEP = 10_000
 MONEY_MAX = 999_999
 PARTY = 0xFF1DBC  # 파티 레코드 4칸 × 0x40 — +0xC 경험치(롱)
-EXP_STEP = 1000
-EXP_MAX = 9_999_999
+BAG = 0xFF1B10  # 가방 28칸(0 = 빈 칸). 🔴 예전 PARTY_ITEM0(=레코드 +0x1E)은 주문 슬롯이었다
 # 창마다 자기 라벨 표를 쓴다 — 줄 라벨 위치 계산이 바이트 연산(번호×10 이 255 를 넘으면 돈다)이라 한 표에 25개 넘게 못 담고, 번호 7·8 은 실측에서 엉뚱한 글이 떴다(원인 미확인).
 # 표마다 번호를 0~5 로 쓰면 둘 다 피한다.
-REGION_NAMES = {k: r[0][1] for k, r in enumerate(WARP_REGIONS)}  # 구역 창 줄 = 각 구역 첫 마을 이름
 TITLE = "디버그"
 
 
@@ -106,7 +162,7 @@ def patch_names(names: dict) -> None:
 
 
 def chars() -> set[str]:
-    towns = "".join(n for r in WARP_REGIONS for _d, n in r)
+    towns = "".join(n for n, _d, _s in WARP_PLACES)
     return set("".join(LABELS.values()) + TITLE + towns)
 
 
@@ -120,8 +176,10 @@ def allowed() -> dict[str, tuple[int, int]]:
         "dbgmenu-kita": (KITA_LEA, KITA_LEA + 6),
         "dbgmenu-kita-len": (KITA_LEN, KITA_LEN + 6),
         "dbgmenu-wall": (WALL_BNE, WALL_BNE + 2),
-        "dbgmenu-battle": (BATTLE_START, BATTLE_START + 6),
         "dbgmenu-speed": (SPEED_AT, SPEED_AT + 6),
+        "dbgmenu-cam": (CAM_SITE, CAM_SITE + 8),
+        "dbgmenu-edge": (EDGE_SITE, EDGE_SITE + 8),
+        "dbgmenu-pat": (PAT_SITE, PAT_SITE + 10),
     }
 
 
@@ -132,9 +190,9 @@ def _label(cs, text: str) -> bytes:
     return b + b" " * (8 - len(b)) + bytes(10 - max(len(b), 8))
 
 
-def _wide_label(cs, text: str) -> bytes:
+def _wide_label(cs, text: "str | bytes") -> bytes:
     """두 칸(20B) 라벨 — 글 16B 까지 + 끝 0. 모자란 글은 공백으로 16B 를 채운다(앞 그림 지움)."""
-    b = cs.encode(text)
+    b = text if isinstance(text, bytes) else cs.encode(text)
     if len(b) > 19:
         raise SystemExit(f"[debug-menu] 라벨 {text!r} {len(b)}B > 19B")
     return b + b" " * (19 - len(b)) + bytes(20 - 19)
@@ -202,12 +260,154 @@ def _row_label_off(k: int) -> int:
     return 0x34 + 3 if k == 0 else 0x34 + 4 + 3 * (k - 1) + 2
 
 
+LIST_RAM_TBL = 0xFFF900  # 목록 창 라벨 표 램 복사본(한 줄씩 밀 때마다 7줄 라벨을 새로 채운다 — 0xF800~0xFDFF 는 늘 0 이었다, 헤드리스 실측 11-29)
+
+
+def _list_code(a: "_Asm", P: str, lay: dict, ptr: str, cnt: str, npg: str, entry: str, kind: str) -> None:
+    """목록 창 처리(워프·아이템 공용) — **한 줄씩 스크롤**(마스터 11-29). 창은 7줄 하나뿐이고 라벨 표를 램(`LIST_RAM_TBL`)에 두어
+    맨 윗줄 번호 `REGION`(=top) 에서 7줄 라벨을 다시 채운다. 커서 줄 `CURSOR3`(0~6). 끝 줄에서 ↑↓ 를 처리기가 받아 한 줄씩 밀고(끝에서 돌아 이어짐), 좌우 = 7줄씩.
+    kind = "warp"(확인 → 창을 닫고 문 이동) · "item"(확인 → 아이템 하나 주고 창은 그대로)."""
+    def L(n: str) -> str:
+        return P + n
+
+    n_all = lay[kind + "_n"]
+    mx = n_all - WARP_ROWS  # top 의 최댓값
+    a.lab(entry)
+    a.e("13fc0001" + f"{EDGE_FLAG:08x}")  # move.b #1,FLAG — 끝 줄에서 위·아래를 돌려받는다
+    a.e("4239" + f"{REGION:08x}")  # clr.b top
+    a.e("4239" + f"{CURSOR3:08x}")  # clr.b 줄
+    a.lab(L("p"))
+    a.e("41f9" + f"{lay[kind + '_tbl']:08x}")  # lea 라벨 표(원본),a0
+    a.e("43f9" + f"{LIST_RAM_TBL:08x}")  # lea 램 표,a1
+    a.e("303c" + f"{lay['tbl_len'] - 1:04x}")  # move.w #길이-1,d0
+    a.lab(L("pl"))
+    a.e("12d8")  # move.b (a0)+,(a1)+
+    a.dbra(L("pl"), 0)
+    a.e("7000")  # moveq #0,d0
+    a.e("1039" + f"{REGION:08x}")  # move.b top,d0
+    a.e("45f9" + f"{lay[kind + '_lab']:08x}")  # lea 라벨 글 전체,a2
+    a.bw("61", "lfill")
+    a.e("41f9" + f"{lay[kind + '_def']:08x}")  # lea 창 정의,a0
+    a.e("323c" + f"{TOWN_DEF_LEN:04x}")
+    a.bw("61", "cp")
+    a.e("23fc" + f"{LIST_RAM_TBL:08x}" + f"{RAMDEF + 0x30:08x}")  # move.l #램 표,RAMDEF+0x30 — 정의의 라벨 표 포인터
+    a.lab(L("p2"))  # 창을 닫지 않고 다시 그린다(커서 줄만 바뀐 경우)
+    a.bw("61", "dw")
+    a.e("363900fffea0")  # move.w $FFFEA0.l,d3 — 창 상태의 누른 키 워드
+    a.e("0c0000ff")  # cmpi.b #$ff,d0 (취소)
+    a.bw("67", L("can"))
+    a.e("08030000")  # btst #0,d3 (위 — 끝 줄에서만 온다)
+    a.bw("66", L("ue"))
+    a.e("08030001")  # btst #1,d3 (아래 — 끝 줄에서만 온다)
+    a.bw("66", L("dn"))
+    a.e("08030002")  # btst #2,d3 (왼쪽) — 7줄 앞으로
+    a.bw("66", L("lf"))
+    a.e("08030003")  # btst #3,d3 (오른쪽) — 7줄 뒤로
+    a.bw("66", L("rt"))
+    if kind == "warp":
+        a.bw("61", "cl")  # 확인 — 창을 닫고 d0 = 고른 줄
+    a.e("7200")  # moveq #0,d1
+    a.e("1239" + f"{REGION:08x}")  # move.b top,d1
+    a.e("0280000000ff")  # andi.l #$ff,d0
+    a.e("d081")  # add.l d1,d0 — 고른 번호 = top + 줄
+    if kind == "warp":
+        a.bw("60", "wrec")
+    else:
+        a.bw("61", "giveitem")
+        a.bw("60", L("p2"))
+    a.lab(L("can"))
+    a.bw("61", "cl")
+    a.bw("60", "wback")
+    a.lab(L("ue"))  # 위 끝 줄에서 ↑ — 한 줄 위로(맨 위면 맨 아래로)
+    a.bw("61", "snd")
+    a.bw("61", "wrel")
+    a.e("7000")
+    a.e("1039" + f"{REGION:08x}")
+    a.bw("67", L("uwr"))
+    a.e("5300")  # subq.b #1,d0
+    a.e("13c0" + f"{REGION:08x}")
+    a.bw("60", L("p"))
+    a.lab(L("uwr"))
+    a.e("13fc" + f"{mx:04x}" + f"{REGION:08x}")  # move.b #최댓값,top
+    a.e("13fc" + f"{WARP_ROWS - 1:04x}" + f"{CURSOR3:08x}")  # move.b #6,줄
+    a.bw("60", L("p"))
+    a.lab(L("dn"))  # 아래 끝 줄에서 ↓ — 한 줄 아래로(맨 아래면 맨 위로)
+    a.bw("61", "snd")
+    a.bw("61", "wrel")
+    a.e("7000")
+    a.e("1039" + f"{REGION:08x}")
+    a.e("0c00" + f"{mx:04x}")  # cmpi.b #최댓값,d0
+    a.bw("64", L("dwr"))  # bcc
+    a.e("5200")  # addq.b #1,d0
+    a.e("13c0" + f"{REGION:08x}")
+    a.bw("60", L("p"))
+    a.lab(L("dwr"))
+    a.e("4239" + f"{REGION:08x}")
+    a.e("4239" + f"{CURSOR3:08x}")
+    a.bw("60", L("p"))
+    a.lab(L("lf"))  # ← 7줄 앞(맨 위면 맨 아래 쪽으로)
+    a.bw("61", "snd")
+    a.bw("61", "wrel")
+    a.e("7000")
+    a.e("1039" + f"{REGION:08x}")
+    a.bw("67", L("lfl"))
+    a.e("0c000007")  # cmpi.b #7,d0
+    a.bw("65", L("lf0"))  # bcs
+    a.e("04000007")  # subi.b #7,d0
+    a.bw("60", L("lfs"))
+    a.lab(L("lf0"))
+    a.e("7000")
+    a.bw("60", L("lfs"))
+    a.lab(L("lfl"))
+    a.e("103c" + f"{mx:04x}")  # move.b #최댓값,d0
+    a.lab(L("lfs"))
+    a.e("13c0" + f"{REGION:08x}")
+    a.e("4239" + f"{CURSOR3:08x}")
+    a.bw("60", L("p"))
+    a.lab(L("rt"))  # → 7줄 뒤(끝이면 맨 위로)
+    a.bw("61", "snd")
+    a.bw("61", "wrel")
+    a.e("7000")
+    a.e("1039" + f"{REGION:08x}")
+    a.e("0c00" + f"{mx:04x}")
+    a.bw("67", L("rtw"))  # 이미 끝이면 처음으로
+    a.e("0600" + "0007")  # addi.b #7,d0
+    a.e("0c00" + f"{mx:04x}")
+    a.bw("63", L("rts"))  # bls
+    a.e("103c" + f"{mx:04x}")
+    a.bw("60", L("rts"))
+    a.lab(L("rtw"))
+    a.e("7000")
+    a.lab(L("rts"))
+    a.e("13c0" + f"{REGION:08x}")
+    a.e("4239" + f"{CURSOR3:08x}")
+    a.bw("60", L("p"))
+
+
 def _handler(lay: dict) -> tuple[bytes, dict]:
     """처리기 셋(상태 15 디버그 · 16 구역 · 17 마을)과 전투 스텁. lay = 주소 모음. 돌려주는 값 = (코드, 라벨 위치)."""
     a = _Asm()
     R = f"{RAMDEF:08x}"
 
     # --- 공용 부품 ---
+    a.lab("lfill")  # d0.w = top, a2 = 라벨 글 전체(항목당 20B) → 램 표의 7줄 라벨을 채운다
+    a.e("48e770f0")  # movem.l d1-d3/a0-a3,-(a7)
+    a.e("3200")  # move.w d0,d1
+    a.e("c2fc0014")  # mulu #20,d1
+    a.e("d5c1")  # adda.l d1,a2
+    a.e("47f9" + f"{lay['offtab']:08x}")  # lea 줄별 램 표 자리,a3
+    a.e("7406")  # moveq #6,d2
+    a.lab("lfl1")
+    a.e("321b")  # move.w (a3)+,d1
+    a.e("43f9" + f"{LIST_RAM_TBL:08x}")  # lea 램 표,a1
+    a.e("d2c1")  # adda.w d1,a1
+    a.e("7604")  # moveq #4,d3
+    a.lab("lfl2")
+    a.e("22da")  # move.l (a2)+,(a1)+
+    a.dbra("lfl2", 3)
+    a.dbra("lfl1", 2)
+    a.e("4cdf0f0e")  # movem.l (a7)+,d1-d3/a0-a3
+    a.e("4e75")
     a.lab("cp")  # a0 = 정의, d1.w = 길이 → RAMDEF 로 복사
     a.e("3001")  # move.w d1,d0
     a.e("5340")  # subq.w #1,d0
@@ -294,11 +494,13 @@ def _handler(lay: dict) -> tuple[bytes, dict]:
     a.bw("60", "stay")
     a.lab("d3")
     a.e("0c000003")
-    a.bw("67", "r2")
+    a.bs("67", "exp")
     a.e("0c000004")
     a.bs("67", "money")
     a.e("0c000005")
-    a.bs("67", "exp")
+    a.bw("67", "r2")  # 줄 5 = 워프, 줄 6 = 아이템(마스터 11-28 「워프 아이템 순서」)
+    a.e("0c000006")
+    a.bw("67", "r3")
     a.lab("stay")
     a.bw("60", "lp0")
     a.lab("money")  # 돈 +10000(상한 999,999)
@@ -309,53 +511,69 @@ def _handler(lay: dict) -> tuple[bytes, dict]:
     a.e("243c" + f"{MONEY_MAX:08x}")
     a.lab("mok")
     a.e("23c2" + f"{MONEY:08x}")  # move.l d2,MONEY
-    a.e("2f3900ff1ff4")  # move.l $FF1FF4,-(a7) — 창 상태(그림 버퍼 포인터)는 HUD 갱신이 덮어쓴다
-    a.e("4eb900023414")  # jsr $23414.l — HUD 소지금 칸 다시 그리기(메뉴를 닫지 않아도 바로 반영)
-    a.e("23df00ff1ff4")  # move.l (a7)+,$FF1FF4
+    a.bw("61", "hudref")  # HUD(파티·소지금) 바로 다시 그리기
     a.bw("60", "stay")
-    a.lab("exp")  # 경험치 +1000 — 파티 4칸 전부(상한 9,999,999)
+    a.lab("exp")  # 경험치 UP — 파티 4칸 전부 「다음 레벨까지」 채운다(엔진 표 `jsr $4734`: d0 = 레벨(+3) → d0 = 그 레벨의 다음 레벨 총 경험치). 레벨업은 원래 시점(전투 정산)에 일어난다
     a.e("41f9" + f"{PARTY:08x}")  # lea PARTY,a0
     a.e("7403")  # moveq #3,d2
     a.lab("eloop")
+    a.e("7000")  # moveq #0,d0
+    a.e("10280003")  # move.b 3(a0),d0 — 레벨
+    a.bs("67", "enext")  # 빈 칸
+    a.e("48e72080")  # movem.l d2/a0,-(a7)
+    a.e("4eb900004734")  # jsr $4734.l
+    a.e("4cdf0104")  # movem.l (a7)+,d2/a0
     a.e("2228000c")  # move.l $c(a0),d1
-    a.e("0681" + f"{EXP_STEP:08x}")
-    a.e("0c81" + f"{EXP_MAX:08x}")
-    a.bs("63", "eok")
-    a.e("223c" + f"{EXP_MAX:08x}")
-    a.lab("eok")
-    a.e("2141000c")  # move.l d1,$c(a0)
+    a.e("b280")  # cmp.l d0,d1
+    a.bs("64", "enext")  # bcc — 이미 이상이면 그대로
+    a.e("2140000c")  # move.l d0,$c(a0)
+    a.lab("enext")
     a.e("d1fc00000040")  # adda.l #$40,a0
     a.dbra("eloop", 2)
+    a.bw("61", "hudref")
     a.bw("60", "stay")  # (확인음은 안 낸다 — $FF2024 는 메뉴에선 상태 스택 첫 칸이다)
-    a.lab(
-        "r2"
-    )  # 워프 — 구역 창 → 마을 창을 이 처리기 안에서 잇는다(메뉴 상태 스택이 3칸뿐이라 상태를 더 쌓으면 깊이 변수를 덮는다)
-    a.e("4239" + f"{CURSOR2:08x}")
+    _list_code(a, "w", lay, "ptr_tbl", "cnt_tbl", "npages", "r2", "warp")  # 워프 — 장소 한 줄 목록(워프의 날개처럼). 메뉴 상태 스택이 3칸뿐이라 상태를 더 쌓지 않고 이 처리기 안에서 다 한다
+    _list_code(a, "i", lay, "iptr_tbl", "icnt_tbl", "inpages", "r3", "item")  # 아이템 — 이름 목록에서 고르면 파티 첫 칸 빈 소지품에 하나
+    a.lab("giveitem")  # d0 = 목록 번호(0 부터, 아이템 번호 − 1) → 가방(`$FF1B10` 28칸, 0 = 빈 칸 — MD I 과 같은 칸, 돈 `$FF1B2C` 바로 앞)의 빈 칸에 넣는다(꽉 찼으면 마지막 칸을 덮는다)
+    # 🔴 예전엔 파티 첫 칸 레코드 +0x1E 의 「소지품 6칸(0xEF = 빈 칸)」에 넣었는데 그 칸은 **주문 슬롯**(+0x1D 부터 7칸 — 주문 얻기 코드 `0x45C6`·`0xA1C2` 가 쓰는 칸)이라 고른 아이템이 주문으로 들어갔다(마스터 11-29 「아이템 선택해도 소지아이템에 추가되지 않고 주문이 추가돼」).
+    a.e("5200")  # addq.b #1,d0 — 아이템 번호
+    a.e("41f9" + f"{BAG:08x}")  # lea BAG,a0
+    a.e("741b")  # moveq #27,d2
+    a.lab("gl")
+    a.e("4a18")  # tst.b (a0)+
+    a.bs("67", "gf")
+    a.dbra("gl", 2)
+    a.lab("gf")
+    a.e("1140ffff")  # move.b d0,-1(a0) — 빈 칸(꽉 찼으면 마지막 칸)
+    a.e("4e75")
+    a.lab("snd")
+    a.e("48e77000")  # movem.l d1-d3,-(a7)
+    a.e("143c0001")  # move.b #1,d2
+    a.e("7600")  # moveq #0,d3
+    a.e("163c0005")  # move.b #5,d3 — 5 = 원판 커서 이동음(`0x283BE`), 4 는 「불가능」 소리(`0x285A4`)였다(마스터 11-28)
+    a.e("4eb900007116")  # jsr $7116.l
+    a.e("4cdf000e")  # movem.l (a7)+,d1-d3
+    a.e("4e75")
+    a.lab("wrel")  # 방향 입력이 3번 연속 비면 돌아온다 · 계속 눌려 있어도 12번(≈0.2초)이면 돌아온다(키 반복은 `jsr $C06` 안의 원판 반복이 한다 — 예전엔 6번 연속 비길 때까지 붙들려 꾹 눌러도 한 칸씩만 가고 반응이 굼떴다)
+    a.e("48e77040")  # movem.l d1-d3/a1,-(a7)
+    a.e("7402")  # moveq #2,d2
+    a.e("760b")  # moveq #11,d3
     a.lab("wr1")
-    a.e("4239" + f"{CURSOR3:08x}")
-    a.e("41f9" + f"{lay['reg_def']:08x}")
-    a.e("323c" + f"{lay['reg_len']:04x}")
-    a.bw("61", "cp")
-    a.bw("61", "dw")
-    a.bw("61", "cl")
-    a.e("0c0000ff")
-    a.bw("67", "wback")
-    a.e("13c0" + f"{REGION:08x}")  # move.b d0,REGION
-    a.e("7000")
-    a.e("1039" + f"{REGION:08x}")  # move.b REGION,d0
-    a.e("e548")  # lsl.w #2,d0
-    a.e("45f9" + f"{lay['ptr_tbl']:08x}")  # lea 정의 포인터 표,a2
-    a.e("20720000")  # movea.l (a2,d0.w),a0
-    a.e("323c" + f"{TOWN_DEF_LEN:04x}")
-    a.bw("61", "cp")
-    a.bw("61", "dw")
-    a.bw("61", "cl")
-    a.e("0c0000ff")
-    a.bw("67", "wr1")  # 취소 = 구역 창으로
-    a.e("7200")  # moveq #0,d1
-    a.e("1239" + f"{REGION:08x}")  # move.b REGION,d1
-    a.e("45f9" + f"{lay['base_tbl']:08x}")  # lea 구역 시작 색인 표,a2
-    a.e("d0321000")  # add.b (a2,d1.w),d0
+    a.e("43f900ff004c")  # lea $FF004C.l,a1
+    a.e("4eb900000c06")  # jsr $C06.l
+    a.e("0240000f")  # andi.w #$f,d0
+    a.bs("67", "wr2")
+    a.e("7402")  # 눌려 있다 — 빈 횟수 다시 셈
+    a.bs("60", "wr3")
+    a.lab("wr2")
+    a.dbra("wr3", 2)  # 빈 채로 3번이면 끝
+    a.bs("60", "wrx")
+    a.lab("wr3")
+    a.dbra("wr1", 3)  # 시간 상한
+    a.lab("wrx")
+    a.e("4cdf020e")  # movem.l (a7)+,d1-d3/a1
+    a.e("4e75")
+    a.lab("wrec")
     a.e("0280000000ff")  # andi.l #$ff,d0
     a.e(f"c0fc{lay['nvar']:04x}")  # mulu #변하는 칸 수,d0
     a.e("41f9" + f"{lay['rec_tbl']:08x}")  # lea 기록 표,a0
@@ -385,33 +603,16 @@ def _handler(lay: dict) -> tuple[bytes, dict]:
     a.e("103c000f")  # move.b #15,d0 — 디버그 창으로(창은 이미 닫았다)
     a.e("4e75")
     a.lab("cl")  # 창 닫기(꼬리와 같은 두 호출) — d0 보존
+    a.e("4239" + f"{EDGE_FLAG:08x}")  # clr.b FLAG — 목록 창 표지 끄기
     a.e("4eb90002e93e")
     a.e("4eb90002daf6")
     a.e("4e75")
 
-    # --- 전투 시작 스텁(0x6734 머리 대신) — 필드 접촉 몬스터만 무시 ---
-    if len(a.out) & 1:
-        a.e("00")
-    a.lab("stub")
-    a.e(f"4a39{IGN:08x}")  # tst.b IGN
-    a.bs("67", "go")  # beq.s
-    a.e(
-        "0c9700000674"
-    )  # cmpi.l #$674,(a7) — 이벤트 처리기(0x672 jsr (a6))에서 온 전투(보스·스토리)는 끄지 않는다
-    a.bs("67", "go")
-    for bit in (3, 4, 5):  # 객체 종류 `1(a1) & 0x38 == 0x38` = 몬스터
-        a.e(f"0829{bit:04x}0001")  # btst #bit,1(a1)
-        a.bs("67", "go")
-    a.e("082900070001")  # btst #7,1(a1) — 보스 표지는 무시하지 않는다
-    a.bs("66", "go")
-    a.e("4e75")  # rts — 전투 시작 안 함
-    a.lab("go")
-    a.e("23c900ff3474")  # move.l a1,$ff3474.l — 덮어쓴 원판 첫 명령
-    a.e(f"4ef9{CHASE_RESUME:08x}")  # jmp $673A
     # 고속 이동 스텁(0x188A6 머리 대신) — 켜져 있으면 방향키만 눌러도 `$FF00E2`=1(C 불필요), 꺼져 있으면 원판 흐름
     if len(a.out) & 1:
         a.e("00")
     a.lab("spdstub")
+    # (전투없음은 몬스터를 지우지 않는다 — 접촉 전투 진입만 무시한다, 마스터 11-29. 옛 심볼 지우기 `purge` 는 걷어냈다)
     a.e("4a39" + f"{SPD:08x}")  # tst.b SPD
     a.bs("67", "sorig")
     a.e("303900ff1854")  # move.w $FF1854,d0
@@ -426,6 +627,85 @@ def _handler(lay: dict) -> tuple[bytes, dict]:
     a.e("4ef9" + f"{SPEED_ORIG:08x}")
     a.lab("sout2")
     a.e("4ef9" + f"{SPEED_OUT:08x}")
+    # 카메라 추적 스텁 — 고속이 켜졌으면 d4 = |목표−현재|(x) · d5 = |목표−현재|(y)(호출한 쪽이 d0·d1 = 목표, d2·d3 = 현재로 둔다), 아니면 원 명령
+    if len(a.out) & 1:
+        a.e("00")
+    a.lab("camstub")
+    a.e(f"0c390062{LEVEL:08x}")  # cmpi.b #$62,LEVEL
+    a.bs("66", "corig")
+    a.e("4a39" + f"{SPD:08x}")  # tst.b SPD
+    a.bs("67", "corig")
+    a.e("38009842" + "6a024444")  # move.w d0,d4 / sub.w d2,d4 / bpl.s / neg.w d4
+    a.e("3a019a43" + "6a024445")  # move.w d1,d5 / sub.w d3,d5 / bpl.s / neg.w d5
+    a.e("4e75")
+    a.lab("corig")
+    a.e(CAM_ORIG.hex())
+    a.e("4ef9" + f"{CAM_RESUME:08x}")
+    # 걷기 그림 넘김 스텁 — 고속 중 네 걸음에 한 번만 넘긴다(옛 타일 패턴 DMA 건너뛰기는 걷어냈다)
+    if len(a.out) & 1:
+        a.e("00")
+    a.lab("patstub")
+    a.e(f"0c390062{LEVEL:08x}")  # cmpi.b #$62,LEVEL
+    a.bs("66", "porig")
+    a.e("4a39" + f"{SPD:08x}")  # tst.b SPD
+    a.bs("67", "porig")
+    a.e("5239" + f"{PAT_TOG:08x}")  # addq.b #1,TOG
+    a.e("02390003" + f"{PAT_TOG:08x}")  # andi.b #3,TOG
+    a.bs("66", "pskip")
+    a.lab("porig")
+    a.e(PAT_ORIG.hex())
+    a.e("4ef9" + f"{PAT_RESUME:08x}")
+    a.lab("pskip")
+    a.e("4e75")
+    # 목록 창 끝 줄 스텁 — d0 = 눌린 키, a1 = 창, a2 = 커서 칸
+    if len(a.out) & 1:
+        a.e("00")
+    a.lab("edgestub")
+    a.e("3200")  # move.w d0,d1
+    a.e("c2690022")  # and.w $22(a1),d1
+    a.bs("66", "egoo")
+    a.e("4a39" + f"{EDGE_FLAG:08x}")  # tst.b FLAG
+    a.bs("67", "enogo")
+    a.e("08000000")  # btst #0,d0 (위)
+    a.bs("67", "echkd")
+    a.e("4a12")  # tst.b (a2) — 맨 윗줄?
+    a.bs("67", "egoo")
+    a.lab("echkd")
+    a.e("08000001")  # btst #1,d0 (아래)
+    a.bs("67", "enogo")
+    a.e("1429000d")  # move.b $d(a1),d2
+    a.e("5302")  # subq.b #1,d2
+    a.e("b412")  # cmp.b (a2),d2
+    a.bs("67", "egoo")
+    a.lab("enogo")
+    a.e("4ef9" + f"{EDGE_NOGO:08x}")
+    a.lab("egoo")
+    a.e("4ef9" + f"{EDGE_BNE:08x}")
+    # HUD 다시 그리기 — 파티 창(레벨·HP·MP·남은 경험치 `0x21692`)과 소지금(`0x23414`). 창 시스템 상태 블록(`$FF1FF0` 0x34B)을 스택에 백업했다 돌려놓는다(열려 있는 디버그 창 타일이 안 깨지게, md-ed1 과 같은 방식)
+    if len(a.out) & 1:
+        a.e("00")
+    a.lab("hudref")
+    a.e("48e780e0")  # movem.l d0/a0-a2,-(a7)
+    a.e("41f900ff1ff0")  # lea $FF1FF0.l,a0
+    a.e("9ffc00000034")  # suba.l #$34,a7
+    a.e("224f")  # movea.l a7,a1
+    a.e("303c0033")  # move.w #$33,d0
+    a.lab("hs")
+    a.e("12d8")  # move.b (a0)+,(a1)+
+    a.dbra("hs", 0)
+    a.e("45f900ff1fbc")  # lea $FF1FBC.l,a2 — 필드 HUD 상태
+    a.e("157c0000002f")  # move.b #0,$2f(a2)
+    a.e("4eb900021692")  # jsr $21692.l — 파티 창
+    a.e("4eb900023414")  # jsr $23414.l — 소지금
+    a.e("204f")  # movea.l a7,a0
+    a.e("43f900ff1ff0")  # lea $FF1FF0.l,a1
+    a.e("303c0033")
+    a.lab("hr")
+    a.e("12d8")
+    a.dbra("hr", 0)
+    a.e("dffc00000034")  # adda.l #$34,a7
+    a.e("4cdf0701")  # movem.l (a7)+,d0/a0-a2
+    a.e("4e75")
     return a.finish(0), a.L
 
 
@@ -440,6 +720,9 @@ def apply(rom, cs) -> int:
         (WALL_BNE, bytes.fromhex("66000012")),
         (BATTLE_START, BATTLE_HEAD),
         (SPEED_AT, SPEED_OLD[:6]),
+        (CAM_SITE, CAM_ORIG),
+        (EDGE_SITE, EDGE_OLD),
+        (PAT_SITE, PAT_ORIG),
     ):
         if bytes(buf[at : at + len(old)]) != old:
             raise SystemExit(
@@ -469,13 +752,18 @@ def apply(rom, cs) -> int:
     kita[0x0C] = kita[0x0D] = 6
     kita_def = bytes(kita) + _list([9, 10, 11, 12, 13, LABEL_TITLE])
     blobs: dict[str, bytes] = {"kita": kita_def}
-    tables = {"tbl_dbg": make_tbl(LABELS), "tbl_reg": make_tbl({SUBL[i]: n for i, n in REGION_NAMES.items()}, True)}
-    for k, r in enumerate(WARP_REGIONS):
-        tables[f"tbl_town{k}"] = make_tbl({SUBL[i]: n for i, (_d, n) in enumerate(r)}, True)
-    layout_defs = {"dbg": (6, CURSOR, [9, 0, 4, 13, 14, 16], "tbl_dbg")}
-    layout_defs["reg"] = (len(WARP_REGIONS), CURSOR2, [SUBL[i] for i in range(len(WARP_REGIONS))], "tbl_reg")
-    for k, r in enumerate(WARP_REGIONS):
-        layout_defs[f"town{k}"] = (len(r), CURSOR3, [SUBL[i] for i in range(len(r))], f"tbl_town{k}")
+    tables = {"tbl_dbg": make_tbl(LABELS)}
+    for k, pg in enumerate(WARP_PAGES[:1]):  # 한 줄 스크롤 — 창 정의·표는 맨 앞 7줄 하나만 두고 램에서 다시 채운다
+        tables[f"tbl_town{k}"] = make_tbl({SUBL[i]: n for i, (n, _d, _s) in enumerate(pg)}, True)
+    buf_ = bytes(buf)
+    items = [buf_[ITEM_TBL + ITEM_STRIDE * (i + 1) : ITEM_TBL + ITEM_STRIDE * (i + 1) + 14].strip(b" ") for i in range(ITEM_COUNT)]
+    for k, pg in enumerate(ITEM_PAGES[:1]):
+        tables[f"tbl_item{k}"] = make_tbl({SUBL[i]: items[n] for i, n in enumerate(pg)}, True)
+    layout_defs = {"dbg": (7, CURSOR, [9, 0, 4, 16, 14, 13, 18], "tbl_dbg")}
+    for k, pg in enumerate(ITEM_PAGES[:1]):
+        layout_defs[f"item{k}"] = (len(pg), CURSOR3, [SUBL[i] for i in range(len(pg))], f"tbl_item{k}")
+    for k, pg in enumerate(WARP_PAGES[:1]):
+        layout_defs[f"town{k}"] = (len(pg), CURSOR3, [SUBL[i] for i in range(len(pg))], f"tbl_town{k}")
     # 배치(주소 순서)
     at = DATA_AT
     pos: dict[str, int] = {}
@@ -490,48 +778,62 @@ def apply(rom, cs) -> int:
         h = h[:4] + struct.pack(">H", DBG_WIDTH) + h[6:]  # 하위 창도 같은 폭·높이 — 디버그 창을 가려 닫을 때 잔상이 안 남는다
         h = h[:0x28] + bytes([DBG_WIDTH - 12]) + h[0x29:]  # 커서 틀 폭 = 창 폭 − 12(시스템 창 0x90→0x84, 기타 창 0x48→0x3c) — 줄 전체를 감싼다
         if name != "dbg":
-            h = h[:6] + struct.pack(">H", 0x10 * 7) + h[8:]
+            h = h[:6] + struct.pack(">H", 0x10 * (WARP_ROWS + 1)) + h[8:]
+            h = h[:0x20] + bytes([0, 0x33, 0, 0x3C]) + h[0x24:]  # 위·아래는 원판 창이 직접 옮기고(원판 메뉴와 같은 반응 — 예전엔 처리기가 받아 창을 다시 그려 한 칸에 0.7초씩 걸렸다) · 반환 마스크 = 좌·우·B·C — 좌우는 쪽 넘김을 처리기가 한다
         d = h + _list(lst)
-        if name.startswith("town"):
+        if name.startswith(("town", "item")):
             d = d + bytes(TOWN_DEF_LEN - len(d))
         blobs[name] = d
         pos[name] = at
         at += (len(d) + 1) & ~1
-    ptr_tbl = b"".join(struct.pack(">I", pos[f"town{k}"]) for k in range(len(WARP_REGIONS)))
-    starts, c0 = [], 0
-    for r in WARP_REGIONS:
-        starts.append(c0)
-        c0 += len(r)
-    base_tbl = bytes(starts)
+    ptr_tbl = struct.pack(">I", pos["town0"])
+    cnt_tbl = bytes([WARP_ROWS])
+    iptr_tbl = struct.pack(">I", pos["item0"])
+    icnt_tbl = bytes([WARP_ROWS])
+    # 한 줄 스크롤용 — 라벨 글 전체(항목당 두 칸 20B) · 줄별 램 표 자리(52 + 10×라벨 번호)
+    ilab = b"".join(_wide_label(cs, items[i]) for i in range(ITEM_COUNT))
+    wlab = b"".join(_wide_label(cs, n) for n, _d, _s in WARP_PLACES)
+    offtab = struct.pack(">7H", *[52 + 10 * SUBL[r] for r in range(WARP_ROWS)])
     import dialog
     import warp
 
-    wd = dialog.module(*warp.WORLD_MOD).data
-    full = [
-        bytes(wd[warp.TOWN_RECORDS[m] : warp.TOWN_RECORDS[m] + 35])
-        for r in WARP_REGIONS
-        for m, _n in r
-    ]
+    full = []
+    for _n, m, src in WARP_PLACES:
+        b_, mod_, off = src if src else (*warp.WORLD_MOD, warp.TOWN_RECORDS[m])
+        full.append(bytes(dialog.module(b_, mod_).data[off : off + 35]))
     var = [i for i in range(35) if len({f[i] for f in full}) > 1]  # 마을마다 다른 칸만 따로 둔다(공통 틀 + 다른 칸)
     tmpl = bytes(full[0])
     recs = b"".join(bytes(f[i] for i in var) for f in full)
     idx = bytes(var)
-    for name, blob in (("ptr", ptr_tbl), ("base", base_tbl), ("rec", recs), ("tmpl", tmpl), ("idx", idx)):
+    for name, blob in (("ptr", ptr_tbl), ("cnt", cnt_tbl), ("iptr", iptr_tbl), ("icnt", icnt_tbl), ("rec", recs), ("tmpl", tmpl), ("idx", idx), ("ilab", ilab), ("wlab", wlab), ("offtab", offtab)):
         blobs[name] = blob
         pos[name] = at
         at += (len(blob) + 1) & ~1
     lay = {
         "dbg_def": pos["dbg"],
         "dbg_len": len(blobs["dbg"]),
-        "reg_def": pos["reg"],
-        "reg_len": len(blobs["reg"]),
         "ptr_tbl": pos["ptr"],
-        "base_tbl": pos["base"],
+        "cnt_tbl": pos["cnt"],
+        "npages": len(WARP_PAGES),
+        "iptr_tbl": pos["iptr"],
+        "icnt_tbl": pos["icnt"],
+        "inpages": len(ITEM_PAGES),
         "rec_tbl": pos["rec"],
         "tmpl_tbl": pos["tmpl"],
         "idx_tbl": pos["idx"],
         "nvar": len(var),
+        "warp_n": len(WARP_PLACES),
+        "item_n": ITEM_COUNT,
+        "warp_lab": pos["wlab"],
+        "item_lab": pos["ilab"],
+        "warp_tbl": pos["tbl_town0"],
+        "item_tbl": pos["tbl_item0"],
+        "warp_def": pos["town0"],
+        "item_def": pos["item0"],
+        "tbl_len": len(blobs["tbl_item0"]),
+        "offtab": pos["offtab"],
     }
+    assert len(blobs["tbl_town0"]) == len(blobs["tbl_item0"]), "라벨 표 길이가 다르다"
     if at > DATA_END:
         raise SystemExit(f"[debug-menu] 데이터 칸 초과 {at - DATA_END}B")
     region = bytearray(
@@ -564,10 +866,12 @@ def apply(rom, cs) -> int:
     rom.write(
         "dbgmenu-speed", SPEED_AT, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["spdstub"])
     )
-    rom.write("dbgmenu-wall", WALL_BNE, bytes.fromhex("6000"))  # bne.w → bra.w
     rom.write(
-        "dbgmenu-battle",
-        BATTLE_START,
-        bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["stub"]),
+        "dbgmenu-cam", CAM_SITE, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["camstub"]) + b"\x4e\x71"
     )
+    rom.write("dbgmenu-pat", PAT_SITE, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["patstub"]) + b"\x4e\x71\x4e\x71")
+    rom.write(
+        "dbgmenu-edge", EDGE_SITE, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["edgestub"]) + b"\x4e\x71"
+    )
+    rom.write("dbgmenu-wall", WALL_BNE, bytes.fromhex("6000"))  # bne.w → bra.w
     return 9
