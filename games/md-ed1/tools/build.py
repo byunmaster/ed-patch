@@ -235,6 +235,8 @@ QA_CAM = _asm(
         ("b", 0x66, "orig"),
         bytes.fromhex("4a39") + _MOVE,  # tst.b $FFC682 — 고속 토글
         ("b", 0x67, "orig"),
+        bytes.fromhex("4ab900ff206a"),  # tst.l $FF206A — 이벤트 이동 스크립트 중이면 원판 카메라(마스터 11-30 「자동이동 때 화면 흔들림」)
+        ("b", 0x66, "orig"),
         bytes.fromhex("3800 9842 6a02 4444".replace(" ", "")),  # d4 = |목표 − 현재|(x) — 고속은 한 프레임에 목표까지 따라붙는다(8px 단위 목표라 넘치지 않는다)
         bytes.fromhex("3a01 9a43 6a02 4445".replace(" ", "")),  # d5 = |목표 − 현재|(y)
         bytes.fromhex("4e75"),  # rts
@@ -283,7 +285,7 @@ QA_STEP = _asm(
         bytes.fromhex("4a39") + _MOVE,  # tst.b $FFC682 — 고속 토글
         ("b", 0x67, "n"),
         bytes.fromhex("0c390018 00ff1ada".replace(" ", "")),  # cmpi.b #$18,$FF1ADA — 월드맵
-        ("b", 0x66, "n"),
+        ("b", 0x60, "n"),  # 🔴 11-30 밤: 월드맵 걸음 2배·카메라 보조는 걷었다(마스터 녹화 — 벽통과로 막힘 없이 달리면 카메라 목표가 걸음당 8px 만 따라가 지연이 쌓여 주인공이 화면 밖으로 나갔다. 보조 호출은 프레임 꼬리 전이라 늘 「목표≠현재」로 건너뛰었다). 월드맵도 `QA_CAML`(걸음 → 카메라 → 꼬리 → 걸음)로 통일  # 🔴 던전·동굴·탑·성의 걸음 두 배는 11-30 에 걷었다: 걸음 증분을 2배로 하면 막다른 모서리·미끄러짐(`x` 1칸 보정)이 한 칸 단위로 안 맞아 1칸 폭 복도에서 멈춘다(헤드리스 실측) → 걸음 함수를 두 번 부르는 `QA_CAML` 로 대신
         bytes.fromhex("b3fc00ff1cbc"),  # cmpa.l #$FF1CBC,a1 — 플레이어
         ("b", 0x66, "n"),
         bytes.fromhex("d603d804"[:0]),  # (자리)
@@ -307,7 +309,7 @@ QA_CAMF = _asm(
         bytes.fromhex("4a39") + _MOVE,  # tst.b $FFC682 — 고속 토글
         ("b", 0x67, "n"),
         bytes.fromhex("0c390018 00ff1ada".replace(" ", "")),  # cmpi.b #$18,$FF1ADA — 월드맵
-        ("b", 0x66, "n"),
+        ("b", 0x60, "n"),  # 🔴 11-30 밤: 월드맵 걸음 2배·카메라 보조는 걷었다(마스터 녹화 — 벽통과로 막힘 없이 달리면 카메라 목표가 걸음당 8px 만 따라가 지연이 쌓여 주인공이 화면 밖으로 나갔다. 보조 호출은 프레임 꼬리 전이라 늘 「목표≠현재」로 건너뛰었다). 월드맵도 `QA_CAML`(걸음 → 카메라 → 꼬리 → 걸음)로 통일
         bytes.fromhex("0c3900fd00ff343a"),  # cmpi.b #$fd,$FF343A — 맵 전환 중
         ("b", 0x67, "n"),
         bytes.fromhex("48e7fffe"),  # movem.l d0-d7/a0-a6,-(a7)
@@ -318,6 +320,40 @@ QA_CAMF = _asm(
         bytes.fromhex("b07900ff2082"),
         ("b", 0x66, "r"),
         bytes.fromhex("4eb9000193de"),  # jsr $193DE.l — 카메라 갱신
+        ("L", "r"),
+        bytes.fromhex("4cdf7fff"),  # movem.l (a7)+,d0-d7/a0-a6
+        ("L", "n"),
+        bytes.fromhex("4e75"),  # rts
+    ]
+)
+# 필드·던전 고속 두 배 + 카메라 따라붙기(마스터 11-30 「고속이동 때 카메라가 주인공을 따라오게」). 필드 메인 루프(`0x16A3A`)는 한 바퀴에 걸음 함수(`0x18AFA`, 1칸=8px) 한 번 + 카메라 갱신(`0x16A4C jsr $193DE`)
+# 한 번이고 카메라 목표(`$FF2084/6`)는 호출마다 8px 만 움직인다. 걸음 증분을 2배로 하면(11-29 월드맵 방식) 던전 1칸 폭 복도에서 충돌·미끄러짐 보정이 맞지 않아 멈춘다 →
+# **걸음 함수를 한 바퀴에 두 번** 부른다(충돌·조우는 한 칸씩 그대로). 🔴 해독(11-30): 세로 줄 불러오기(`0x1B108`·`0x1B1B8`→`0x1B20A` 가 목표 기준 한 줄을 만들어 `$FF3390` 로 올림)와 스크롤 그림자·이전값
+# (`$FF0182/84·$FF207C/7E`)·현재값 맞춤은 프레임 루프 꼬리 `0x1AD0C~0x1AEF0` 가 한 바퀴에 한 번 한다(`0x1AC36` 안). 가로는 판 폭 전체가 올라가 있어 줄 불러오기가 없다. 걸음 둘이 한 줄 불러오기에 겹치면
+# 줄을 건너뛰어 가로 줄무늬가 된다(첫 시도 11-30) → **걸음 → 카메라 → 꼬리(스프라이트 제외) → 걸음** 으로 8px 마다 한 줄을 정직하게 올리고 뒤따르는 원래 카메라·프레임 꼬리가 둘째 걸음 몫을 한다.
+# 꼬리는 `0x1AC36` 머리가 푸시한 `$FF017A` 를 마지막에 빼므로 같은 값을 먼저 푸시해 부른다. 고속 켬 · 맵 전환 중 아님 · 메뉴·전투·이벤트 중 아님(`$FF1852`=0)일 때만.
+QA_CAML_SITE = 0x16A46
+QA_CAML_OLD = bytes.fromhex("4eb900018afa")  # jsr $18AFA.l
+QA_CAML = _asm(
+    [
+        QA_CAML_OLD,
+        bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
+        ("b", 0x66, "n"),
+        bytes.fromhex("4a39") + _MOVE,  # tst.b $FFC682 — 고속 토글
+        ("b", 0x67, "n"),
+        bytes.fromhex("0c3900fd00ff343a"),  # cmpi.b #$fd,$FF343A — 맵 전환 중
+        ("b", 0x67, "n"),
+        bytes.fromhex("0c79000000ff1852"),  # cmpi.w #0,$FF1852 — 전투·메뉴·이벤트 중이면 한 번만
+        ("b", 0x66, "n"),
+        bytes.fromhex("48e7fffe"),  # movem.l d0-d7/a0-a6,-(a7)
+        bytes.fromhex("4ab900ff206a"),  # tst.l $FF206A.l — 🔴 이벤트 이동 스크립트(`0x19C0` 가 방향을 `$FF1856` 에 쓰는 실행기 — 포인터·0xC0 깃발)가 도는 중이면 방향키를 눌러도 고속 두 걸음 제외(마스터 11-30 「전기종 이벤트로 이동할땐 고속 적용 안되게」)
+        ("b", 0x66, "r"),
+        bytes.fromhex("303900ff1854"),  # move.w $FF1854.l,d0 — 패드(방향키) 입력: 11-30 밤 마스터 「자동이동 이벤트에는 고속이동이 적용되면 안돼」 — 입장 연출 같은 자동 걸음은 `$FF1852`=0 인데 패드가 0 이라 방향키 걸음만 두 걸음으로 거른다(헤드리스 실측 18·47·84·95 등 17개 씬)
+        bytes.fromhex("0240000f"),  # andi.w #$f,d0
+        ("b", 0x67, "r"),  # 방향키 없음 = 자동 걸음 → 한 번만
+        bytes.fromhex("4eb9000193de"),  # jsr $193DE.l — 첫 걸음 몫 카메라
+        bytes.fromhex("487a000e2f3900ff017a4ef90001ad0c"),  # pea ret(pc) / move.l $FF017A,-(a7) / jmp $1AD0C — 꼬리는 `0x1AC36` 머리가 푸시한 값을 끝에 `move.l (a7)+,$FF017A` 로 빼고 rts 하므로 [복귀 주소][$FF017A] 순서로 쌓아 점프한다(jsr 로 부르면 복귀 주소가 위에 와 꼬인다)
+        bytes.fromhex("4eb900018afa"),  # jsr $18AFA.l — 둘째 걸음
         ("L", "r"),
         bytes.fromhex("4cdf7fff"),  # movem.l (a7)+,d0-d7/a0-a6
         ("L", "n"),
@@ -750,7 +786,10 @@ assert LVHUD_AT + len(LVHUD) <= ARCHIVE_TOP - 0x280, hex(LVHUD_AT + len(LVHUD))
 # 월드맵 몬스터 접촉 전투 — 전투 시작 루틴 `0x5EAE`(a1 = 접촉한 오브젝트: `$FF3474`·`$FF2076` 에 쓰고 `$FF3606`·`$FF1852`|=0x40 으로 전투를 청한다, 11-27 emucap BP 로 잡음 —
 # 접촉 복귀 주소 0x0F42). 「전투없음」이 켜져 있으면 캐리를 지우고 돌아가 건너뛴다(걸음 카운터 `0x22FD8` 는 월드맵에서 안 불린다). 🔴 `0x5B98`(복귀 0x5B9E)은 이벤트가 아니라 **몬스터가 쫓아와 플레이어에 닿는** 길이다(11-27 emucap: 새 게임 초반 월드맵에서 숨은 슬러그가 닿아 전투) — 막는다. 이벤트·보스는 스크립트 분기표(복귀 0x670)만 통과.
 BATTLE_SITE = 0x5EAE
-BOSS_BLOCKS = (25, 26, 44, 49, 81, 84, 95, 104, 108, 109)  # 이벤트·보스 전투 블록(devlog 11-24 · 엔딩 108·109)
+# 이벤트·보스 전투 블록(devlog 11-24 · 엔딩 108·109) + 씬 스크립트가 블록 번호를 직접 적어 부르는 단독 보스·이벤트 전투(마스터 11-30 「유혈의 동굴 가르고에게 부딪히면 대사만 무한루프」 —
+# 가르고(23)가 목록에 없어 전투가 무시돼 대사가 되풀이됐다): 1 사령관 · 2 아쿠담 · 3 헬닐드 · 15 병사 · 23 가르고 · 24 아쿠담의 부하 · 32 바위사나이 · 41 실피 · 42 아쿠담+부하 · 43 베라미스 · 80 하이＝아길 · 82 가류바스 · 83 바지르.
+# (전수: 씬 모듈 `1E3C 00xx … 3A7C 841E` 호출 블록 중 몬스터 무리(9·19·30·33·61~64 — 동굴 접촉 몬스터가 같은 호출을 쓴다)는 뺐다.)
+BOSS_BLOCKS = (1, 2, 3, 15, 23, 24, 25, 26, 32, 41, 42, 43, 44, 49, 80, 81, 82, 83, 84, 95, 104, 108, 109)
 BATTLE_OLD = bytes.fromhex("23c900ff3474")  # move.l a1,$FF3474.l
 BATTLE_AT = LVHUD_AT + len(LVHUD)
 BATTLE_AT += BATTLE_AT % 2
@@ -765,11 +804,17 @@ BATTLE_STUB = _asm(
         # 스크립트 전투(복귀 0x670) 중 **이벤트·보스 전투 블록**(d7 = 전투 블록 번호 — 이벤트 전투 25·26·44·49·81·84·95·104 · 최종 108·109)만 통과시키고 나머지(동굴 몬스터 따위)는 무시한다.
         # 예전엔 몬스터 종류(0x30~0x37 · +5 = 0)로 가렸는데 곶의 동굴에만 맞았다 — 유혈·시련의 동굴 등은 종류가 달라(0x2e·0x0e·0x26·0x18·0x1e) 전투가 걸렸다(마스터 11-29, 헤드리스 물체 표 전수).
         # (마스터 11-29 「몬스터를 없애지 말고 전투 진입만 무시」 — 심볼은 그대로 보인다.)
-        *[
-            x
-            for blk in BOSS_BLOCKS
-            for x in (bytes.fromhex("0c07") + bytes([0, blk]), ("b", 0x67, "n"))  # cmpi.b #blk,d7 ; beq n
-        ],
+        bytes.fromhex("2f08"),  # move.l a0,-(a7)
+        ("r", bytes.fromhex("41fa"), "btab"),  # lea btab(pc),a0 — 블록 번호 표(0 으로 끝)
+        ("L", "bl"),
+        bytes.fromhex("4a10"),  # tst.b (a0)
+        ("b", 0x67, "bno"),  # beq → 표에 없음
+        bytes.fromhex("be18"),  # cmp.b (a0)+,d7
+        ("b", 0x66, "bl"),  # bne → 다음 항목
+        bytes.fromhex("205f"),  # movea.l (a7)+,a0
+        ("b", 0x60, "n"),  # bra n — 이벤트·보스 전투는 통과
+        ("L", "bno"),
+        bytes.fromhex("205f"),  # movea.l (a7)+,a0
         ("L", "ign"),
         # 접촉 경로(복귀 0x0F42)는 `0x0F2A` 가 `5EAE` 를 부르기 **전에** `$FF1852 |= 0x40` 으로 전투를 이미 청해 둔다 — 건너뛰기만으론 전투가 걸린다(11-29 emucap: 켬 + 슬러그 접촉 → 전투). 그 비트를 지운다.
         bytes.fromhex("0c97") + (0xF42).to_bytes(4, "big"),  # cmpi.l #$F42,(a7)
@@ -781,6 +826,8 @@ BATTLE_STUB = _asm(
         ("L", "n"),
         bytes.fromhex("23c900ff3474"),  # move.l a1,$FF3474.l — 덮어쓴 원래 명령
         bytes.fromhex("4ef9") + (0x5EB4).to_bytes(4, "big"),  # jmp $5EB4
+        ("L", "btab"),
+        bytes(BOSS_BLOCKS) + b"\x00",
     ]
 )
 BATTLE_PATCH = bytes.fromhex("4ef9") + BATTLE_AT.to_bytes(4, "big")
@@ -1039,6 +1086,9 @@ VBHOOK = _asm(
         bytes.fromhex("4a7900ffc688"),  # tst.w $FFC688.l — 디버그 워프 뒤 깃발 되돌리기 카운트다운
         ("b", 0x67, "np"),
         bytes.fromhex("537900ffc688"),  # subq.w #1,$FFC688.l
+        # (창 캔버스 지우기는 워프 요청 직전 워프 줄에서 한 번에 한다 — 카운트다운 끝에 지웠더니 맵 타일 줄까지 지워 가로 검은 띠가 남았다: 마스터 11-30 크루즈 캡처)
+        ("L", "r2"),
+        bytes.fromhex("4a7900ffc688"),  # tst.w $FFC688.l
         ("b", 0x66, "np"),
         bytes.fromhex("48e780c0"),  # movem.l d0/a0-a1,-(a7)
         bytes.fromhex("41f900fff900"),  # lea $FFF900.l,a0
@@ -1054,6 +1104,40 @@ VBHOOK = _asm(
     ]
 )
 
+
+# 카메라 가운데 고정(고속) — 원판 카메라(`0x193DE`)는 **죽은 띠**(플레이어가 카메라 기준 칸에서 가로 0x12~0x16 · 세로 0x0B~0x0F 칸 안이면 안 움직임)라 주인공이 화면 가운데에서
+# 가로 ±16px 쯤 앞서 달린다 — 고속이면 그 어긋남이 눈에 띈다(마스터 11-29 「화면이 캐릭터속도를 못따라와」, 헤드리스 실측: 고속 걷기 내내 카메라 기준 − 플레이어 = 일정 24px, 보통 걷기보다 8px 더).
+# 고속이 켜졌을 때만 기준 칸을 「플레이어 − 가운데(가로 0x12 · 세로 0x0F — 가만히 서 있을 때 주인공 자리 (161,102), 헤드리스 실측)」로 먼저 맞춰 띠가 늘 0 이 되게 한다(한계 클램프는 뒤 `0x19532~`가 그대로 한다). 꺼져 있으면 원판 흐름 그대로.
+CENX_SITE, CENY_SITE = 0x19436, 0x19458
+CENX_OLD, CENY_OLD = bytes.fromhex("96016500000a"), bytes.fromhex("98026500000a")
+
+
+def _cen(reg_p: int, reg_b: int, center: int, sub_op: bytes, lo_to: int, hi_to: int) -> bytes:
+    return _asm(
+        [
+            bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
+            ("b", 0x66, "n"),
+            bytes.fromhex("4a39") + _MOVE,  # tst.b $FFC682 — 고속 토글
+            ("b", 0x67, "n"),
+            bytes.fromhex("4ab900ff206a"),  # tst.l $FF206A — 이벤트 이동 스크립트 중이면 원판 카메라 기준(가운데 고정 건너뜀)
+            ("b", 0x66, "n"),
+            bytes([0x10 | (reg_b << 1), reg_p]),  # move.b d<p>,d<b>
+            bytes([0x04, 0x00 | reg_b, 0x00, center]),  # subi.b #center,d<b>
+            ("b", 0x64, "k"),  # bcc
+            bytes([0x70 | (reg_b << 1), 0x00]),  # moveq #0,d<b>
+            ("L", "k"),
+            ("L", "n"),
+            sub_op,  # sub.b d<b>,d<p>
+            ("b", 0x65, "lo"),  # bcs
+            bytes.fromhex("4ef9") + hi_to.to_bytes(4, "big"),
+            ("L", "lo"),
+            bytes.fromhex("4ef9") + lo_to.to_bytes(4, "big"),
+        ]
+    )
+
+
+CENX = _cen(3, 1, 0x12, bytes.fromhex("9601"), 0x19444, 0x1943C)
+CENY = _cen(4, 2, 0x0F, bytes.fromhex("9802"), 0x19466, 0x1945E)
 
 # 워프 목록 = 원판 워프의 날개와 같은 목적지(마스터 11-29 「디버그 워프목록을 실제 워프의날개 목록과 동일하게」). 원판 날개(`0x7EE8`)는 맵 id 0x2012(씬 94)와 지명 번호
 # `$FF1AFD` 만 정해 이동을 청하고, 씬 94 가 그 번호의 마을 입구(이벤트 진행 전 상태)로 데려간다 — 헤드리스로 번호 1~62 를 전부 돌려 보니 1~27 · 32~38 · 48~63 이 각자의 입구로 도착하고
@@ -1208,6 +1292,20 @@ def _debug_list(tbl_rom: int, desc_rom: int, desc_len: int, names: int = 0, maxn
                     bytes.fromhex("12d8"),  # move.b (a0)+,(a1)+
                     ("r", bytes.fromhex("51c8"), "svf"),  # dbra d0,svf
                     bytes.fromhex("33fc00b400ffc688"),  # move.w #180,$FFC688.l
+                    # 창 글자 캔버스 VRAM $E000~$FBFF(BG1 이 읽는다 — 메뉴를 「전부 닫기」로 닫으면 안 지워져 맵 위에 글자 조각 잔상으로 보인다, 마스터 11-29)를 **새 맵이 열리기 전에** 28줄 0 으로 지운다.
+                    # (맵 타일 줄 위로 덮는 늦은 지우기는 가로 검은 띠를 남겼다 — 같은 VRAM 을 맵 평면 아래 줄도 쓴다. 맵 로더가 이 뒤에 필요한 줄을 다시 쓴다.)
+                    bytes.fromhex("41f900c00004"),  # lea $C00004.l,a0
+                    bytes.fromhex("33fc8f0200c00004"),  # move.w #$8F02,$C00004.l — 자동 증가 2
+                    bytes.fromhex("203c60000003"),  # move.l #$60000003,d0 — VRAM 쓰기 $E000
+                    bytes.fromhex("721b"),  # moveq #27,d1
+                    ("L", "cl1"),
+                    bytes.fromhex("2080"),  # move.l d0,(a0)
+                    bytes.fromhex("343c007f"),  # move.w #127,d2
+                    ("L", "cl2"),
+                    bytes.fromhex("33fc000000c00000"),  # move.w #0,$C00000.l
+                    ("r", bytes.fromhex("51ca"), "cl2"),
+                    bytes.fromhex("0680010000 00".replace(" ", "")),  # addi.l #$01000000,d0 — 다음 줄
+                    ("r", bytes.fromhex("51c9"), "cl1"),  # dbra d1,cl1
                     bytes.fromhex("0039000400ff1853"),  # ori.b #4,$FF1853.l — 맵 이동 요청
                     ("b", 0x60, "cancel"),
                 ]
@@ -1236,9 +1334,8 @@ def _debug_list(tbl_rom: int, desc_rom: int, desc_len: int, names: int = 0, maxn
             ("b", 0x6C, "sp"),  # bge
             bytes.fromhex("7000"),  # moveq #0,d0
             ("b", 0x60, "sp"),
-            ("L", "pw"),
-            bytes.fromhex("303c") + last.to_bytes(2, "big"),  # move.w #LAST,d0
-            ("b", 0x60, "sp"),
+            ("L", "pw"),  # 첫 쪽에서 ← — 원판 목록처럼 멈춘다(마스터 11-30 「루프는 막고 스크롤·페이징만」)
+            ("b", 0x60, "again"),
             ("L", "next"),
             bytes.fromhex("3039") + top,
             bytes.fromhex("0c40") + last.to_bytes(2, "big"),  # cmpi.w #LAST,d0
@@ -1248,9 +1345,8 @@ def _debug_list(tbl_rom: int, desc_rom: int, desc_len: int, names: int = 0, maxn
             ("b", 0x6F, "sp"),  # ble
             bytes.fromhex("303c") + last.to_bytes(2, "big"),  # move.w #LAST,d0
             ("b", 0x60, "sp"),
-            ("L", "nw"),
-            bytes.fromhex("7000"),
-            ("b", 0x60, "sp"),
+            ("L", "nw"),  # 마지막 쪽에서 → — 멈춘다
+            ("b", 0x60, "again"),
             # --- 줄 이동: 줄 안이면 원판 커서 이동, 위·아래 끝 줄이면 한 줄 스크롤(목록 끝에서는 반대쪽으로 감김)
             ("L", "up"),
             bytes.fromhex("4a3900ff1af3"),  # tst.b $FF1AF3
@@ -1259,10 +1355,8 @@ def _debug_list(tbl_rom: int, desc_rom: int, desc_len: int, names: int = 0, maxn
             ("b", 0x67, "uw"),
             bytes.fromhex("5340"),  # subq.w #1,d0
             ("b", 0x60, "sp"),
-            ("L", "uw"),
-            bytes.fromhex("13fc000600ff1af3"),  # move.b #6,$FF1AF3 — 커서는 마지막 줄
-            bytes.fromhex("303c") + last.to_bytes(2, "big"),
-            ("b", 0x60, "sp"),
+            ("L", "uw"),  # 맨 위에서 ↑ — 멈춘다
+            ("b", 0x60, "again"),
             ("L", "ustep"),
             bytes.fromhex("7001"),  # moveq #1,d0 (위)
             ("b", 0x60, "step"),
@@ -1274,10 +1368,8 @@ def _debug_list(tbl_rom: int, desc_rom: int, desc_len: int, names: int = 0, maxn
             ("b", 0x67, "dw"),
             bytes.fromhex("5240"),  # addq.w #1,d0
             ("b", 0x60, "sp"),
-            ("L", "dw"),
-            bytes.fromhex("423900ff1af3"),  # clr.b $FF1AF3 — 커서는 첫 줄
-            bytes.fromhex("7000"),
-            ("b", 0x60, "sp"),
+            ("L", "dw"),  # 맨 아래에서 ↓ — 멈춘다
+            ("b", 0x60, "again"),
             ("L", "dstep"),
             bytes.fromhex("7002"),  # moveq #2,d0 (아래)
             ("L", "step"),
@@ -1432,7 +1524,13 @@ def _menu_debug_rows(rom, cs) -> None:
     trim_at += trim_at % 2
     vb_at = trim_at + len(NAMETRIM)
     vb_at += vb_at % 2
-    lend = vb_at + len(VBHOOK)
+    cx_at = vb_at + len(VBHOOK)
+    cx_at += cx_at % 2
+    cy_at = cx_at + len(CENX)
+    cy_at += cy_at % 2
+    caml_at = cy_at + len(CENY)
+    caml_at += caml_at % 2
+    lend = caml_at + len(QA_CAML)
     assert lend <= QA_WARP_AT, (hex(lend), hex(QA_WARP_AT))
     lstub = _debug_list(ltbl_at, ldesc_at, len(ldesc))
     wstub = _debug_list(ltbl_at, ldesc_at, len(ldesc), names=wnames_at, maxn=WARPLIST_MAXN, warp=(QA_WARP_AT_TAB, widx_at, len(QA_WARP_SCENES)))
@@ -1449,7 +1547,10 @@ def _menu_debug_rows(rom, cs) -> None:
         + QA_STEP.ljust(len(QA_STEP) + len(QA_STEP) % 2, b"\xff")
         + QA_CAMF.ljust(trim_at - cam_at, b"\xff")
         + NAMETRIM.ljust(vb_at - trim_at, b"\xff")
-        + VBHOOK
+        + VBHOOK.ljust(cx_at - vb_at, b"\xff")
+        + CENX.ljust(cy_at - cx_at, b"\xff")
+        + CENY.ljust(caml_at - cy_at, b"\xff")
+        + QA_CAML
     )
     if set(rom.buf[LIST_AT:lend]) != {0xFF}:
         raise SystemExit("목록 창: 꼬리 빈 자리가 비어 있지 않다")
@@ -1467,6 +1568,10 @@ def _menu_debug_rows(rom, cs) -> None:
         raise SystemExit("월드맵 고속 카메라: 0x1ACEE 원본이 다르다")
     rom.allowed["debug-camf-site"] = (QA_CAMF_SITE, QA_CAMF_SITE + 6)
     rom.write("debug-camf-site", QA_CAMF_SITE, bytes.fromhex("4eb9") + cam_at.to_bytes(4, "big"))
+    if bytes(rom.buf[QA_CAML_SITE : QA_CAML_SITE + 6]) != QA_CAML_OLD:
+        raise SystemExit("필드 고속 두 걸음: 0x16A46 원본이 다르다")
+    rom.allowed["debug-caml-site"] = (QA_CAML_SITE, QA_CAML_SITE + 6)
+    rom.write("debug-caml-site", QA_CAML_SITE, bytes.fromhex("4eb9") + caml_at.to_bytes(4, "big"))
     if bytes(rom.buf[NAMETRIM_SITE : NAMETRIM_SITE + 6]) != NAMETRIM_OLD:
         raise SystemExit("목록 지명 앞 공백: 0x1046 원본이 다르다")
     rom.allowed["list-nametrim-site"] = (NAMETRIM_SITE, NAMETRIM_SITE + 6)
@@ -1475,6 +1580,11 @@ def _menu_debug_rows(rom, cs) -> None:
         raise SystemExit("VBlank 머리: 0xB618 원본이 다르다")
     rom.allowed["debug-vbhook-site"] = (VBHOOK_SITE, VBHOOK_SITE + 8)
     rom.write("debug-vbhook-site", VBHOOK_SITE, bytes.fromhex("4eb9") + vb_at.to_bytes(4, "big") + bytes.fromhex("4e71"))
+    for lbl, site, old, at2 in (("debug-cenx-site", CENX_SITE, CENX_OLD, cx_at), ("debug-ceny-site", CENY_SITE, CENY_OLD, cy_at)):
+        if bytes(rom.buf[site : site + 6]) != old:
+            raise SystemExit(f"카메라 가운데 고정: {site:#x} 원본이 다르다")
+        rom.allowed[lbl] = (site, site + 6)
+        rom.write(lbl, site, bytes.fromhex("4ef9") + at2.to_bytes(4, "big"))
     for lbl, site, old, new in (
         ("debug-lea", DBG_LEA_SITE, DBG_DESC_SRC.to_bytes(4, "big"), desc_at.to_bytes(4, "big")),
         (
