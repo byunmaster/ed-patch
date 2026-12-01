@@ -86,9 +86,10 @@ BATTLE_LO, BATTLE_HI = 0x0CAB04, 0x0D85B4  # 전투 아카이브 LZ 구간(첫 �
 # 앞 두 줄(패드 읽기 `jsr $A64`)은 그대로 둔다. 분석은 docs/status.md 「디버그 모드 분석」.
 # ED_DEBUG_QA=1 — 마스터 QA 디버그 빌드(마스터 11-18 「내 qa용으로」, 꼬리표 `qa-debug` — 마스터 파일서버 목록에 보인다).
 # 원판이 죽여 둔 디버그 기능(고속 이동·벽 통과·「경험치UP」)을 먼저 살리고 그 위에 편의 기능을 얹는다. 제품 롬은 한 바이트도 안 바뀐다.
-QA_BUILD = os.environ.get("ED_DEBUG_QA") == "1"
-DEBUG_BUILD = os.environ.get("ED_DEBUG") == "1" or QA_BUILD
-DEBUG_TAGS_OK = ("test-", "debug", "qa-debug")  # 꼬리표 `debug` = 마스터용(인게임 QA), `qa-debug` = QA 디버그, `test-*` = 시험
+DEBUG_BUILD = (
+    os.environ.get("ED_DEBUG") == "1"
+)  # 하네스용(대사 보기 우편함 + 헤더 표지) — 제품 디버그 메뉴는 이 스위치 없이 늘 들어간다
+DEBUG_TAGS_OK = ("test-", "debug")  # 꼬리표 `debug`·`test-*` 만
 DEBUG_OUT_NAME = "ed1-kr-DEBUG.bin"  # 🔴 제품 파일명(ed1-kr.bin)과 달라야 emucap SRAM 이름도 갈린다
 DEBUG_HDR_AT = 0x150  # 헤더 「해외판 이름」 칸(원판은 공백) — 에뮬 창·목록에 (DEBUG) 가 보이게
 DEBUG_HDR = b"DRAGON SLAYER (DEBUG)".ljust(32)
@@ -100,6 +101,8 @@ DEBUG_SKIP_SITE = 0x22FD8
 DEBUG_SKIP_STUB_AT = (
     ARCHIVE_TOP - 0x60
 )  # 꼬리 아카이브 구간 끝 쪽의 빈 자리(ARCHIVE_TOP = 글꼴 꼬리 시작)
+
+
 def _asm(prog: list) -> bytes:
     """작은 조립기 — 항목은 바이트열 · ("b", 조건바이트, 라벨)(워드 변위 분기 4B) · ("r", 명령바이트, 라벨) · ("L", 라벨)."""
     pos, labels = 0, {}
@@ -120,7 +123,9 @@ def _asm(prog: list) -> bytes:
         elif it[0] == "b":
             out += bytes([it[1], 0]) + (labels[it[2]] - (pos + 2)).to_bytes(2, "big", signed=True)
             pos += 4
-        elif it[0] == "r":  # 명령 바이트 + 워드 변위(확장 워드 자리 기준 — bra.w·dbra·lea (d16,pc) 공통)
+        elif (
+            it[0] == "r"
+        ):  # 명령 바이트 + 워드 변위(확장 워드 자리 기준 — bra.w·dbra·lea (d16,pc) 공통)
             out += it[1] + (labels[it[2]] - (pos + len(it[1]))).to_bytes(2, "big", signed=True)
             pos += len(it[1]) + 2
     return out
@@ -129,18 +134,20 @@ def _asm(prog: list) -> bytes:
 # QA 디버그 빌드 상시 토글 램(`$FFC680` 대). 🔴 **맵 이동(문·워프)이 `$FF3640` 위쪽 작업 램을 통째로 0 으로 민다**(실측 11-18: 0xA5 를 심고 워프 — `$FFC100` 대·`$FFE800` 대 전부 0, 살아남은 건 `$FF0000~3640` 게임 변수와 `$FFC650~C6CF`) — 처음 쓴 `$FFC101~3` 은 문을 지나면 토글이 풀렸다. `$FFC681` 조우 끄기 · `$FFC682` 이동 보조(고속 이동+벽 통과) · `$FFC683` 핫키 래치 · `$FFC684` 워프 칸
 QA_ENC = 0xFFC681
 QA_MOVE = 0xFFC682
-QA_LATCH = 0xFFC683
 QA_ITEMPOS = 0xFFC685  # 아이템 목록 위치(핫키 오른쪽)
+QA_WALLF = 0xFFC686  # 벽 통과 토글(디버그 창 「벽」 줄). QA 핫키의 「이동 보조」(QA_MOVE)는 고속+벽 둘 다 켠다
+_WALLF = QA_WALLF.to_bytes(4, "big")
 _ENC = QA_ENC.to_bytes(4, "big")
 _MOVE = QA_MOVE.to_bytes(4, "big")
-_LATCH = QA_LATCH.to_bytes(4, "big")
 DEBUG_SKIP_STUB = _asm(
     [
         bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
         ("b", 0x66, "normal"),  # bne 평소
         bytes.fromhex("4a39") + _ENC,  # tst.b $FFB311 — 조우 끄기 토글
         ("b", 0x66, "skip"),  # bne 건너뜀
-        bytes.fromhex("08390006 00ff1855".replace(" ", "")),  # btst #6,$FF1855(A 버튼 — 원판식 일시 끄기)
+        bytes.fromhex(
+            "08390006 00ff1855".replace(" ", "")
+        ),  # btst #6,$FF1855(A 버튼 — 원판식 일시 끄기)
         ("b", 0x67, "normal"),  # beq 평소
         ("L", "skip"),
         bytes.fromhex("4ef900022fe4"),  # jmp $22FE4 — 조우 없이 카운터 감소로
@@ -155,7 +162,6 @@ DEBUG_SKIP_STUB = _asm(
 # 🔴 QA 핫키(QA 빌드 전용 — VBlank 머리에서 매 프레임): **A+C 를 함께 쥐고 방향키 하나**(B 가 섞이면 필드 메뉴가 열려 루프가 멈춘다 — 실측)(Start 없음 · 정확히 그 조합일 때만, 한 번 누를 때 한 번 — 래치).
 #   위=소지금 +10000(상한 999999) · 아래=조우 끄기 토글 · 왼쪽=이동 보조 토글(고속 이동 + 벽 통과 상시) · 오른쪽=소모품 세트를 가방 빈 칸에.
 # 토글·실행은 소리(`$FF2024=0x1B`)로 알린다. 램은 `QA_ENC`·`QA_MOVE`·`QA_LATCH`.
-QA_HOTKEY_AT = ARCHIVE_TOP - 0x500
 _SND = bytes.fromhex("13fc001b00ff2024")  # move.b #$1b,$FF2024
 # 가방에 채우는 소모품 세트(아이템 id — 이름표 `0x338BE`, 15B): 에릭서 ×2 · 레스의 뿌리 · 비스의 열매 · 레스의 잎 · 약 · 해독초 · 워프의 날개 · 워프의 깃털 · 횃불
 _QA_CONS = [0x55, 0x55, 0x52, 0x41, 0x40, 0x48, 0x42, 0x4E, 0x4C, 0x43]
@@ -163,92 +169,22 @@ _QA_CONS = [0x55, 0x55, 0x52, 0x41, 0x40, 0x48, 0x42, 0x4E, 0x4C, 0x43]
 # 최강 장비 먼저(마스터 11-22 「최강장비를 얻을수있거나」): 빛의 검 · 다이아의 검 · 바스타드의 검 · 그라디우스 · 다이아의 지팡이 · 궁극의 지팡이 · 다이아의 갑옷 · 배틀 슈트 · 궁극의 로브 · 다이아의 방패 · 고대의 방패
 _QA_BEST = [0x1F, 0x1D, 0x71, 0x70, 0x1C, 0x73, 0x30, 0x31, 0x72, 0x3E, 0x3F]
 _QA_FIRST = _QA_BEST + _QA_CONS
-QA_ITEMS = bytes(_QA_FIRST + [i for i in range(1, 0x76) if i not in _QA_FIRST] + [0, 0])  # 끝 0 + 짝수 맞춤(뒤 스텁이 홀수 주소면 주소 오류)
+QA_ITEMS = bytes(
+    _QA_FIRST + [i for i in range(1, 0x76) if i not in _QA_FIRST] + [0, 0]
+)  # 끝 0 + 짝수 맞춤(뒤 스텁이 홀수 주소면 주소 오류)
 
 
-def _qa_hotkey() -> bytes:
-    return _asm(
-        [
-            bytes.fromhex("48e7f000"),  # movem.l d0-d3,-(a7)
-            bytes.fromhex("103900ff0058"),  # move.b $FF0058,d0 — raw 패드
-            bytes.fromhex("1200"),  # move.b d0,d1
-            bytes.fromhex("020100f0"),  # andi.b #$F0,d1
-            bytes.fromhex("0c010060"),  # cmpi.b #$60,d1 — A+C 만(Start·B 없음 — B 는 필드 메뉴가 열린다)
-            ("b", 0x66, "rel"),
-            bytes.fromhex("0200000f"),  # andi.b #$0F,d0 — 방향
-            ("b", 0x67, "done"),  # 방향 없음 — 아무 일 없다
-            bytes.fromhex("4a39") + _LATCH,  # tst.b latch
-            ("b", 0x66, "done"),
-            bytes.fromhex("13fc0001") + _LATCH,  # move.b #1,latch
-            bytes.fromhex("0c000001"),
-            ("b", 0x67, "up"),
-            bytes.fromhex("0c000002"),
-            ("b", 0x67, "down"),
-            bytes.fromhex("0c000004"),
-            ("b", 0x67, "left"),
-            bytes.fromhex("0c000008"),
-            ("b", 0x67, "items"),
-            ("b", 0x60, "done"),
-            ("L", "rel"),
-            bytes.fromhex("4239") + _LATCH,  # clr.b latch
-            ("b", 0x60, "done"),
-            ("L", "up"),  # 소지금 +10000
-            bytes.fromhex("223900ff1b2c"),  # move.l $FF1B2C.l,d1 — 소지금(롱, 메뉴 G 칸이 읽는 값 — 실화면 확인)
-            bytes.fromhex("068100002710"),  # addi.l #10000,d1
-            bytes.fromhex("0c81000f423f"),  # cmpi.l #999999,d1
-            ("b", 0x63, "gold"),  # bls
-            bytes.fromhex("223c000f423f"),  # move.l #999999,d1
-            ("L", "gold"),
-            bytes.fromhex("23c100ff1b2c"),  # move.l d1,$FF1B2C.l
-            ("b", 0x60, "snd"),
-            ("L", "down"),
-            bytes.fromhex("0a390001") + _ENC,  # eori.b #1,$FFB311
-            ("b", 0x60, "snd"),
-            ("L", "left"),
-            bytes.fromhex("0a390001") + _MOVE,  # eori.b #1,$FFB312
-            ("b", 0x60, "snd"),
-            ("L", "items"),  # 아이템 목록을 가방($FF1B10, 28칸)의 빈 칸(0)에 이어서 채운다 — 칸이 차면 거기서 멈추고 다음 누름이 이어 받는다
-            bytes.fromhex("41f900ff1b10"),  # lea $FF1B10.l,a0
-            ("r", bytes.fromhex("43fa"), "list"),  # lea list(pc),a1
-            bytes.fromhex("7600"),  # moveq #0,d3
-            bytes.fromhex("1639") + QA_ITEMPOS.to_bytes(4, "big"),  # move.b pos,d3
-            bytes.fromhex("741b"),  # moveq #27,d2
-            ("L", "nextid"),
-            bytes.fromhex("12313000"),  # move.b (a1,d3.w),d1
-            ("b", 0x67, "wrap"),  # 0 = 목록 끝
-            ("L", "findslot"),
-            bytes.fromhex("4a18"),  # tst.b (a0)+
-            ("b", 0x67, "put"),
-            ("r", bytes.fromhex("51ca"), "findslot"),  # dbra d2,findslot
-            ("b", 0x60, "save"),  # 가방이 찼다 — 이 id 는 다음 누름이
-            ("L", "put"),
-            bytes.fromhex("1141ffff"),  # move.b d1,-1(a0)
-            bytes.fromhex("5203"),  # addq.b #1,d3
-            ("r", bytes.fromhex("51ca"), "nextid"),  # dbra d2,nextid — 🔴 놓은 칸도 센다(안 세면 가방 뒤 `$FF1B2C` 소지금까지 칸으로 읽어 덮어쓴다 — 실측)
-            ("b", 0x60, "save"),
-            ("L", "wrap"),
-            bytes.fromhex("7600"),  # moveq #0,d3 — 한 바퀴
-            ("L", "save"),
-            bytes.fromhex("13c3") + QA_ITEMPOS.to_bytes(4, "big"),  # move.b d3,pos
-            ("L", "snd"),
-            _SND,
-            ("L", "done"),
-            bytes.fromhex("4cdf000f"),  # movem.l (a7)+,d0-d3
-            bytes.fromhex("4e75"),  # rts
-            ("L", "list"),
-            QA_ITEMS,  # 끝은 0
-        ]
-    )
-
-
-QA_HOTKEY = _qa_hotkey()
-QA_SPEED_AT = QA_HOTKEY_AT + len(QA_HOTKEY)
+QA_SPEED_AT = ARCHIVE_TOP - 0x500  # 꼬리 빈 자리(기타 메뉴 디버그 조각들 바로 뒤)
 # 고속 이동(`0x16DF2`: move.w $FF1854,d0 / btst #5,d0 / beq.w $16E24, 14B) — 이동 보조 토글이 켜지면 C 를 누른 것으로 본다
 QA_SPEED_SITE = 0x16DF2
 QA_SPEED_OLD = bytes.fromhex("303900ff185408000005 67000026".replace(" ", ""))
 QA_SPEED = _asm(
     [
         bytes.fromhex("303900ff1854"),  # move.w $FF1854,d0
+        bytes.fromhex(
+            "0c390062 00ff01b2".replace(" ", "")
+        ),  # cmpi.b #$62,$FF01B2 — 디버그를 연 뒤에만
+        ("b", 0x66, "n"),
         bytes.fromhex("4a39") + _MOVE,  # tst.b $FFB312
         ("b", 0x67, "n"),
         bytes.fromhex("00400020"),  # ori.w #$20,d0 — C 를 누른 것으로
@@ -267,8 +203,15 @@ QA_WALL_OLD = bytes.fromhex("3e3900ff185408070005 66000012".replace(" ", ""))
 QA_WALL = _asm(
     [
         bytes.fromhex("3e3900ff1854"),  # move.w $FF1854,d7
-        bytes.fromhex("4a39") + _MOVE,
+        bytes.fromhex(
+            "0c390062 00ff01b2".replace(" ", "")
+        ),  # cmpi.b #$62,$FF01B2 — 디버그를 연 뒤에만
+        ("b", 0x66, "chk"),
+    ]
+    + [
+        bytes.fromhex("4a39") + _WALLF,  # 디버그 창 「벽」 줄
         ("b", 0x66, "pass"),
+        ("L", "chk"),
         bytes.fromhex("08070005"),  # btst #5,d7
         ("b", 0x66, "pass"),
         bytes.fromhex("4ef900018ce8"),  # jmp $18CE8
@@ -276,7 +219,7 @@ QA_WALL = _asm(
         bytes.fromhex("4ef900018cf8"),  # jmp $18CF8
     ]
 )
-# 「경험치UP」 한 번에 +10 레벨(상한 99) — 원판은 +1(`0x27350` 의 `bsr.w $2735A`). 같은 자리에서 jmp 로 빠져나가 한 번에 최대 10번 레벨업 루틴을 부르고, 경험치를 새 레벨 문턱으로 다시 쓴다.
+# ⏸ 보류(굽지 않는다 — qa-debug 가 사라져 켜는 길이 없다, 메뉴 「경험치UP」은 +1 레벨) 「경험치UP」 한 번에 +10 레벨(상한 99) — 원판은 +1(`0x27350` 의 `bsr.w $2735A`). 같은 자리에서 jmp 로 빠져나가 한 번에 최대 10번 레벨업 루틴을 부르고, 경험치를 새 레벨 문턱으로 다시 쓴다.
 QA_LV_AT = QA_WALL_AT + len(QA_WALL)
 QA_LV_SITE = 0x27350
 QA_LV_OLD = bytes.fromhex("61000008 4cdf7fff".replace(" ", ""))
@@ -297,7 +240,16 @@ QA_LV = _asm(
     ]
 )
 QA_LV_PATCH = bytes.fromhex("4ef9") + QA_LV_AT.to_bytes(4, "big")
-assert QA_SPEED_AT % 2 == 0 and QA_WALL_AT % 2 == 0 and QA_LV_AT % 2 == 0, (hex(QA_SPEED_AT), hex(QA_WALL_AT))
+
+# 레벨 UP 을 누른 순간 HUD(Lv·HP·MP)가 바로 바뀌게(마스터 11-27) — 파티 창 처리기 `0x27328`(레벨 +1)의 끝 `movem.l (a7)+,…/rts`(6B)를 우리 스텁으로: 복원 → HUD 다시 그리기 → rts.
+LVHUD_SITE = 0x27354
+LVHUD_OLD = bytes.fromhex("4cdf7fff4e75")
+LVHUD_AT = QA_LV_AT + len(QA_LV)
+LVHUD_AT += LVHUD_AT % 2
+assert QA_SPEED_AT % 2 == 0 and QA_WALL_AT % 2 == 0 and QA_LV_AT % 2 == 0, (
+    hex(QA_SPEED_AT),
+    hex(QA_WALL_AT),
+)
 assert QA_LV_AT + len(QA_LV) <= ARCHIVE_TOP - 0x280, hex(QA_LV_AT + len(QA_LV))
 # 🔴 QA 워프(조건 없이) — 시스템 메뉴 「워프」 줄(`0x26E00`: 행 상태 검사 → 주문 시전 → `$FF1853` 비트 2 면 메뉴 닫기)을 통째로 우리 스텁으로 돌린다.
 # 줄을 고를 때마다 목적지 표를 다음 칸으로(기본 +1 · 방향 위=+10 · 왼쪽=−1 · 아래=−10 을 쥐고 고르면) 순회하며, 문 서비스(`$FF208C` 문 서술자 34B +
@@ -307,7 +259,9 @@ QA_WARP_AT = ARCHIVE_TOP - 0xE00
 QA_WARP_IDX = 0xFFC684
 WARP_SITE = 0x26E00
 WARP_OLD_LEN = 0x26
-WARP_OLD = bytes.fromhex("7209610000506500feb0610000806500fea8")  # 앞 18B 만 대조(뒤는 같은 줄 분기)
+WARP_OLD = bytes.fromhex(
+    "7209610000506500feb0610000806500fea8"
+)  # 앞 18B 만 대조(뒤는 같은 줄 분기)
 
 
 def _qa_warp_table() -> bytes:
@@ -387,14 +341,21 @@ def _qa_warp(n: int) -> bytes:
     )
 
 
-QA_WARP_TAB = _qa_warp_table() if QA_BUILD else b""
-QA_WARP = _qa_warp(len(QA_WARP_TAB) // 4) if QA_BUILD else b""
-if QA_BUILD:
-    QA_WARP_AT_TAB = QA_WARP_AT + len(QA_WARP)
-    assert QA_WARP_AT % 2 == 0 and len(QA_WARP) % 2 == 0, (hex(QA_WARP_AT), len(QA_WARP))
-    assert QA_WARP_AT + len(QA_WARP) + len(QA_WARP_TAB) <= ARCHIVE_TOP - 0x500
-    _wj = bytes.fromhex("4eb9") + QA_WARP_AT.to_bytes(4, "big") + bytes.fromhex("103c00ff") + bytes.fromhex("6000") + (0x26E4C - (WARP_SITE + 0xC)).to_bytes(2, "big")
-    QA_WARP_PATCH = _wj + bytes.fromhex("4e71") * ((WARP_OLD_LEN - len(_wj)) // 2)
+# 워프 줄(`0x26E00`)은 제품 롬의 「기타 > 디버그」 메뉴에서도 쓴다(원판 줄은 막혀 있다 — 파란 글씨·소리만) → 조건 없이 굽는다
+QA_WARP_TAB = _qa_warp_table()
+QA_WARP = _qa_warp(len(QA_WARP_TAB) // 4)
+QA_WARP_AT_TAB = QA_WARP_AT + len(QA_WARP)
+assert QA_WARP_AT % 2 == 0 and len(QA_WARP) % 2 == 0, (hex(QA_WARP_AT), len(QA_WARP))
+assert QA_WARP_AT + len(QA_WARP) + len(QA_WARP_TAB) <= ARCHIVE_TOP - 0x500
+# 끝은 `0x26E42`(디버그 창을 닫고 d0=FF 로 돌아간다 — 원판 줄의 끝 `0x26E4C` 는 rts 뿐이라 창이 남는다)
+_wj = (
+    bytes.fromhex("4eb9")
+    + QA_WARP_AT.to_bytes(4, "big")
+    + bytes.fromhex("103c00ff")
+    + bytes.fromhex("6000")
+    + (0x26E42 - (WARP_SITE + 0xC)).to_bytes(2, "big")
+)
+QA_WARP_PATCH = _wj + bytes.fromhex("4e71") * ((WARP_OLD_LEN - len(_wj)) // 2)
 QA_JMP = lambda at: bytes.fromhex("4ef9") + at.to_bytes(4, "big") + bytes.fromhex("4e71") * 4  # noqa: E731
 
 # 대사 보기(디버그 롬만) — 램 우편함 `$FFE800`(스트림 램 주소 .l)·`$FFE804`(창 종류 a5 .w)에 값을 쓰면, 필드 메인 루프의 입력 읽기
@@ -440,93 +401,403 @@ DEBUG_SKIP_PATCH = (
 )  # 6B + nop×3 = 12B
 
 
-# 🔴 디버그 진입키(제품 롬 — 마스터 11-07 「스타트 a b 원판대로 하자. md 1 도 이렇게 맞추자」, md-ed2 와 같은 키): **Start+A+B 를 약 1초(VBlank 60회) 함께**
-# 쥐면 `$FF01B2` 가 0↔0x62 로 토글된다(켜짐 = 원판에 죽어 있던 C+방향 고속 이동·C 벽 통과). 같은 키로 다시 1초 = 끄기. (옛 키: A→A+C 1초.)
-# 훅은 패드 갱신 호출 `jsr $9042`(`0xB772` VBlank · `0xBA56` 일시정지 루프, 각 6B)를 스텁 호출로 — 스텁이 그 호출을 먼저 하고 raw 패드 바이트 `$FF0058`
-# (Start 0x80·A 0x40·C 0x20·B 0x10·방향 0x0F; 필드 입력 `$FF1854` 는 Start 가 빠져 있다)가 **정확히 0xD0**(Start+A+B 만)인 VBlank 를 센다.
-# ⚠ 일시정지 루프는 한 프레임에 수십 번 이 호출을 돈다 — 그래서 **VBlank 진입(`0xB614`)에 틱 바이트(`$FFB302`)를 올리는 훅**을 따로 두고, 스텁은 틱이 바뀐 호출만 센다.
-# 셋 중 하나라도 떼거나 C·방향이 섞이면 0 으로. 60 에 이르면 한 번 토글(소리 `$FF2024=0x1B`)하고 뗄 때까지 안 센다(`$FFB301` 은 원판이 안 쓰는 0 구간).
-# ⚠ Start 를 먼저 쥐면 일시정지(필드에서 2프레임 만에 열림)가 열린다 — VBlank 는 일시정지 중에도 돌아 세기는 계속된다(켜진 뒤 Start 로 풀면 된다).
-KEY_SITE = 0xB772
-KEY_SITE2 = 0xBA56  # 같은 패드 갱신 호출의 둘째 자리(다른 루프) — 둘 다 스텁으로
-KEY_SITE_OLD = bytes.fromhex("4eb900009042")
-KEY_POLLS = 60
-KEY_AT = ARCHIVE_TOP - 0x240  # 앞쪽 0xFF 빈 자리(스텁 둘이 0x100 안에 든다)
+# 🔴 필드 시스템 메뉴 「기타」 안 「디버그」 항목(마스터 11-26 「디버그를 시스템메뉴에 넣어줘」 — 옛 숨은 키 Start+A+B 1초를 대체): 「전투설정」 바로 아래.
+# 「기타」 창 서술자(`0x289D4`, 0x48B)는 뒤에 이웃 서술자(`0x28A1C`)가 붙어 있어 한 항목(3B)을 못 늘린다 → 꼬리 빈 자리로 **이사**(`lea $289D4` → 새 자리, 복사 길이 0x48→0x4B).
+# 바뀐 곳: 높이 +0x10 · 열 수(+0xC·+0xD) 5→6 · 목록 개수(+0x34) 5→6 · 항목 `13 07 0D`(라벨 0x13 = 원판 미사용 「ＶＩＥＷ」 자리 → 「디버그」) 를 **삭제(0x0D) 뒤 맨 끝에**(마스터 11-27 「없던 게 추가됐으니 맨 아래」).
+# 분기(`0x2609C addi.b #$A,d0 / bra.w` 8B → jmp 스텁): 항목 5(디버그, 맨 끝) = 디버그 플래그($FF01B2)를 0x62 로 켜고 「기타」 창을 닫은 뒤 원판 디버그 시스템 메뉴(`0x26CB8` — 원판 숨은 암호 Start,Start,X,Y,Z 가 여는 SAVE·LOAD·워프·요슈아·경험치UP 창)를 부르고 메뉴를 닫는다(d0=0xFE);
+# 항목 0~4(삭제 포함)는 원판 인덱스 그대로 원판 분기를 탄다.
+MENU_DESC_OLD_AT = 0x289D4
+MENU_DESC_LEN = 0x48
+MENU_DESC_COPY_SITE = 0x26050  # `move.l #$48,d0` 의 즉치(4B)
+MENU_DESC_LEA_SITE = 0x26044  # `lea.l $289D4.l,a0` 의 주소(4B)
+MENU_DISP_SITE = 0x2609C
+MENU_DISP_OLD = bytes.fromhex("0600000a60000006")  # addi.b #$a,d0 / bra.w $260a8
+MENU_DISP_RET = 0x260A8
 
 
-def _key_stub() -> bytes:
-    """Start+A+B 유지 검사 스텁. 항목은 바이트열 또는 ("b", 코드, 라벨)·("L", 라벨) — 짧은 분기(.s)만 쓴다."""
-    prog: list = [
-        bytes.fromhex("4eb900009042"),  # jsr $9042.l — 덮어쓴 원래 호출(패드 갱신)
-        bytes.fromhex("48e7c000"),  # movem.l d0-d1,-(a7)
-        bytes.fromhex("103900ffb302"),  # move.b tick,d0 — VBlank 훅이 올리는 틱
-        bytes.fromhex("b03900ffb303"),  # cmp.b last,d0
-        ("b", 0x67, "chkv"),  # beq.s chkv
-        bytes.fromhex("13c000ffb303"),  # move.b d0,last
-        ("b", 0x60, "newf"),  # bra.s newf — 새 프레임
-        ("L", "chkv"),
-        # 일시정지 루프는 VBlank 훅이 안 돈다(실측) — V 카운터가 줄어드는(감기는) 호출을 새 프레임으로 센다
-        bytes.fromhex("303900c00008"),  # move.w $C00008.l,d0 (HV 카운터)
-        bytes.fromhex("e048"),  # lsr.w #8,d0
-        bytes.fromhex("123900ffb304"),  # move.b $FFB304.l,d1
-        bytes.fromhex("13c000ffb304"),  # move.b d0,$FFB304.l
-        bytes.fromhex("b001"),  # cmp.b d1,d0
-        ("b", 0x64, "done"),  # bcc.s done — 줄지 않았다
-        ("L", "newf"),
-        bytes.fromhex("103900ff0058"),  # move.b $FF0058.l,d0 — raw 패드(held)
-        bytes.fromhex("0c0000d0"),  # cmpi.b #$D0,d0 — Start+A+B 만
-        ("b", 0x66, "reset"),  # bne.s reset
-        bytes.fromhex("0c39") + bytes([0, KEY_POLLS]) + bytes.fromhex("00ffb301"),  # cmpi.b #N,count
-        ("b", 0x67, "done"),  # beq.s done — 이미 토글했다
-        bytes.fromhex("523900ffb301"),  # addq.b #1,count
-        bytes.fromhex("0c39") + bytes([0, KEY_POLLS]) + bytes.fromhex("00ffb301"),  # cmpi.b #N,count
-        ("b", 0x66, "done"),  # bne.s done
-        bytes.fromhex("0a39006200ff01b2"),  # eori.b #$62,$FF01B2 — 토글
-        bytes.fromhex("13fc001b00ff2024"),  # move.b #$1b,$FF2024 — 소리
-        ("b", 0x60, "done"),  # bra.s done
-        ("L", "reset"),
-        bytes.fromhex("423900ffb301"),  # clr.b count
-        ("L", "done"),
-        bytes.fromhex("4cdf0003"),  # movem.l (a7)+,d0-d1
-        bytes.fromhex("4e75"),  # rts
-    ]
-    pos, labels = 0, {}
-    for it in prog:
-        if isinstance(it, bytes):
-            pos += len(it)
-        elif it[0] == "L":
-            labels[it[1]] = pos
-        else:
-            pos += 2
-    out, pos = b"", 0
-    for it in prog:
-        if isinstance(it, bytes):
-            out += it
-            pos += len(it)
-        elif it[0] == "b":
-            d = labels[it[2]] - (pos + 2)
-            assert 0 < d < 128
-            out += bytes([it[1], d])
-            pos += 2
+def _menu_debug_stub(at: int) -> bytes:
+    """기타 메뉴 분기 스텁(d0 = 고른 인덱스)과 새 창 서술자를 이어 붙인다 — 서술자는 스텁 바로 뒤(`at + len(stub)`).
+
+    디버그(5) = 디버그 플래그를 켜고 「기타」 창을 닫은 뒤 **원판 디버그 시스템 메뉴**(`0x26CB8`, 고아 코드 — 부르는 곳이 롬에 없다)를 돌린다.
+    그 메뉴는 고른 줄의 코드를 돌려주는 꼴이라(SAVE=0A · LOAD=0B · 취소=FF · **경험치UP=1C**) 원판 부름 쪽이 하던 일을 여기서 한다:
+    1C 면 파티 목록 창(`0x27230`, 고르면 `0x27328` 이 레벨 +1·능력치) 을 열고 끝나면 다시 디버그 메뉴로, 취소(FF)는 시스템 메뉴로(FE),
+    SAVE·LOAD 는 그 코드를 그대로 돌려 원판 처리에 맡긴다. 0~4 는 원판 인덱스 그대로 원판 분기를 탄다.
+    """
+    stub = _asm(
+        [
+            bytes.fromhex("0c000005"),  # cmpi.b #5,d0 — 디버그는 맨 끝(마스터 11-27)
+            ("b", 0x66, "other"),  # bne
+            bytes.fromhex(
+                "0c390062 00ff01b2".replace(" ", "")
+            ),  # cmpi.b #$62,$FF01B2 — 처음 여는 거라면
+            ("b", 0x67, "inited"),
+            bytes.fromhex("4239")
+            + _ENC,  # clr.b — 토글·아이템 위치 램을 0 으로(전원 직후 램 값을 믿지 않는다)
+            bytes.fromhex("4239") + _MOVE,
+            bytes.fromhex("4239") + QA_ITEMPOS.to_bytes(4, "big"),
+            bytes.fromhex("4239") + _WALLF,
+            ("L", "inited"),
+            bytes.fromhex("13fc006200ff01b2"),  # move.b #$62,$FF01B2 — 디버그 켬
+            bytes.fromhex("43f900fffe82"),  # lea.l $FFFE82.l,a1 — 기타 창
+            bytes.fromhex("4eb90002835a"),  # jsr $2835a.l — 기타 창 닫기
+            ("L", "loop"),
+            bytes.fromhex("7013"),  # moveq #$13,d0 — 제목 상자 「디버그」(시스템·전투설정 창처럼 왼쪽 제목 상자)
+            bytes.fromhex("4eb900027490"),  # jsr $27490.l
+            bytes.fromhex(
+                "4eb900026cb8"
+            ),  # jsr $26cb8.l — 원판 디버그 시스템 메뉴 → d0 = 고른 줄의 코드
+            bytes.fromhex("0c00001c"),  # cmpi.b #$1c,d0 — 경험치UP
+            ("b", 0x66, "done"),
+            bytes.fromhex("4eb900027230"),  # jsr $27230.l — 파티 레벨업 창(원판 고아 코드)
+            _HUD_REFRESH,  # 레벨·HP 가 바로 HUD 에 반영되게
+            ("b", 0x60, "loop"),
+            ("L", "done"),
+            bytes.fromhex(
+                "08390002 00ff1853".replace(" ", "")
+            ),  # btst #2,$FF1853 — 워프 요청이면 메뉴 전부 닫는다(FF 그대로)
+            ("b", 0x66, "ret"),
+            bytes.fromhex("0c0000ff"),  # cmpi.b #$ff,d0 — 취소
+            ("b", 0x66, "ret"),
+            bytes.fromhex("4eb9000275d2"),  # jsr $275D2.l — 제목 상자 지움(원판 설정 창 취소 길과 같다)
+            bytes.fromhex("4eb90002603e"),  # jsr $2603E.l — 취소: 기타 창을 다시 열어(커서는 디버그 줄) 시스템·전투설정처럼 기타 메뉴가 유지된다
+            bytes.fromhex("4e75"),  # rts — 새 기타 창이 이미 정리까지 하고 코드를 돌려준다
+            ("L", "ret"),
+            bytes.fromhex("4eb9000275d2"),  # jsr $275D2.l — 제목 상자 지움
+            bytes.fromhex("4eb9000275a2"),  # jsr $275a2.l — 창 닫은 뒤 정리(원래 0x260AC 와 같다)
+            bytes.fromhex("4e75"),  # rts
+            ("L", "other"),
+            bytes.fromhex("0600000a"),  # addi.b #$a,d0
+            bytes.fromhex("4ef9") + MENU_DISP_RET.to_bytes(4, "big"),  # jmp $260a8
+        ]
+    )
+    return stub
+
+
+# 디버그 창(원판 `0x26CB8`) 줄 — 마스터 11-27 우선순위 ① 전투 무시 · 벽 뚫기 · 워프 → 새 줄(만남 켬/끔 · 통과 켬/끔) + 워프(QA 워프) + 경험치UP(원판).
+# 원판은 이 창을 줄 6개로 그렸다(상태 없음·SAVE·LOAD·워프·요슈아·경험치UP — 워프는 막혀 있고 요슈아는 「요슈아의 눈」 사용 연출).
+# 그래서 서술자를 꼬리에 새로 두고(줄 4) · 줄 고름 분기(`0x26D68`)와 줄 라벨 갱신(`0x26F80`)을 우리 스텁으로 돌린다.
+# 라벨 칸(0x286A8 + 번호×10, 8B)은 디버그 전용인 번호만 쓴다 — 22 `조우 켬` · 23 `조우 끔` · 24 `통과 끔` · 16 `통과 켬` · 14 워프 · 18 경험치UP.
+# 기타 메뉴 스텁·서술자·디버그 창 조각은 워프 표 바로 뒤(QA 핫키 자리 앞까지 비어 있다)에 둔다
+MENU_AT = QA_WARP_AT + len(QA_WARP) + len(QA_WARP_TAB)
+DBG_DESC_SRC = 0x28D58
+DBG_DESC_LEN = 0x4C
+DBG_LEA_SITE = 0x26CBE  # `lea.l $28d58.l,a0` 의 주소(4B)
+DBG_FLAG_ROWS_SITE = 0x26CE2  # `bne.w $26cfe`(디버그 플래그 0x62 면 줄 6 로 늘리는 자리를 건너뜀) → bra.w — 줄 수는 서술자가 정한다
+DBG_PICK_SITE = 0x26D68  # `cmpi.b #0,d0 / bne.w $26de2` 8B → 우리 분기
+DBG_LABEL_SITE = 0x26F80  # 줄 라벨 갱신 루틴 첫 6B
+_SND_RAW = bytes.fromhex("13fc001b00ff2024")  # move.b #$1b,$FF2024 (소리)
+
+
+# 디버그 창 라벨 — 원판 라벨 표(0x28674 단어 표 + 0x286A8 8B 칸 ×25)를 꼬리로 이사해 번호 1~10 칸을 우리 라벨로 쓴다
+# 줄 라벨 — 원판 표는 번호×10B 칸(글 8B+00 00)이라 전각 값(ＯＮ/ＯＦＦ)까지 붙인 16B 글은 **번호 두 칸**(20B)을 이어 쓴다(MD II 와 같은 방식, 11-27 실측: 글 읽기는 00 까지,
+# 타일 번호 단어는 번호 n·n+1 이 이어져(+8 타일) 두 칸이 한 라벨의 타일이 된다). 그래서 넓은 라벨은 짝 번호(1·2, 3·4, 5·6, 10·11, 12·13, 14·15, 18·19)만 쓴다 — 7~9 는 타일 번호가 어긋나 못 쓴다.
+DBG_VALUE_COL = 12  # 이름 칸(바이트) — 뒤에 값 6B 가 같은 자리에 선다(오른쪽 정렬)
+_VOFF = "ＯＦＦ"
+_VON = "ＯＮ　"
+DBG_WIDE = {  # 번호 → (이름, 값) — 끔 라벨 · 켬 라벨
+    1: ("전투없음", _VOFF),
+    3: ("전투없음", _VON),
+    5: ("벽통과", _VOFF),
+    10: ("벽통과", _VON),
+    12: ("고속이동", _VOFF),
+    14: ("고속이동", _VON),
+}
+DBG_LABELS: dict[int, str] = {}  # 8B 안 라벨(없음)
+DBG_WIDE_TEXT = {16: "레벨 ＵＰ", 18: "소지금 1만"}  # 글만 있는 넓은 라벨(10B)
+DBG_WIDTH = 0x90  # 창 폭(원판 0x50 — 시스템·전투설정 창과 같은 0x90) — 라벨 16B 가 들어가고 긴 값(ＯＦＦ)이 오른쪽 안쪽 끝에 붙게(11-27 마스터 「OFF 도 오른쪽에 붙게」)
+DBG_TBL_SRC = 0x28674  # 서술자 +0x30 이 가리키는 표(단어 26 = 0x34B) 바로 뒤에 8B+00 00 칸이 번호순으로 이어진다
+DBG_TBL_HEAD = 0x34
+
+
+def _debug_pick_stub() -> bytes:
+    """d0 = 고른 줄(0 고속이동 · 1 벽통과 · 2 전투없음 · 3 레벨 UP · 4 소지금). 워프·아이템 줄은 목록 UI 가 생길 때까지 뺐다(마스터 11-27 「목록 없이 번호로 조절하는 건 의미 없다」). 토글·지급은 창을 다시 그린다."""
+    return _asm(
+        [
+            bytes.fromhex("4a00"),  # tst.b d0
+            ("b", 0x67, "t0"),
+            bytes.fromhex("0c000001"),
+            ("b", 0x67, "t1"),
+            bytes.fromhex("0c000002"),
+            ("b", 0x67, "t2"),
+            bytes.fromhex("0c000003"),
+            ("b", 0x67, "exp"),
+            bytes.fromhex("0c000004"),
+            ("b", 0x67, "gold"),
+            ("b", 0x60, "again"),
+            ("L", "gold"),
+            ("r", bytes.fromhex("4eba"), "goldfn"),
+            ("b", 0x60, "again"),
+            ("L", "t0"),
+            bytes.fromhex("0a390001") + _MOVE,  # 고속이동
+            ("b", 0x60, "again"),
+            ("L", "t1"),
+            bytes.fromhex("0a390001") + _WALLF,  # 벽통과
+            ("b", 0x60, "again"),
+            ("L", "t2"),
+            bytes.fromhex("0a390001") + _ENC,  # 전투없음
+            ("L", "again"),
+            _SND_RAW,
+            bytes.fromhex("4ef900026cb8"),  # jmp $26CB8 — 창을 다시 그린다(깜빡임 없는 값 갱신은 줄 그리기 루틴 해독 뒤 — 시험에서 라벨만 다시 그리기는 안 먹었다)
+            ("L", "exp"),
+            bytes.fromhex("103c001c"),  # move.b #$1c,d0 — 경험치UP 코드(스텁이 파티 창을 연다)
+            bytes.fromhex("4ef900026e42"),  # jmp $26E42 — 창을 닫고 d0 로 돌아간다
+            ("L", "goldfn"),
+            _debug_gold(),
+        ]
+    )
+
+
+def _hud_refresh() -> bytes:
+    """필드 HUD(파티 Lv·HP · 소지금 G)를 바로 다시 그린다(마스터 11-27). 창 시스템 상태 블록($FF1FF0~0x34B)을 스택에 백업했다 돌려놓는다 —
+    HUD 루틴이 같은 버퍼·타일 시작을 써서, 안 돌려놓으면 열려 있는 디버그 창의 라벨 타일이 HUD 쪽에 깨져 올라간다."""
+    return _asm(
+        [
+            bytes.fromhex("48e780e0"),  # movem.l d0/a0-a2,-(a7)
+            bytes.fromhex("41f900ff1ff0"),  # lea $FF1FF0.l,a0
+            bytes.fromhex("9ffc00000034"),  # suba.l #$34,a7 — 백업은 스택에(램 $FFC6D0~ 는 창 타일 버퍼라 못 쓴다)
+            bytes.fromhex("224f"),  # movea.l a7,a1
+            bytes.fromhex("303c0033"),  # move.w #$33,d0
+            ("L", "s"),
+            bytes.fromhex("12d8"),  # move.b (a0)+,(a1)+
+            ("r", bytes.fromhex("51c8"), "s"),
+            bytes.fromhex("45f900ff1fbc"),  # lea $FF1FBC.l,a2 — 필드 HUD 상태
+            bytes.fromhex("157c0000002f"),  # move.b #0,$2f(a2)
+            bytes.fromhex("4eb90001d946"),  # jsr $1D946 — 파티 창(Lv·HP·MP) 다시 그리기
+            bytes.fromhex("4eb90001f072"),  # jsr $1F072 — 소지금(G) 창 다시 그리기
+            bytes.fromhex("204f"),  # movea.l a7,a0
+            bytes.fromhex("43f900ff1ff0"),  # lea $FF1FF0.l,a1
+            bytes.fromhex("303c0033"),
+            ("L", "r"),
+            bytes.fromhex("12d8"),
+            ("r", bytes.fromhex("51c8"), "r"),
+            bytes.fromhex("dffc00000034"),  # adda.l #$34,a7
+            bytes.fromhex("4cdf0701"),  # movem.l (a7)+,d0/a0-a2
+        ]
+    )
+
+
+_HUD_REFRESH = _hud_refresh()
+LVHUD = bytes.fromhex("4cdf7fff") + _HUD_REFRESH + bytes.fromhex("4e75")  # 복원 → HUD 다시 그리기 → rts
+LVHUD_PATCH = bytes.fromhex("4ef9") + LVHUD_AT.to_bytes(4, "big")
+assert LVHUD_AT + len(LVHUD) <= ARCHIVE_TOP - 0x280, hex(LVHUD_AT + len(LVHUD))
+
+
+def _debug_gold() -> bytes:
+    """소지금 +10000(상한 999999)."""
+    return _asm(
+        [
+            bytes.fromhex("2f01"),  # move.l d1,-(a7)
+            bytes.fromhex("223900ff1b2c"),  # move.l $FF1B2C.l,d1
+            bytes.fromhex("068100002710"),  # addi.l #10000,d1
+            bytes.fromhex("0c81000f423f"),  # cmpi.l #999999,d1
+            ("b", 0x63, "g"),  # bls
+            bytes.fromhex("223c000f423f"),  # move.l #999999,d1
+            ("L", "g"),
+            bytes.fromhex("23c100ff1b2c"),  # move.l d1,$FF1B2C.l
+            _HUD_REFRESH,
+            bytes.fromhex("221f"),  # move.l (a7)+,d1
+            bytes.fromhex("4e75"),  # rts
+        ]
+    )
+
+
+def _debug_item() -> bytes:
+    """아이템 하나(최강 장비 → 소모품 → 나머지 id 순, 가방 빈 칸에 이어서 — QA 핫키와 같다)."""
+    return _asm(
+        [
+            bytes.fromhex("48e7700c"),  # movem.l d1-d3/a0-a1,-(a7)
+            bytes.fromhex("41f900ff1b10"),  # lea $FF1B10.l,a0 — 가방 28칸
+            ("r", bytes.fromhex("43fa"), "list"),  # lea list(pc),a1
+            bytes.fromhex("7600"),  # moveq #0,d3
+            bytes.fromhex("1639") + QA_ITEMPOS.to_bytes(4, "big"),  # move.b pos,d3
+            bytes.fromhex("741b"),  # moveq #27,d2
+            ("L", "nextid"),
+            bytes.fromhex("12313000"),  # move.b (a1,d3.w),d1
+            ("b", 0x67, "wrap"),  # 0 = 목록 끝
+            ("L", "findslot"),
+            bytes.fromhex("4a18"),  # tst.b (a0)+
+            ("b", 0x67, "put"),
+            ("r", bytes.fromhex("51ca"), "findslot"),  # dbra d2,findslot
+            ("b", 0x60, "save"),  # 가방이 찼다
+            ("L", "put"),
+            bytes.fromhex("1141ffff"),  # move.b d1,-1(a0)
+            bytes.fromhex("5203"),  # addq.b #1,d3
+            ("b", 0x60, "save"),
+            ("L", "wrap"),
+            bytes.fromhex("7600"),  # moveq #0,d3 — 한 바퀴
+            ("L", "save"),
+            bytes.fromhex("13c3") + QA_ITEMPOS.to_bytes(4, "big"),  # move.b d3,pos
+            bytes.fromhex("4cdf300e"),  # movem.l (a7)+,d1-d3/a0-a1
+            bytes.fromhex("4e75"),  # rts
+            ("L", "list"),
+            QA_ITEMS,
+        ]
+    )
+
+
+def _debug_label_stub() -> bytes:
+    """줄 라벨 갱신(a1 = 창 서술자): 토글 상태에 맞는 라벨 번호를 줄 0~2 에 쓴다(끔 번호 · 켬 번호)."""
+
+    def sel(off: int, flag: bytes, id_off: int, id_on: int, lab: str) -> list:
+        return [
+            bytes.fromhex("1b7c") + bytes([0, id_off]) + off.to_bytes(2, "big"),
+            bytes.fromhex("4a39") + flag,
+            ("b", 0x67, lab),
+            bytes.fromhex("1b7c") + bytes([0, id_on]) + off.to_bytes(2, "big"),
+            ("L", lab),
+        ]
+
+    return _asm(
+        [
+            bytes.fromhex("30290010"),  # move.w $10(a1),d0
+            bytes.fromhex("4bf10010"),  # lea.l $10(a1,d0.w),a5
+            *sel(7, _MOVE, 12, 14, "a"),
+            *sel(0xA, _WALLF, 5, 10, "b"),
+            *sel(0xD, _ENC, 1, 3, "c"),
+            bytes.fromhex("4e75"),  # rts
+        ]
+    )
+
+
+def _debug_desc(orig: bytes, tbl_at: int) -> bytes:
+    d = bytearray(orig[DBG_DESC_SRC : DBG_DESC_SRC + DBG_DESC_LEN])
+    old = bytes.fromhex("10070d09070d0a070d0e070d0f070d12070d")
+    i = bytes(d).find(old)
+    assert i == 0x37, bytes(d).hex()
+    ids = [12, 5, 1, 16, 18]  # 번호 8·9 는 타일 번호가 7·6 과 겹쳐 못 쓴다(단어 표 0x62·0x60·0x5e)
+    rows = b"".join(bytes([k, 7, 13]) for k in ids)
+    n = len(ids)
+    # 서술자 안에 목록이 18B 뿐이라 더 긴 목록은 뒤(0x49~)로 이어진다 — 길이를 늘려 돌려준다
+    out = bytearray(d[:i]) + bytearray(rows) + bytearray(d[i + len(old) :])
+    assert out[6:8] == bytes.fromhex("0060") and out[12] == out[13] == 5, bytes(out[:16]).hex()
+    out[6:8] = (16 * n + 16).to_bytes(2, "big")  # 높이 = 16×줄 + 16
+    out[12] = out[13] = n
+    assert out[i - 3] == 6, bytes(out[i - 4 : i]).hex()
+    out[i - 3] = n  # 목록 개수(+0x34)
+    out[0x30:0x34] = tbl_at.to_bytes(4, "big")  # 라벨 표(이사한 것)
+    out[0:2] = (0x50).to_bytes(2, "big")  # 위치 — 시스템·전투설정 창과 같은 자리(x 0x50 · y 0x38)
+    out[2:4] = (0x38).to_bytes(2, "big")
+    out[4:6] = DBG_WIDTH.to_bytes(2, "big")  # 창 폭
+    out[0x28] = DBG_WIDTH - 12  # 커서 틀 폭 = 창 폭 − 12 — 줄 전체를 감싼다(MD II 실측, 시스템 창 0x90→0x84)
+    return bytes(out)
+
+
+def _debug_label_table(rom, cs) -> bytes:
+    """라벨 표를 꼬리로 이사한다 — 서술자 +0x30 이 표(단어 26 = 타일 번호 · 바로 뒤 8B+00 00 칸)를 가리킨다. 칸 주소는 표 머리 + 0x34 + 번호×10 으로 굳어 있고
+    단어는 번호 0~25 만 있어서, 우리 창은 번호 1~10 의 칸을 우리 라벨로 바꿔 쓴다(이 표는 우리 창만 쓴다 — 원판 창은 원판 표 그대로)."""
+    src = bytes(rom.buf[DBG_TBL_SRC : DBG_TBL_SRC + DBG_TBL_HEAD + 25 * 10])
+    out = bytearray(src[:DBG_TBL_HEAD]) + bytearray(b"\x20" * 8 + b"\x00\x00") * 25
+    for k, text in DBG_LABELS.items():
+        b = cs.encode(text)
+        assert len(b) <= 8, (text, len(b))
+        o = DBG_TBL_HEAD + 10 * k
+        out[o : o + 10] = b + b"\x20" * (8 - len(b)) + b"\x00\x00"
+    wide = {k: cs.encode(nm) + b"\x20" * (DBG_VALUE_COL - len(cs.encode(nm))) + cs.encode(v) for k, (nm, v) in DBG_WIDE.items()}
+    wide.update({k: cs.encode(t) for k, t in DBG_WIDE_TEXT.items()})
+    for k, b in wide.items():
+        assert len(b) <= 19, (k, len(b))
+        o = DBG_TBL_HEAD + 10 * k
+        out[o : o + 20] = b + b"\x20" * (19 - len(b)) + b"\x00"
+    return bytes(out)
+
+
+def _menu_debug_rows(rom, cs) -> None:
+    """꼬리 빈 자리(기타 메뉴 스텁·서술자 뒤)에 디버그 창 서술자·분기·라벨 스텁·라벨 표를 두고 원판 자리를 돌린다."""
+    at = MENU_AT + len(_menu_debug_stub(MENU_AT)) + MENU_DESC_LEN + 3
+    if at % 2:
+        at += 1
+    lab = _debug_label_stub()
+    pick = _debug_pick_stub()
+    tbl = _debug_label_table(rom, cs)
+    desc_at = at
+    pick_at = desc_at + DBG_DESC_LEN + 16
+    lab_at = pick_at + len(pick)
+    tbl_at = lab_at + len(lab)
+    tbl_at += tbl_at % 2
+    desc = _debug_desc(bytes(rom.buf), tbl_at)
+    assert len(desc) <= pick_at - desc_at, len(desc)
+    end = tbl_at + len(tbl)
+    assert end <= QA_SPEED_AT, (hex(end), hex(QA_SPEED_AT))
+    if set(rom.buf[desc_at:end]) != {0xFF}:
+        raise SystemExit("디버그 창: 꼬리 빈 자리가 비어 있지 않다")
+    rom.allowed["debug-rows"] = (desc_at, end)
+    rom.write(
+        "debug-rows",
+        desc_at,
+        desc.ljust(pick_at - desc_at, b"\xff")
+        + pick
+        + lab
+        + b"\xff" * (tbl_at - lab_at - len(lab))
+        + tbl,
+    )
+    for lbl, site, old, new in (
+        ("debug-lea", DBG_LEA_SITE, DBG_DESC_SRC.to_bytes(4, "big"), desc_at.to_bytes(4, "big")),
+        (
+            "debug-flagrows",
+            DBG_FLAG_ROWS_SITE,
+            bytes.fromhex("6600001a"),
+            bytes.fromhex("6000001a"),
+        ),
+        (
+            "debug-pick",
+            DBG_PICK_SITE,
+            bytes.fromhex("0c00000066000074"),
+            bytes.fromhex("4ef9") + pick_at.to_bytes(4, "big") + bytes.fromhex("4e71"),
+        ),
+        (
+            "debug-label",
+            DBG_LABEL_SITE,
+            bytes.fromhex("302900104bf1"),
+            bytes.fromhex("4ef9") + lab_at.to_bytes(4, "big"),
+        ),
+        ("debug-exp-col", 0x27312, bytes.fromhex("4eb90001e878"), bytes.fromhex("4e714e714e71")),  # 파티 창의 경험치 숫자 열을 안 그린다
+        ("debug-copylen", 0x26CCA, DBG_DESC_LEN.to_bytes(4, "big"), len(desc).to_bytes(4, "big")),
+    ):
+        if bytes(rom.buf[site : site + len(old)]) != old:
+            raise SystemExit(f"{lbl}: {site:#x} 의 원본 명령이 다르다")
+        rom.allowed[lbl] = (site, site + len(new))
+        rom.write(lbl, site, new)
+    # 워프 표·스텁(QA 워프와 같다) + 조우 끄기·이동 보조(고속+벽 통과) — 디버그 플래그($FF01B2=0x62)를 연 뒤에만 동작한다
+    wb = QA_WARP + QA_WARP_TAB
+    for lbl, at2, body in (
+        ("debug-warp", QA_WARP_AT, wb),
+        ("debug-speed", QA_SPEED_AT, QA_SPEED),
+        ("debug-wall", QA_WALL_AT, QA_WALL),
+        ("debug-lvhud", LVHUD_AT, LVHUD),
+    ):
+        if set(rom.buf[at2 : at2 + len(body)]) != {0xFF}:
+            raise SystemExit(f"{lbl}: 꼬리 빈 자리({at2:#x})가 비어 있지 않다")
+        rom.allowed[lbl] = (at2, at2 + len(body))
+        rom.write(lbl, at2, body)
+    for lbl, site, old, new in (
+        ("debug-speed-site", QA_SPEED_SITE, QA_SPEED_OLD, QA_JMP(QA_SPEED_AT)),
+        ("debug-wall-site", QA_WALL_SITE, QA_WALL_OLD, QA_JMP(QA_WALL_AT)),
+        ("debug-skip-site", DEBUG_SKIP_SITE, None, DEBUG_SKIP_PATCH),
+        ("debug-lvhud-site", LVHUD_SITE, LVHUD_OLD, LVHUD_PATCH),
+    ):
+        if old is not None and bytes(rom.buf[site : site + len(old)]) != old:
+            raise SystemExit(f"{lbl}: {site:#x} 의 원본 명령이 다르다")
+        rom.allowed[lbl] = (site, site + len(new))
+        rom.write(lbl, site, new)
+    rom.allowed["debug-skip-stub"] = (DEBUG_SKIP_STUB_AT, DEBUG_SKIP_STUB_AT + len(DEBUG_SKIP_STUB))
+    rom.write("debug-skip-stub", DEBUG_SKIP_STUB_AT, DEBUG_SKIP_STUB)
+
+
+def _menu_desc(orig: bytes) -> bytes:
+    d = bytearray(orig[MENU_DESC_OLD_AT : MENU_DESC_OLD_AT + MENU_DESC_LEN])
+    assert d[7] == 0x60 and d[12] == d[13] == 5 and d[52] == 5, d[:56].hex()
+    assert bytes(d[55:70]) == bytes.fromhex("09070d0a070d0b070d0c070d0d070d"), d[55:70].hex()
+    d[7] = 0x70
+    d[12] = d[13] = 6
+    d[52] = 6
+    lst = bytes.fromhex(
+        "09070d0a070d0b070d0c070d0d070d" + "13070d"
+    )  # 삭제(0d) 뒤 맨 끝에 디버그(13)
+    out = bytes(d[:55]) + lst + bytes(d[70:])
+    assert len(out) == MENU_DESC_LEN + 3
     return out
 
 
-KEY_STUB = _key_stub()
-VBL_SITE = 0xB614  # VBlank 핸들러 머리 12B(`movem.l d0-d7/a0-a6,-(a7)` + `ori.b #1,$FF00E7`) — 틱을 올리고 같은 둘을 하고 0xB620 으로
-VBL_OLD = bytes.fromhex("48e7fffe00390001 00ff00e7".replace(" ", ""))
-VBL_AT = KEY_AT + len(KEY_STUB)
-VBL_STUB = (
-    bytes.fromhex("523900ffb302")  # addq.b #1,tick
-    + bytes.fromhex("48e7fffe")  # movem.l d0-d7/a0-a6,-(a7)
-    + bytes.fromhex("00390001 00ff00e7".replace(" ", ""))  # ori.b #1,$FF00E7.l
-    + bytes.fromhex("4ef9")
-    + (0xB620).to_bytes(4, "big")  # jmp $B620
-)
-# QA 빌드: VBlank 머리 스텁이 끝의 `jmp $B620` 앞에서 QA 핫키를 부른다(필드 입력 루프 `0x16B0` 은 씬 32 같은 야외에서 안 불려 핫키가 먹통이었다 — 실측)
-VBL_STUB_QA = VBL_STUB[:-6] + bytes.fromhex("4eb9") + QA_HOTKEY_AT.to_bytes(4, "big") + VBL_STUB[-6:]
-VBL_PATCH = bytes.fromhex("4ef9") + VBL_AT.to_bytes(4, "big") + bytes.fromhex("4e71") * 3  # 6B + nop×3 = 12B
-assert len(KEY_STUB) + len(VBL_STUB) + 6 <= 0x100, len(KEY_STUB) + len(VBL_STUB)
-KEY_PATCH = bytes.fromhex("4eb9") + KEY_AT.to_bytes(4, "big")  # jsr 스텁 (6B)
 # 필드 메뉴 주문 목록 줄(`$27640` 줄 만들기) — 주문 이름 버퍼(`$FF3450`)에서 **앞 공백을 건너뛰고 (10 − 공백 수)바이트를 그대로 복사**한다.
 # 원판은 「이름 + 전각 레벨 2B」 길이가 늘 이 수와 같아 06 이 안 걸렸다. 우리 레벨 숫자(`spell_digit`)는 반각 1B + 06 이라 복사가 **06 까지 삼켜**
 # 줄이 거기서 끝나 오른쪽 「10MP」 소모량이 통째로 사라졌다(10-24 짝 캡처 `burn-1024/menu-qa3/`에서 발견). ⇒ 복사 루프(`$276E0`, 6B)를
@@ -561,7 +832,9 @@ MENU_ROW_SITE = 0x26CDA
 EXPUP_SITE = 0x27258  # 경험치 목록 창을 그리는 `jsr $2A4C6.l` (6B)
 EXPUP_OLD = bytes.fromhex("4eb90002a4c6")
 EXPUP_AT = ARCHIVE_TOP - 0x280
-EXPUP_STUB = bytes.fromhex("423900ff1af3") + bytes.fromhex("4ef90002a4c6")  # clr.b $FF1AF3.l · jmp $2A4C6.l(꼬리 호출 — 원래 jsr 의 복귀를 그대로 쓴다)
+EXPUP_STUB = bytes.fromhex("423900ff1af3") + bytes.fromhex(
+    "4ef90002a4c6"
+)  # clr.b $FF1AF3.l · jmp $2A4C6.l(꼬리 호출 — 원래 jsr 의 복귀를 그대로 쓴다)
 EXPUP_PATCH = bytes.fromhex("4eb9") + EXPUP_AT.to_bytes(4, "big")
 MENU_ROW_PATCH = bytes.fromhex("60000022")  # bra.w $26CFE
 
@@ -573,8 +846,10 @@ MENU_ROW_PATCH = bytes.fromhex("60000022")  # bra.w $26CFE
 # 앞 공백을 한 바이트(6px) 늘려 오른쪽으로 민다(칸 안 여백은 모든 항목이 좌우 ≥1B 라 들어간다) → 쏠림 +0.5px.
 PLACE_SHIFT_B = 1
 TITLE_SITE = 0x2550E
-TITLE_OLD = bytes.fromhex("61005144" "4e75")
-TITLE_AT = ARCHIVE_TOP - 0x168  # 스텁이 띠 한글 내림 루프로 164B 가 돼 8B 앞당겼다(뒤는 DEBUG_VIEW_AT = -0xC0)
+TITLE_OLD = bytes.fromhex("610051444e75")
+TITLE_AT = (
+    ARCHIVE_TOP - 0x168
+)  # 스텁이 띠 한글 내림 루프로 164B 가 돼 8B 앞당겼다(뒤는 DEBUG_VIEW_AT = -0xC0)
 
 
 def _title_stub() -> bytes:
@@ -608,7 +883,9 @@ def _title_stub() -> bytes:
         bytes.fromhex("3602"),  # move.w d2,d3
         bytes.fromhex("9641"),  # sub.w d1,d3 (len)
         ("b", 0x67, "go"),  # beq.s go — 빈 제목
-        bytes.fromhex("7023"),  # moveq #35,d0 — (35−길이)>>1: 실화면 잉크 최근접(11-10: 34 는 홀수 길이 제목이 −4.5px 왼쪽으로 쏠렸다 — 1~4장 띠 반각 2칸 복원 뒤 재측정)
+        bytes.fromhex(
+            "7023"
+        ),  # moveq #35,d0 — (35−길이)>>1: 실화면 잉크 최근접(11-10: 34 는 홀수 길이 제목이 −4.5px 왼쪽으로 쏠렸다 — 1~4장 띠 반각 2칸 복원 뒤 재측정)
         bytes.fromhex("9043"),  # sub.w d3,d0
         bytes.fromhex("e240"),  # asr.w #1,d0
         ("b", 0x6C, "pos"),  # bge.s pos
@@ -682,7 +959,9 @@ def _title_stub() -> bytes:
 
 TITLE_STUB = _title_stub()
 assert len(TITLE_STUB) <= 0xA8, len(TITLE_STUB)
-TITLE_PATCH = bytes.fromhex("4ef9") + TITLE_AT.to_bytes(4, "big")  # jmp 스텁 (6B — bsr.w + rts 자리)
+TITLE_PATCH = bytes.fromhex("4ef9") + TITLE_AT.to_bytes(
+    4, "big"
+)  # jmp 스텁 (6B — bsr.w + rts 자리)
 
 
 class Rom:
@@ -830,7 +1109,9 @@ NOBREAK_SP = "\ue003"
 NOBREAK_NAMES = ("노예 상인",)
 
 
-LB_RULES = os.environ.get("ED_LB", "1") != "0"  # 규칙 2-16 후처리 — 지표 「전」 값을 재려고 끌 수 있다
+LB_RULES = (
+    os.environ.get("ED_LB", "1") != "0"
+)  # 규칙 2-16 후처리 — 지표 「전」 값을 재려고 끌 수 있다
 
 
 def typeset(text: str, lead: str = "") -> list[list[str]]:
@@ -842,7 +1123,9 @@ def typeset(text: str, lead: str = "") -> list[list[str]]:
     (2026-09-07 초벌 시험에서 잡았다). ⚠ 폭 검사는 **붙인 뒤**에 한다.
     """
     text = normalize(text)
-    if LB_RULES and not text.lstrip().startswith("「"):  # 2-16 ① 문장 중간 손 개행은 공백으로 읽는다(문장 끝 개행은 아래 문장 단위 조판이 지킨다). 「…」로 연 표지판·비문 꼴은 손 개행을 둔다
+    if (
+        LB_RULES and not text.lstrip().startswith("「")
+    ):  # 2-16 ① 문장 중간 손 개행은 공백으로 읽는다(문장 끝 개행은 아래 문장 단위 조판이 지킨다). 「…」로 연 표지판·비문 꼴은 손 개행을 둔다
         text = re.sub(r"(?<![.?!…」)])\n+(?=\S)", " ", text)
     for nm in NOBREAK_NAMES:
         text = text.replace(nm, nm.replace(" ", NOBREAK_SP))
@@ -851,9 +1134,17 @@ def typeset(text: str, lead: str = "") -> list[list[str]]:
         chunk = chunk.strip()
         if not chunk:
             continue
-        part = krwrap.wrap_pages(chunk, width=WIDTH, lines_per_page=LINES, strip_after="", cell_width=linebreak.cell_width)
+        part = krwrap.wrap_pages(
+            chunk,
+            width=WIDTH,
+            lines_per_page=LINES,
+            strip_after="",
+            cell_width=linebreak.cell_width,
+        )
         part = [[ln.replace(NOBREAK_SP, " ") for ln in pg] for pg in part]
-        if LB_RULES:  # 2-16 절째 내림 · 쪽 끝 고아 · 창 고르기(tools/linebreak.py) — 덩이(`\f` 사이) 단위
+        if (
+            LB_RULES
+        ):  # 2-16 절째 내림 · 쪽 끝 고아 · 창 고르기(tools/linebreak.py) — 덩이(`\f` 사이) 단위
             part = linebreak.improve_pages(part, WIDTH)
         pages += part
     if lead and pages and pages[0]:
@@ -867,11 +1158,15 @@ def typeset(text: str, lead: str = "") -> list[list[str]]:
     return pages
 
 
-JOIN_PAGED: list[str] = []  # 이음 글이 쪽에 안 들어가 `<03>` → `<05>` 로 바꾼 자리(블록:키) — 빌드 끝에 알린다
+JOIN_PAGED: list[
+    str
+] = []  # 이음 글이 쪽에 안 들어가 `<03>` → `<05>` 로 바꾼 자리(블록:키) — 빌드 끝에 알린다
 WHERE = ""  # 지금 짜는 스트림(블록:키)
 
 
-def typeset_after(body: str, lead: str, cur: float, lines: int) -> tuple[list[list[str]], bool | str]:
+def typeset_after(
+    body: str, lead: str, cur: float, lines: int
+) -> tuple[list[list[str]], bool | str]:
     """앞 조각이 이미 `cur` 칸을 쓴 줄에 이어 찍히는 글의 조판 → (쪽 목록, 첫 줄을 새 줄로 시작하나).
 
     조판기는 첫 줄 폭을 못 바꾸므로 `cur` 칸을 채우는 앞붙이 낱말을 달아 짠 뒤 떼어 낸다(어림은 반 칸 넉넉한 쪽).
@@ -1038,7 +1333,10 @@ def build_stream(
                 flush_text(join=code not in (0x01, 0x05), brk=code in (0x01, 0x05))
                 out.append(scene.Token(0, raw, "ctl", code))
                 if code == 0x01:
-                    if st_join.get("prev") not in (0x04, 0x09):  # 이름표(`<1e>…<04>`·`<09nn>`) 뒤 `<01>` 은 머리줄 — 글 줄이 아니다
+                    if st_join.get("prev") not in (
+                        0x04,
+                        0x09,
+                    ):  # 이름표(`<1e>…<04>`·`<09nn>`) 뒤 `<01>` 은 머리줄 — 글 줄이 아니다
                         st_join["lines"] += 1
                     st_join["cur"] = 0.0
                 elif code == 0x05:
@@ -1241,8 +1539,12 @@ def main(check_only: bool = False) -> None:
         scene.verify_reassembly(mod, new, replace)
         new_blocks[n] = new
     if JOIN_PAGED:
-        print(f"  이음 글 {len(JOIN_PAGED)}곳은 쪽에 안 들어가 `<03>` → `<05>` : {' '.join(JOIN_PAGED)}")
-    if posdump:  # 검수용(ED_DUMP_POS=1): 씬별 「원본 스트림 시작 → 새 자리」 — 롬 바이트에는 영향이 없다
+        print(
+            f"  이음 글 {len(JOIN_PAGED)}곳은 쪽에 안 들어가 `<03>` → `<05>` : {' '.join(JOIN_PAGED)}"
+        )
+    if (
+        posdump
+    ):  # 검수용(ED_DUMP_POS=1): 씬별 「원본 스트림 시작 → 새 자리」 — 롬 바이트에는 영향이 없다
         (common.BUILD_DIR / "pos.json").write_text(
             json.dumps({str(k): {hex(a): hex(b) for a, b in v.items()} for k, v in posdump.items()})
         )
@@ -1312,7 +1614,9 @@ def main(check_only: bool = False) -> None:
         rom.write(bregion, bcur, packed)
         btable[n * 4 : n * 4 + 4] = struct.pack(">I", bcur - bbase)
         bcur += len(packed)
-    if bregion == "battle" and bcur < BATTLE_HI:  # 전투 아카이브도 같다 — 남는 뒤쪽 원판 블록을 지운다
+    if (
+        bregion == "battle" and bcur < BATTLE_HI
+    ):  # 전투 아카이브도 같다 — 남는 뒤쪽 원판 블록을 지운다
         rom.write("battle", bcur, b"\xff" * (BATTLE_HI - bcur))
     if bregion == "tail":
         cur, region = bcur, "tail"
@@ -1395,24 +1699,36 @@ def main(check_only: bool = False) -> None:
     # 3c. 오프닝 자막 · 엔딩 문안 영역 + 표
     for label, pos, body in cap_writes:
         rom.write(label, pos, body)
-    # 3c2. 디버그 진입키(A→A+C 1초) + 「경험치UP」 행 숨김 — 제품 롬에 들어간다(마스터 10-24)
-    rom.allowed["debug-key-stub"] = (KEY_AT, KEY_AT + len(KEY_STUB))
-    rom.write("debug-key-stub", KEY_AT, KEY_STUB)
-    if bytes(rom.buf[VBL_SITE : VBL_SITE + 12]) != VBL_OLD:
-        raise SystemExit("디버그 진입키 VBlank 자리(0xB614)의 원본 명령이 다르다")
-    _vbl = VBL_STUB_QA if QA_BUILD else VBL_STUB
-    rom.allowed["debug-key-vbl-stub"] = (VBL_AT, VBL_AT + len(_vbl))
-    rom.write("debug-key-vbl-stub", VBL_AT, _vbl)
-    rom.allowed["debug-key-vbl-site"] = (VBL_SITE, VBL_SITE + len(VBL_PATCH))
-    rom.write("debug-key-vbl-site", VBL_SITE, VBL_PATCH)
-    if bytes(rom.buf[KEY_SITE : KEY_SITE + 6]) != KEY_SITE_OLD:
-        raise SystemExit("디버그 진입키 자리(0xB772, VBlank 패드 갱신 호출)의 원본 명령이 다르다")
-    rom.allowed["debug-key-site"] = (KEY_SITE, KEY_SITE + len(KEY_PATCH))
-    rom.write("debug-key-site", KEY_SITE, KEY_PATCH)
-    if bytes(rom.buf[KEY_SITE2 : KEY_SITE2 + 6]) != KEY_SITE_OLD:
-        raise SystemExit("디버그 진입키 둘째 자리(0xBA56)의 원본 명령이 다르다")
-    rom.allowed["debug-key-site2"] = (KEY_SITE2, KEY_SITE2 + len(KEY_PATCH))
-    rom.write("debug-key-site2", KEY_SITE2, KEY_PATCH)
+    # 3c2. 디버그 진입 = 「기타」 메뉴의 「디버그」 항목(마스터 11-26) — 옛 숨은 키(Start+A+B)·QA 핫키(VBlank)는 걷었다(11-27 제품 디버그 전환)
+    # 「기타」 메뉴 「디버그」 항목 — 서술자 이사 + 분기 스텁(꼬리 빈 자리 MENU_AT)
+    _stub = _menu_debug_stub(MENU_AT)
+    _desc_at = MENU_AT + len(_stub)
+    _desc = _menu_desc(bytes(rom.buf))
+    if set(rom.buf[MENU_AT : _desc_at + len(_desc)]) != {0xFF}:
+        raise SystemExit("기타 메뉴 디버그 항목: 꼬리 빈 자리(MENU_AT)가 비어 있지 않다")
+    if bytes(rom.buf[MENU_DESC_LEA_SITE : MENU_DESC_LEA_SITE + 4]) != MENU_DESC_OLD_AT.to_bytes(
+        4, "big"
+    ):
+        raise SystemExit("기타 메뉴 서술자 주소(0x26044)의 원본 명령이 다르다")
+    if bytes(rom.buf[MENU_DESC_COPY_SITE : MENU_DESC_COPY_SITE + 4]) != MENU_DESC_LEN.to_bytes(
+        4, "big"
+    ):
+        raise SystemExit("기타 메뉴 서술자 복사 길이(0x26050)의 원본 명령이 다르다")
+    if bytes(rom.buf[MENU_DISP_SITE : MENU_DISP_SITE + 8]) != MENU_DISP_OLD:
+        raise SystemExit("기타 메뉴 분기(0x2609C)의 원본 명령이 다르다")
+    rom.allowed["menu-debug-stub"] = (MENU_AT, _desc_at + len(_desc))
+    rom.write("menu-debug-stub", MENU_AT, _stub + _desc)
+    rom.allowed["menu-debug-lea"] = (MENU_DESC_LEA_SITE, MENU_DESC_LEA_SITE + 4)
+    rom.write("menu-debug-lea", MENU_DESC_LEA_SITE, _desc_at.to_bytes(4, "big"))
+    rom.allowed["menu-debug-len"] = (MENU_DESC_COPY_SITE, MENU_DESC_COPY_SITE + 4)
+    rom.write("menu-debug-len", MENU_DESC_COPY_SITE, (MENU_DESC_LEN + 3).to_bytes(4, "big"))
+    rom.allowed["menu-debug-disp"] = (MENU_DISP_SITE, MENU_DISP_SITE + 8)
+    rom.write(
+        "menu-debug-disp",
+        MENU_DISP_SITE,
+        bytes.fromhex("4ef9") + MENU_AT.to_bytes(4, "big") + bytes.fromhex("4e71"),
+    )
+    _menu_debug_rows(rom, cs)
     if bytes(rom.buf[SPELL_LIST_SITE : SPELL_LIST_SITE + 6]) != SPELL_LIST_OLD:
         raise SystemExit("주문 목록 줄 복사 루프(0x276E0)의 원본 명령이 다르다")
     rom.allowed["spell-list-stub"] = (SPELL_LIST_AT, SPELL_LIST_AT + len(SPELL_LIST_STUB))
@@ -1443,57 +1759,16 @@ def main(check_only: bool = False) -> None:
         rom.write(lbl, site, new)
     # 3d. 🔴 시험 빌드 전용 디버그 스위치(ED_DEBUG=1, 꼬리표 test-*) — 제품 롬에는 한 바이트도 안 닿는다
     if DEBUG_BUILD:
-        if QA_BUILD and common.BUILD_TAG != "qa-debug":
-            raise SystemExit("ED_DEBUG_QA=1 은 꼬리표 qa-debug 에서만 된다 — 예: ED_BUILD_TAG=qa-debug")
         if not common.BUILD_TAG.startswith(DEBUG_TAGS_OK):
             raise SystemExit(
                 "ED_DEBUG=1 은 디버그 전용 꼬리표(debug · test-*)에서만 된다 — 예: ED_BUILD_TAG=debug"
             )
         rom.allowed["debug-flag"] = (DEBUG_SITE, DEBUG_SITE + len(DEBUG_PATCH))
         rom.write("debug-flag", DEBUG_SITE, DEBUG_PATCH)
-        rom.allowed["debug-skip-site"] = (DEBUG_SKIP_SITE, DEBUG_SKIP_SITE + len(DEBUG_SKIP_PATCH))
-        rom.write("debug-skip-site", DEBUG_SKIP_SITE, DEBUG_SKIP_PATCH)
-        rom.allowed["debug-skip-stub"] = (
-            DEBUG_SKIP_STUB_AT,
-            DEBUG_SKIP_STUB_AT + len(DEBUG_SKIP_STUB),
-        )
-        rom.write("debug-skip-stub", DEBUG_SKIP_STUB_AT, DEBUG_SKIP_STUB)
         rom.allowed["debug-view-stub"] = (DEBUG_VIEW_AT, DEBUG_VIEW_AT + len(DEBUG_VIEW_STUB))
         rom.write("debug-view-stub", DEBUG_VIEW_AT, DEBUG_VIEW_STUB)
         rom.allowed["debug-view-site"] = (DEBUG_VIEW_SITE, DEBUG_VIEW_SITE + len(DEBUG_VIEW_PATCH))
         rom.write("debug-view-site", DEBUG_VIEW_SITE, DEBUG_VIEW_PATCH)
-        if QA_BUILD:
-            for lbl, at, body in (
-                ("qa-hotkey", QA_HOTKEY_AT, QA_HOTKEY),
-                ("qa-speed", QA_SPEED_AT, QA_SPEED),
-                ("qa-wall", QA_WALL_AT, QA_WALL),
-                ("qa-lv", QA_LV_AT, QA_LV),
-            ):
-                if set(rom.buf[at : at + len(body)]) != {0xFF}:
-                    raise SystemExit(f"{lbl}: 꼬리 빈 자리({at:#x})가 비어 있지 않다")
-                rom.allowed[lbl] = (at, at + len(body))
-                rom.write(lbl, at, body)
-            if bytes(rom.buf[QA_LV_SITE : QA_LV_SITE + 8]) != QA_LV_OLD:
-                raise SystemExit("qa-lv-site: 0x27350 의 원본 명령이 다르다")
-            rom.allowed["qa-lv-site"] = (QA_LV_SITE, QA_LV_SITE + 6)
-            rom.write("qa-lv-site", QA_LV_SITE, QA_LV_PATCH)
-            _wb = QA_WARP + QA_WARP_TAB
-            if set(rom.buf[QA_WARP_AT : QA_WARP_AT + len(_wb)]) != {0xFF}:
-                raise SystemExit("qa-warp: 꼬리 빈 자리가 비어 있지 않다")
-            rom.allowed["qa-warp"] = (QA_WARP_AT, QA_WARP_AT + len(_wb))
-            rom.write("qa-warp", QA_WARP_AT, _wb)
-            if bytes(rom.buf[WARP_SITE : WARP_SITE + len(WARP_OLD)]) != WARP_OLD:
-                raise SystemExit("qa-warp-site: 0x26E00 의 원본 명령이 다르다")
-            rom.allowed["qa-warp-site"] = (WARP_SITE, WARP_SITE + WARP_OLD_LEN)
-            rom.write("qa-warp-site", WARP_SITE, QA_WARP_PATCH)
-            for lbl, site, old, at in (
-                ("qa-speed-site", QA_SPEED_SITE, QA_SPEED_OLD, QA_SPEED_AT),
-                ("qa-wall-site", QA_WALL_SITE, QA_WALL_OLD, QA_WALL_AT),
-            ):
-                if bytes(rom.buf[site : site + len(old)]) != old:
-                    raise SystemExit(f"{lbl}: {site:#x} 의 원본 명령이 다르다")
-                rom.allowed[lbl] = (site, site + 14)
-                rom.write(lbl, site, QA_JMP(at))
         rom.allowed["debug-header"] = (DEBUG_HDR_AT, DEBUG_HDR_AT + len(DEBUG_HDR))
         rom.write("debug-header", DEBUG_HDR_AT, DEBUG_HDR)
         print(
@@ -1513,13 +1788,19 @@ def main(check_only: bool = False) -> None:
     )
     print(f"  씬 이벤트 표 {nev}개 — 전부 원판과 바이트까지 같다")
     nwr = battle.verify_mid_writes(orig, bytes(rom.buf))
-    print(f"  전투 블록 코드의 문안 한복판 쓰기 {nwr}곳 — 전부 우리 롬에서도 같은 제어 바이트를 가리킨다")
+    print(
+        f"  전투 블록 코드의 문안 한복판 쓰기 {nwr}곳 — 전부 우리 롬에서도 같은 제어 바이트를 가리킨다"
+    )
     ncall = battle.verify_calls(orig, bytes(rom.buf))
     print(f"  전투 스트림 call·goto {ncall}개 — 전부 원판과 같은 골격의 스트림을 가리킨다")
     nslot = battle.verify_slot_plus3(orig, bytes(rom.buf))
-    print(f"  전투 블록 {nslot}개 — 진짜 슬롯의 +3 정규화 값(−최솟값)이 전부 원판과 같다(그림 타일 계산)")
+    print(
+        f"  전투 블록 {nslot}개 — 진짜 슬롯의 +3 정규화 값(−최솟값)이 전부 원판과 같다(그림 타일 계산)"
+    )
     nsum = battle.verify_summon_letters(orig, bytes(rom.buf))
-    print(f"  전투 소환 알파벳 쓰기 {nsum}곳 — 전부 우리 빈 슬롯 이름의 ASCII 알파벳 자리를 가리킨다")
+    print(
+        f"  전투 소환 알파벳 쓰기 {nsum}곳 — 전부 우리 빈 슬롯 이름의 ASCII 알파벳 자리를 가리킨다"
+    )
     rom.verify_immutable()
     out_dir = common.BUILD_DIR / common.BUILD_TAG.replace("/", "_")
     out_dir.mkdir(parents=True, exist_ok=True)
