@@ -138,6 +138,15 @@ SPACE_PX = 6  # 압축분 앞 공백(마스터 확정 2026-09-28 — 8px/꼬리0
 CELL = hangul.CELL  # 14
 PITCH = 12
 
+# 방위 둘(남동·북서 …) 붙여 쓰기(마스터 11-28 「남동 북서 이런건 붙여써야해」) — 두 번째 방위(동·서) 글리프는 앞 공백 6px 을 뺀 변형을 쓴다.
+# 첫째 글자 칸(6+8=14px)이 끝나는 자리에 둘째 칸(피치 12) 안의 2px 뒤 글자가 와서 글자 사이가 붙는다. 칸 수는 그대로라 넘침 없음.
+JOIN_LEAD_PX = 2
+JOIN_SITE = 0x1ECD2  # move.w d6,d0 / lsr.w #8,d6 / move.b d6,(a2)+ / move.b d0,(a2)+ — 8B(동서 글자 쓰기)
+JOIN_SITE_LEN = 8
+JOIN_RESUME = 0x1ECDA  # bra.w $1ECEE
+JOIN_TRAMP_LEN = 0x32
+PUA_DIR2 = {"동": "\ue0f0", "서": "\ue0f1"}
+
 PUA_SUFFIX = {"부근": ["", ""], "입구": ["", ""]}
 PUA_DIR = {"동": "", "서": "", "남": "", "북": ""}
 
@@ -173,14 +182,14 @@ def _load_condensed() -> dict:
     return raw
 
 
-def _condensed_strip(text: str, space_px: int) -> list[list[int]]:
-    """「공백 + text」를 이어 그린 연속 채움 비트맵(높이 CELL, 폭 = space_px + 8*len(text))."""
+def _condensed_strip(text: str, space_px: int, top: int = 2) -> list[list[int]]:
+    """「공백 + text」를 이어 그린 연속 채움 비트맵(높이 CELL, 폭 = space_px + 8*len(text)).
+    top=2: 잉크 행 2~12 — 이름 글리프(2~12)와 같은 기준선(마스터 11-27 「방위를 1px 아래로」, 전엔 top=1 로 1~11 이라 1px 높았다 — 부근·입구도 같다)."""
     bdf = _load_condensed()
     _bw, _bh, _bx, _by, _ = bdf.get("가", (0, 0, 0, 0, []))
     ref = _by + _bh
     width = space_px + CONDENSED_ADVANCE * len(text)
     grid = [[0] * width for _ in range(CELL)]
-    top = 1
     for k, ch in enumerate(text):
         bw, bh, bx, by, rows = bdf[ch]
         y0 = top + (ref - (by + bh))
@@ -241,6 +250,8 @@ def _ensure_custom_glyphs() -> None:
             hangul.CUSTOM_GLYPHS[pua] = g
     for ch, pua in PUA_DIR.items():
         hangul.CUSTOM_GLYPHS[pua] = _slice_single(_condensed_strip(ch, SPACE_PX))
+    for ch, pua in PUA_DIR2.items():
+        hangul.CUSTOM_GLYPHS[pua] = _slice_single(_condensed_strip(ch, JOIN_LEAD_PX))
     _registered = True
 
 
@@ -252,6 +263,47 @@ def space_tramp(at: int) -> bytes:
     b += struct.pack(">H", 0x4EF9) + struct.pack(">I", SPACE_RESUME)  # jmp $1EC72.l
     assert len(b) == SPACE_TRAMP_LEN, len(b)
     return bytes(b)
+
+
+def join_tramp(cs) -> bytes:
+    """방위 붙임 트램펄린 — 원래 4명령(동서 코드를 d6 에서 (a2)+ 두 바이트로 씀) 대신. 남북 방위가 이미 찍혔으면(d1 비트 0·1) d6 의 동·서를 짧은 앞 공백 변형으로 바꾼다."""
+    out = bytearray()
+    fix: list[tuple[int, str]] = []
+    labels: dict[str, int] = {}
+
+    def w(*ws: int) -> None:
+        for x in ws:
+            out.extend(struct.pack(">H", x))
+
+    def bs(op: int, lab: str) -> None:
+        fix.append((len(out), lab))
+        out.extend(bytes([op, 0]))
+
+    w(0x0801, 0)  # btst #0,d1
+    bs(0x66, "both")  # bne.s
+    w(0x0801, 1)  # btst #1,d1
+    bs(0x67, "orig")  # beq.s — 남북 없음: 하나뿐
+    labels["both"] = len(out)
+    for ch in ("동", "서"):
+        c = int.from_bytes(cs.encode_char(PUA_DIR[ch])[:2], "big")
+        a = int.from_bytes(cs.encode_char(PUA_DIR2[ch])[:2], "big")
+        nxt = f"n{ch}"
+        w(0x0C46, c)  # cmpi.w #c,d6
+        bs(0x66, nxt)
+        w(0x3C3C, a)  # move.w #a,d6
+        if ch != "서":  # 마지막 갈래의 `bra.s` 는 다음 명령으로 가는 변위 0 이라 워드 분기로 읽힌다(md-ed2 월드맵 사고 11-27) — 그냥 흘려 보낸다
+            bs(0x60, "orig")
+        labels[nxt] = len(out)
+    labels["orig"] = len(out)
+    w(0x3006, 0xE04E, 0x14C6, 0x14C0)  # move.w d6,d0 / lsr.w #8,d6 / move.b d6,(a2)+ / move.b d0,(a2)+
+    w(0x4EF9)
+    out.extend(struct.pack(">I", JOIN_RESUME))
+    for pos, lab in fix:
+        d = labels[lab] - (pos + 2)
+        assert 0 < d < 128, (lab, d)
+        out[pos + 1] = d
+    assert len(out) <= JOIN_TRAMP_LEN, len(out)
+    return bytes(out)
 
 
 def plan(cs, tramp_at: int) -> list[tuple[str, int, bytes]]:
@@ -272,6 +324,15 @@ def plan(cs, tramp_at: int) -> list[tuple[str, int, bytes]]:
         )
     )
     out.append(("field-hud-align", ALIGN_SITE, ALIGN_PATCH))
+    jt = tramp_at + SPACE_TRAMP_LEN
+    out.append(("field-hud-join-tramp", jt, join_tramp(cs)))
+    out.append(
+        (
+            "field-hud-join-site",
+            JOIN_SITE,
+            struct.pack(">H", 0x4EF9) + struct.pack(">I", jt) + b"\x4e\x71",
+        )
+    )
     return out
 
 
@@ -280,7 +341,7 @@ def chars() -> set[str]:
     실제로 굽는 건 합성 글리프(PUA)뿐이다 — `_ensure_custom_glyphs()`가 비트맵을 채워야
     `needs_glyph()`가 코드를 배정할 게 있다."""
     _ensure_custom_glyphs()
-    return {p for puas in PUA_SUFFIX.values() for p in puas} | set(PUA_DIR.values())
+    return {p for puas in PUA_SUFFIX.values() for p in puas} | set(PUA_DIR.values()) | set(PUA_DIR2.values())
 
 
 ORIG = {
@@ -292,6 +353,7 @@ ORIG = {
     0x1ECC8: b"\x93\x8c",  # 東
     0x1ED0C: b"\x95\x74\x8b\xdf",  # 付近
     0x1ED10: b"\x93\xfc\x8c\xfb",  # 入口
+    JOIN_SITE: b"\x30\x06\xe0\x4e\x14\xc6\x14\xc0",  # move.w d6,d0 / lsr.w #8,d6 / move.b d6,(a2)+ / move.b d0,(a2)+
     SPACE_SITE: b"\x24\x4b\x43\xf9\x00\x01\xed\x10",  # movea.l a3,a2 + lea.l $1ed10,a1
     ALIGN_SITE: b"\x55\x01\xe2\x09",  # subq.b #2,d1 + lsr.b #1,d1
 }

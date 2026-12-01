@@ -65,7 +65,7 @@ JOSA_RESERVE = 0x3E0  # 0x340→0x3E0(씬 라운드 2026-10-11): 한글 1,025자
 # 다음 줄로 보낸다(마스터 2026-09-30 번복, 전 기종 — 09-27 밤의 글자 단위 "최종 판정"을 다시 뒤집었다)
 WRAP_RESERVE = 0x180
 # 어절 줄넘김 앞에 필드 HUD 뒷말·방위 앞 공백 트램펄린(tools/field_hud.py, 18B)을 둔다(2026-09-27 밤)
-FIELD_HUD_RESERVE = 0x20
+FIELD_HUD_RESERVE = 0x40  # 공백 14B + 방위 붙임 트램펄린(11-28) 48B
 # 자막 자리 **앞**에 시스템 메시지 중 꼬리로 옮기는 스트림(도망 둘, sysmsg.RELOCATE)의 칸을 둔다 — 아카이브는 그 앞까지만
 SYSMSG_TAIL = sysmsg.TAIL_SIZE
 SYSMSG_TAIL_AT = (
@@ -491,19 +491,20 @@ _SND_RAW = bytes.fromhex("13fc001b00ff2024")  # move.b #$1b,$FF2024 (소리)
 # 디버그 창 라벨 — 원판 라벨 표(0x28674 단어 표 + 0x286A8 8B 칸 ×25)를 꼬리로 이사해 번호 1~10 칸을 우리 라벨로 쓴다
 # 줄 라벨 — 원판 표는 번호×10B 칸(글 8B+00 00)이라 전각 값(ＯＮ/ＯＦＦ)까지 붙인 16B 글은 **번호 두 칸**(20B)을 이어 쓴다(MD II 와 같은 방식, 11-27 실측: 글 읽기는 00 까지,
 # 타일 번호 단어는 번호 n·n+1 이 이어져(+8 타일) 두 칸이 한 라벨의 타일이 된다). 그래서 넓은 라벨은 짝 번호(1·2, 3·4, 5·6, 10·11, 12·13, 14·15, 18·19)만 쓴다 — 7~9 는 타일 번호가 어긋나 못 쓴다.
-DBG_VALUE_COL = 12  # 이름 칸(바이트) — 뒤에 값 6B 가 같은 자리에 선다(오른쪽 정렬)
+DBG_VALUE_COL = 15  # 이름 칸(바이트) — 뒤에 값 6B 가 같은 자리에 서서 ＯＦＦ 끝이 창 안쪽 오른쪽 끝에 붙는다(11-27 마스터 「OFF 를 오른쪽으로」). 글 21B 라 번호 세 칸(30B)을 이어 쓴다
 _VOFF = "ＯＦＦ"
 _VON = "ＯＮ　"
-DBG_WIDE = {  # 번호 → (이름, 값) — 끔 라벨 · 켬 라벨
-    1: ("전투없음", _VOFF),
-    3: ("전투없음", _VON),
-    5: ("벽통과", _VOFF),
-    10: ("벽통과", _VON),
-    12: ("고속이동", _VOFF),
-    14: ("고속이동", _VON),
+DBG_WIDE = {  # 번호(세 칸) → (이름, 값) — 끔 라벨 · 켬 라벨. 타일 번호 단어가 이어지는 번호 묶음(1~7 · 10~23)만 쓴다
+    1: ("고속이동", _VOFF),
+    6: ("고속이동", _VON),
+    10: ("벽통과", _VOFF),
+    13: ("벽통과", _VON),
+    16: ("전투없음", _VOFF),
+    19: ("전투없음", _VON),
 }
+DBG_TILE_BASE = {1: 0x32, 6: 0x32, 10: 0x7A, 13: 0x7A, 16: 0x92, 19: 0x92, 4: 0xAA, 22: 0xB4}  # 라벨 번호 → 타일 자리(세 칸 24 · 두 칸 16) — 켬·끔은 같은 자리
 DBG_LABELS: dict[int, str] = {}  # 8B 안 라벨(없음)
-DBG_WIDE_TEXT = {16: "레벨 ＵＰ", 18: "소지금 1만"}  # 글만 있는 넓은 라벨(10B)
+DBG_WIDE_TEXT = {4: "레벨 ＵＰ", 22: "소지금 1만"}  # 글만 있는 라벨(두 칸 = 타일 16개). 번호 7·8·9·24·25 는 실화면에서 비거나 앞 네 칸이 잘려(「소지금」→「금」, 11-27) 안 쓴다
 DBG_WIDTH = 0x90  # 창 폭(원판 0x50 — 시스템·전투설정 창과 같은 0x90) — 라벨 16B 가 들어가고 긴 값(ＯＦＦ)이 오른쪽 안쪽 끝에 붙게(11-27 마스터 「OFF 도 오른쪽에 붙게」)
 DBG_TBL_SRC = 0x28674  # 서술자 +0x30 이 가리키는 표(단어 26 = 0x34B) 바로 뒤에 8B+00 00 칸이 번호순으로 이어진다
 DBG_TBL_HEAD = 0x34
@@ -651,9 +652,9 @@ def _debug_label_stub() -> bytes:
         [
             bytes.fromhex("30290010"),  # move.w $10(a1),d0
             bytes.fromhex("4bf10010"),  # lea.l $10(a1,d0.w),a5
-            *sel(7, _MOVE, 12, 14, "a"),
-            *sel(0xA, _WALLF, 5, 10, "b"),
-            *sel(0xD, _ENC, 1, 3, "c"),
+            *sel(7, _MOVE, 1, 6, "a"),
+            *sel(0xA, _WALLF, 10, 13, "b"),
+            *sel(0xD, _ENC, 16, 19, "c"),
             bytes.fromhex("4e75"),  # rts
         ]
     )
@@ -664,7 +665,7 @@ def _debug_desc(orig: bytes, tbl_at: int) -> bytes:
     old = bytes.fromhex("10070d09070d0a070d0e070d0f070d12070d")
     i = bytes(d).find(old)
     assert i == 0x37, bytes(d).hex()
-    ids = [12, 5, 1, 16, 18]  # 번호 8·9 는 타일 번호가 7·6 과 겹쳐 못 쓴다(단어 표 0x62·0x60·0x5e)
+    ids = [1, 10, 16, 4, 22]  # 줄 0~4 의 라벨 번호(켜고 끄는 셋 · 레벨 UP · 소지금 1만)
     rows = b"".join(bytes([k, 7, 13]) for k in ids)
     n = len(ids)
     # 서술자 안에 목록이 18B 뿐이라 더 긴 목록은 뒤(0x49~)로 이어진다 — 길이를 늘려 돌려준다
@@ -686,18 +687,27 @@ def _debug_label_table(rom, cs) -> bytes:
     """라벨 표를 꼬리로 이사한다 — 서술자 +0x30 이 표(단어 26 = 타일 번호 · 바로 뒤 8B+00 00 칸)를 가리킨다. 칸 주소는 표 머리 + 0x34 + 번호×10 으로 굳어 있고
     단어는 번호 0~25 만 있어서, 우리 창은 번호 1~10 의 칸을 우리 라벨로 바꿔 쓴다(이 표는 우리 창만 쓴다 — 원판 창은 원판 표 그대로)."""
     src = bytes(rom.buf[DBG_TBL_SRC : DBG_TBL_SRC + DBG_TBL_HEAD + 25 * 10])
-    out = bytearray(src[:DBG_TBL_HEAD]) + bytearray(b"\x20" * 8 + b"\x00\x00") * 25
+    out = bytearray(src[:DBG_TBL_HEAD]) + bytearray(b"\x20" * 8 + b"\x00\x00") * 26
+    # 라벨 번호는 글 칸(표 안 10B 칸 — 글이 칸을 넘어 이어 쓴다)을 가리키는 손잡이일 뿐이고, 타일 자리(단어 표)는 우리가 따로 정한다: 켬·끔 라벨은 **같은 타일 자리**를
+    # 쓴다(토글하면 창을 통째로 다시 그린다 — 둘이 동시에 안 보인다). 실화면에서 앞 네 칸이 지워지거나(번호 24·25) 통째로 비던(번호 7) 원래 불규칙 자리는 안 쓰고,
+    # 실화면에서 되던 구간(0x32~0x49 · 0x7A~0xE9) 안에서만 고른다(11-27).
+    for h, base in DBG_TILE_BASE.items():
+        out[2 * h : 2 * h + 2] = base.to_bytes(2, "big")
     for k, text in DBG_LABELS.items():
         b = cs.encode(text)
         assert len(b) <= 8, (text, len(b))
         o = DBG_TBL_HEAD + 10 * k
         out[o : o + 10] = b + b"\x20" * (8 - len(b)) + b"\x00\x00"
     wide = {k: cs.encode(nm) + b"\x20" * (DBG_VALUE_COL - len(cs.encode(nm))) + cs.encode(v) for k, (nm, v) in DBG_WIDE.items()}
-    wide.update({k: cs.encode(t) for k, t in DBG_WIDE_TEXT.items()})
-    for k, b in wide.items():
-        assert len(b) <= 19, (k, len(b))
+    for k, b in wide.items():  # 세 칸 = 타일 24개 — 그 뒤 번호의 타일을 덮지 않게 24B 로 끊는다
+        assert len(b) <= 24, (k, len(b))
         o = DBG_TBL_HEAD + 10 * k
-        out[o : o + 20] = b + b"\x20" * (19 - len(b)) + b"\x00"
+        out[o : o + 30] = b + b"\x20" * (24 - len(b)) + b"\x00" * 6
+    for k, t in DBG_WIDE_TEXT.items():  # 두 칸 = 타일 16개
+        b = cs.encode(t)
+        assert len(b) <= 16, (k, len(b))
+        o = DBG_TBL_HEAD + 10 * k
+        out[o : o + 20] = b + b"\x20" * (16 - len(b)) + b"\x00" * 4
     return bytes(out)
 
 
@@ -905,6 +915,8 @@ def _title_stub() -> bytes:
         bytes.fromhex("14d8"),  # move.b (a0)+,(a2)+
         ("d", 0x51CB, "cp"),  # dbra d3,cp
         ("L", "go"),
+    ] + (
+    [
         # 🔴 띠 전용 한글 — 한글(코드 0x8A~0x9F 리드)만 코드 +0x5800 로 바꿔 **한 행 내린 띠 글리프**를 그린다(숫자는 그대로, 마스터 11-09 「숫자는 그대로 두고
         # 한글만 한 칸 내리면」). 버퍼(30B)를 훑으며 리드가 0x81 이상이면 뒤 바이트를 건너뛴다.
         bytes.fromhex("244f"),  # movea.l a7,a2
@@ -922,6 +934,10 @@ def _title_stub() -> bytes:
         ("b", 0x62, "lp"),  # bhi.s lp
         bytes.fromhex("062a0058fffe"),  # addi.b #$58,-2(a2)
         ("b", 0x60, "lp"),  # bra.s lp
+    ]
+    if hangul.LOW_ROWS
+    else []
+) + [
         ("L", "lx"),
         bytes.fromhex("264f"),  # movea.l a7,a3
         bytes.fromhex("4eb90002a654"),  # jsr $2A654.l
@@ -994,6 +1010,11 @@ class Rom:
             TAIL_HI - JOSA_RESERVE - WRAP_RESERVE - FIELD_HUD_RESERVE,
             TAIL_HI - JOSA_RESERVE - WRAP_RESERVE,
         ),
+        "field-hud-join-tramp": (
+            TAIL_HI - JOSA_RESERVE - WRAP_RESERVE - FIELD_HUD_RESERVE,
+            TAIL_HI - JOSA_RESERVE - WRAP_RESERVE,
+        ),
+        "field-hud-join-site": (field_hud.JOIN_SITE, field_hud.JOIN_SITE + field_hud.JOIN_SITE_LEN),
         "field-hud-space-site": (field_hud.SPACE_SITE, field_hud.SPACE_SITE + 6),
         "field-hud-align": (field_hud.ALIGN_SITE, field_hud.ALIGN_SITE + 4),
         **{f"field-hud-dir:{i}": (a, a + 2) for i, (a, _c, _w) in enumerate(field_hud.DIRECTIONS)},
