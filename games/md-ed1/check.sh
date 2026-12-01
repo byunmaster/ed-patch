@@ -13,133 +13,144 @@ T="$ROOT/games/md-ed1/tools"
 
 echo "== md-ed1 =="
 
+# 단계마다 걸린 시간(⏱)을 찍는다 — 실패하면 그 단계에서 멈춘다(set -e)
+step() {
+  _t0=$(date +%s)
+  "$PY" "$@" || { _rc=$?; echo "  ⏱ $(( $(date +%s) - _t0 ))s (실패 rc=$_rc: $1)"; return $_rc; }
+  echo "  ⏱ $(( $(date +%s) - _t0 ))s  $(basename "$1")"
+}
+
 # 1. 원본 지문 + 헤더 체크섬 + 꼬리 빈 공간 — 소장본이 바뀌면 여기서 죽는다
-"$PY" "$T/common.py"
+step "$T/common.py"
 
 # 2. 아카이브 — 대본 225블록 663,896B · 전투 110블록. 색인·디코더가 흔들리면 운다
-"$PY" "$T/archives.py" --check
+step "$T/archives.py" --check
 
 # 3. 글꼴 — 리소스 6 · 14×14 두 면 · SJIS 1,459자
-"$PY" "$T/font.py" --check
+step "$T/font.py" --check
 
 # 3b. 한글 코드 배정 — 커밋본과 대조(세이브 호환: 이미 있던 글자는 코드가 안 밀린다)
-"$PY" "$T/hangul.py" --check
+step "$T/hangul.py" --check
 
 # 4. 씬 모듈 — 스트림 3,471(0x16 리더 분기 착지 · 표 항목 절대 오프셋 · 흐름 이음 · 연속 스트림 10곳 포함)(0A 도 끝) · 화자 태그 1,436/1,437 도달(나머지 1 은 참조 없는 죽은 문안) · 225블록 항등 재조립이 다시 파싱해 같다
-"$PY" "$T/scene.py" --check
+step "$T/scene.py" --check
 
 # 5. 시스템 메시지 — 참조 스트림 + 워드 표 0x73bc + 고정 스트림 + 묶음 안 참조 = 163 · 묶음 66
-"$PY" "$T/sysmsg.py" --check
+step "$T/sysmsg.py" --check
 
 # 6. 오프닝 자막 · 엔딩 문안 — 워드 스크립트 표 10 · 고유 스트림 39, 영역 안에 있는지
-"$PY" "$T/captions.py" --check
+step "$T/captions.py" --check
 
 # 6b. 전투 아카이브 — 이름 269(기본 100) · 고유 스트림 281(lea 180 + 플래그 11 + 자료 A 슬롯 90)
-"$PY" "$T/battle.py" --check
+step "$T/battle.py" --check
 
 # 6b2. 조사 훅 — 빈 제어코드(EB·EC)가 그대로인지, 손인코딩이 디코드되는지
-"$PY" "$T/josa.py"
+step "$T/josa.py"
 
 # 6b2-2. 로그 줄넘김 가드 — 렌더러의 반각 줄바꿈 호출이 원본 그대로인가(글자 단위 + 고아 부호·첫 칸 공백만 막음, 2026-09-27 밤)
-"$PY" "$T/wordwrap.py" --check
+step "$T/wordwrap.py" --check
 
 # 6b2-2b. 반각 부호 줄 끝 허용 — 렌더러 `$A9BE` 후킹 자리가 원본 그대로인가(엔딩 0004 의 끝 「.」 1px 꺾임, 마스터 10-08)
-"$PY" "$T/punctwrap.py" --check
+step "$T/punctwrap.py" --check
 
 # 6b2-3. 필드 HUD 뒷말·방위 — 문안을 안 거치는 여덟 자리가 원본 그대로인가(마스터 지적 2026-09-27,
 #        「엘아스타 암」·「엘아스타 할」 — 부근·입구·동서남북이 코드에 SJIS 로 직접 박혀 있다)
-"$PY" "$T/field_hud.py" --check
+step "$T/field_hud.py" --check
 
 # 6b2-4. 필드 입장 배너 지명 표 — 대본 블록 91, scene.py 문안 스트림 밖이라 collect_chars() 가
 #        안 보던 자리(마스터 지시 2026-09-27 밤 — 빈 배너, devlog 참조). 앵커가 원본과 같은지만 본다
 #        (내용 검산은 build.py 가 표 전체를 다시 써 보며 한다)
-"$PY" "$T/field_names.py" --check
+step "$T/field_names.py" --check
 
 # 6b2-4b. 구조 대조 — 원본과 **구운 롬** 의 모든 대본 블록에서 글자를 빼고 제어 코드 열·참조 착지·끝 코드 이어 읽기·채움만 맞댄다
 #         (ss-ed3 10-21: 대사 끝 채움 FF FF 가 다음 블록 호출을 막아 연속 재생에서만 대사가 빠졌다 — 마스터 10-22).
 #         + 재배치 장부(`relocations.tsv`)가 빌드와 같은지(장부에 없는 재배치가 빌드에 있으면 실패). 빌드가 없으면 「안 쟀다」
-"$PY" "$T/check_structure.py"
+step "$T/check_structure.py"
 
 # 6b2-4c. 값 이음 공백 — 머리(06) + 참조 없는 꼬리를 `{n}` 으로 이은 줄(어댑터 names_corpus)의 값 앞뒤 공백이 정본과 같은가
 #         (정본 검사는 공백을 느슨하게 재서 「민첩성이 1내려갔다」를 못 잡는다 — 10-22). 정본 검사는 이은 줄도 재므로 분모가 늘었다
-"$PY" "$T/check_value_gap.py"
+step "$T/check_value_gap.py"
 
 # 6b2-4d. 원판 대비 바뀐 바이트 전수 감사 — 본체: 원판과 다른 바이트 ⊆ 빌드가 쓴 구간(`work/derived/write_log.json`) · 대본 모듈: 스트림 밖 변경이
 #         재배치가 다시 잰 자리(뿌리 lea·표·goto/call)나 알려진 문자 표(블록 91·92·93·141·161)뿐인가. 「패턴을 찾아 통째로 바꾸는」 재배치가
 #         우연히 같은 바이트의 데이터까지 고치는 부류(SFC II 장 전환 프리징, 11-07)를 막는다. 빌드·쓰기 기록이 없으면 「안 쟀다」
-"$PY" "$T/check_diff_audit.py"
+step "$T/check_diff_audit.py"
 
 # 6b2-5. 숨은 텍스트 — scene.py/battle.py 스트림 범위 밖 SJIS 런, **보고 전용**(실패 아님).
 #        **구운 빌드 롬**을 잰다(원본은 블록 짝·분모용 — 원본을 재면 번역한 뒤에도 6런이 늘 남았다, 10-12). 빌드가 없으면 원본으로
 #        떨어져 그렇게 알린다. 한글 코드(SJIS 꼴 런)는 일본어에서 뺀다
-"$PY" "$T/check_hidden_text.py"
+# (게이트 밖으로 뺌 11-27 — 보고 전용·실패 없음·3초. 필요할 때 손으로: python3 tools/check_hidden_text.py)
 
 # 6b2-6. 롬 전체 잔존 일본어 — 구운 롬(본체 + 압축 블록)에 원문 가나·한자 12자↑ 런이 알려진 자리 밖에 남으면 **실패**(마스터 10-18).
 #        분모(스트림 범위)에서 빠진 문안을 바이트로 직접 잡는다. 알려진 6런 = 그래픽 잡음 4 + 글꼴 코드표 2(근거는 파일 안).
-"$PY" "$T/check_residual_jp.py"
+step "$T/check_residual_jp.py"
 
 # 6b2-7. 원판 문안 사본 — 색인이 안 가리키는 원판 압축 블록(대본 아카이브 뒤쪽 잔재)·롬 본체 비압축 사본이 일본어를 든 채 남으면 **실패**(마스터 11-17 전 게임 점검, PCE I 맵 레코드 사본 사고).
-"$PY" "$T/check_orphan_copies.py"
+step "$T/check_orphan_copies.py"
 
 # 6b3. 조사 일치 — 훅의 짝(<02><eb>·<0e><ec>) · 손으로 쓴 조사 · 남은 병기(P2 게이트)
-"$PY" "$T/check_josa.py" --check
+step "$T/check_josa.py" --check
 
 # 6b3-2. 조사 일치(정적) — 이름 바로 뒤에 손으로 쓴 조사가 받침과 맞는가(기반 F8)
-"$PY" "$T/check_josa_agreement.py" --check
+step "$T/check_josa_agreement.py" --check
 
 # 6b3-3. 이름창 ≠ 본문 메아리(기반 F4)
-"$PY" "$T/check_name_echo.py" --check
+step "$T/check_name_echo.py" --check
 
 # 6b3-4. 줄·쪽 나눔 지표 래칫(규칙 2-16, 10-26) — 대사 전량을 조판 결과로 세어 기준선(linebreak_baseline.json)보다 늘면 실패
-"$PY" "$T/check_linebreak.py"
+# (조판 묶음 7b 로 옮김: check_linebreak.py)
 
 # 6b3-4b. 조판 축 전수 — **굽는 토큰**(빌드가 만든 씬·전투 스트림)을 줄·쪽으로 풀어 첫칸 공백 2-5 · 고아 부호 2-3 · 빈 줄 2-4 · 부호 뒤 공백 2-1 ·
 #         낱말 속 접힘 2-6 · 넘침 · 여러 창 균등 분배(끝 창 한 어절 · 쪽 끝 고아 · 창 치우침, 2-16 ③) · 색 범위가 낱말과 어긋남(4-6)을 센다.
 #         래칫이 아니라 **0 이어야** 통과(원판에도 있는 꼴은 원판 수만큼만 빼 준다). 양성 대조는 tests/test_typeset_axes.py (마스터 10-31)
-"$PY" "$T/check_typeset_axes.py"
+# (조판 묶음 7b 로 옮김: check_typeset_axes.py)
 
 # 6b3-4c. 글자색 코드 대조(마스터 11-11) — 굽는 씬 스트림의 색 켜기(0x18~0x1F·ee·ef)·되돌리기(04)가 원판과 같은 순서·수인가 · 켠 색이 안 닫혀
 #         다음 창으로 번지지 않나(쪽 지움·메시지 끝은 색을 안 되돌린다 — pce-ed1 결함 19개와 같은 부류). 0 이어야 통과. 양성 대조 tests/test_color_codes.py
-"$PY" "$T/check_color_codes.py"
+# (조판 묶음 7b 로 옮김: check_color_codes.py)
 
 # 6b4. 문안 품질 — 원문 잔존 · 부호 규칙 · PS1/용어집 표기 일치
 #      ⚠ 문서엔 「게이트에 있다」고 적혀 있었는데 **실제로는 안 불렸다**(2026-09-06 점검에서 잡힘).
-"$PY" "$T/check_text.py"
+step "$T/check_text.py"
 
 # 6b4-2. 조립형 메시지 조판 — 가장 긴 이름·도구·주문·숫자를 끼워 메시지 창 210px 로 돌린다(고아 부호·빈 줄·
 #        줄 첫칸 공백·저절로 줄넘김·조사 병기). 2026-09-27 「…에게 레스1을 외웠다 / .」 고아 온점이 계기
-"$PY" "$T/check_layout.py"
+# (조판 묶음 7b 로 옮김: check_layout.py)
 
 # 6b4-2b. 변수 줄 조판 — 런타임 변수(이름·아이템·주문·수치)에 **가장 긴 값**을 넣고 엔진 모형으로 접어 낱말 한가운데 갈림 ·
 #         한 음절 꼬리 · 접혀서 창 줄 수 초과 · 변수 앞 띄어쓰기 소실을 센다(씬·시스템·전투). 11-16 PS1 I·II/새턴 III 같은 꼴 점검
-"$PY" "$T/check_var_wrap.py"
+# (조판 묶음 7b 로 옮김: check_var_wrap.py)
 
 # 6b4-3. 자기 표 0 — 게임 폴더에 JP→KR 표(고유명사·라벨·호칭·지명·아이템·몬스터)가 남으면 실패(마스터 10-08 「자기사전 금지」).
 #        정본·사전에 올릴 후보 대기(`dict_names.PENDING`)는 건수만 알린다.
-"$PY" "$T/check_own_tables.py"
+step "$T/check_own_tables.py"
 
 # 6b4-3b. 마스터 판정 문안 — 정한 문안이 검수·재조판에 되돌려지지 않게(ss-ed3 10-29 「로그 씨」·「폐하」 되돌림, 10-30 전수 대조). 판정을 받으면 master_rulings.json 에 한 줄.
-"$PY" "$ROOT/scripts/check/master_rulings.py" --game md-ed1
+step "$ROOT/scripts/check/master_rulings.py" --game md-ed1
 
 # 6b4-3c. 말투 경보(마스터 11-13 밤샘) — 반말 문장에 듣는 이 높임 「-시-」 가 섞인 꼴 · 원문 대비 한글 길이 급감. 기준선(register_baseline.json)보다
 #         늘면 실패한다. 양성 대조 tests/test_register.py
-"$PY" "$T/check_register.py" --check
+step "$T/check_register.py" --check
 
 # 6b4-4. PS1 덧붙임 — 원문에 없는 이웃 문장이 PS1 재사용으로 딸려 오지 않았나(크레아 왕비 「워프2 주문을 외웠다」·병사
 #        「썩 저리 물러가라」·여관 「그럼 편히 쉬십시오」, style 검수 2026-10-20). 원문은 원판 롬에서 런타임으로 읽는다.
-"$PY" "$T/check_ps1_extra.py" --check
+step "$T/check_ps1_extra.py" --check
 
 # 6b5. 토큰 경계 — 분기 인자를 글자로 먹지 않았나(pc98-ed1 이 물린 부류, 2026-09-07)
-"$PY" "$T/check_refs.py" --check
+step "$T/check_refs.py" --check
 
 # 6b6. 코드가 읽는 원판 바이트 — 문자열 칸을 다시 쓰며 안쪽의 표 워드(0x325BE 연승 숫자 기준 등)를 덮지 않았나(PCE II 부류, 11-07)
-"$PY" "$T/check_code_reads.py"
+step "$T/check_code_reads.py"
 
 # 6c. 코드 영역에 남은 일본어 — 참조로 못 찾는 자리(워드 표·꼬리말)가 늘면 운다
-"$PY" "$T/jp_left.py" --check
+step "$T/jp_left.py" --check
+
+# 7b. 조판 묶음 — linebreak · typeset_axes · color_codes · layout · var_wrap · build.py --check 를 **한 프로세스**에서(같은 말뭉치를 여섯 번
+#     다시 조판·다시 읽던 중복 제거, 마스터 11-27). 단계마다 ⏱ 가 찍힌다. 결과는 따로 돌릴 때와 같다(출력 대조 · 양성 대조 11-27)
+step "$T/check_typeset_group.py"
 
 # 7. 정본 게이트 — 빌드 없이 미수록 글자 · 조판 · 참조 · 표 폭 · 묶음 폭 · 자막 영역/12비트 오프셋
-"$PY" "$T/build.py" --check
+# (build.py --check 는 아래 7b 조판 묶음에서 돈다 — 같은 프로세스)
 
 # 8. 조판 지문 — 게이트다(10-29 부터 바뀌면 rc 1; shared/text/krwrap 이 대사 조판을 조용히 흔들면 여기서 운다).
 #    안 바꿨는데 뜨면 `shared/` 를 의심한다.
