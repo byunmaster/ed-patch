@@ -260,6 +260,16 @@ def patch_blocks(data, stem, table):
         if banner.is_place_banner(kr):
             kr = banner.normalize(kr)
             enc = {**table, **H.load_low()}
+        #   🔴 지명 배너 가운데 맞춤 — 엔진이 글자 시작을 **문자열 바이트 길이로** 가운데로 잡는다(`ff 87` 처리기 `0x060158bc`; 바이트당 6px).
+        #     길이 보존 채움이 뒤쪽에만 쌓이면 잉크가 왼쪽으로 쏠린다 → 채움(반각 공백 1B)을 앞·뒤로 반씩 나눈다(쏠림 ≤ 3px, 마스터 11-27).
+        if enc is not table:
+            r0 = H.encode_kr(kr, {**enc, **H.load_liga()}, kagi=True)
+            if len(r0) <= budget:
+                pad = budget - len(r0)
+                front = pad // 2
+                out[blk["off"] : blk["off"] + budget] = b" " * front + r0 + b" " * (pad - front)
+                done += 1
+                continue
         #   ① 줄 폭을 17 칸으로 **묶고** 공백으로 채워 본다(원문 폭까지 열던 옛 길은 마지막 수단).
         fitted, why = fit(kr, budget, T.overflows(jp), jp, cap=True)
         fill = 0
