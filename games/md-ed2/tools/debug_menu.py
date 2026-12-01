@@ -180,6 +180,7 @@ def allowed() -> dict[str, tuple[int, int]]:
         "dbgmenu-cam": (CAM_SITE, CAM_SITE + 8),
         "dbgmenu-edge": (EDGE_SITE, EDGE_SITE + 8),
         "dbgmenu-pat": (PAT_SITE, PAT_SITE + 10),
+        "dbgmenu-battle": (BATTLE_START, BATTLE_START + 6),
     }
 
 
@@ -627,6 +628,44 @@ def _handler(lay: dict) -> tuple[bytes, dict]:
     a.e("4ef9" + f"{SPEED_ORIG:08x}")
     a.lab("sout2")
     a.e("4ef9" + f"{SPEED_OUT:08x}")
+    # 전투 진입 무시 스텁(0x6734 머리 대신) — 디버그 레벨 켜짐 + 전투없음 켜짐이면 d7 = 0xFF(몬스터 접촉 — 월드맵·동굴·던전 몬스터가 스크립트(복귀 0x674)로 와도 같다)인 전투만 안 건다. 보스·스토리는 d7 이 조우 번호라 그대로 통과.
+    # 접촉 경로 `0x10C8` 은 부르기 **전에** `$FF1852 |= 0x40` 을 세워 두므로(복귀 0x10E0) 그 비트를 지운다(MD I 와 같은 구멍 — 11-29 emucap).
+    if len(a.out) & 1:
+        a.e("00")
+    a.lab("btlstub")
+    # (LEVEL 은 보지 않는다 — LEVEL=0x62 는 「벽통과」 토글이라 전투없음만 켠 때도 듣게 한다. 11-29 emucap: 벽통과 끔 + 전투없음 켬인데 전투가 걸렸다)
+    a.e("4a39" + f"{IGN:08x}")  # tst.b IGN
+    a.bs("67", "bn")
+    # 몬스터 접촉 전투만 막는다 — 접촉한 물체(a1 = 객체 풀 `$FF1CBC~`)의 종류가 몬스터(0x38~0x3b · 0x3d · 0x3f)이거나 d7 = 0xFF(월드맵 슬라임·접촉 길).
+    # 보스·스토리는 종류 0x3c(고드윈 II) · 0x3e(말 거는 사람) · d7 = 조우 번호(고드윈 II = 0)로 통과. 던전 몬스터(맵 0x19 따위)는 d7 = 조우 번호(0x13)라 d7 만으로는 못 가른다 — 종류로 가른다(11-29 emucap·헤드리스, 복귀 0x674).
+    a.e("0c0700ff")  # cmpi.b #$ff,d7
+    a.bs("67", "bok")
+    a.e("b3fc00ff1cbc")  # cmpa.l #$FF1CBC,a1
+    a.bs("65", "bn")
+    a.e("b3fc00ff1ebc")  # cmpa.l #$FF1EBC,a1
+    a.bs("64", "bn")
+    a.e("0c2900380001")  # cmpi.b #$38,1(a1)
+    a.bs("67", "bok")
+    a.e("0c2900390001")
+    a.bs("67", "bok")
+    a.e("0c29003a0001")
+    a.bs("67", "bok")
+    a.e("0c29003b0001")
+    a.bs("67", "bok")
+    a.e("0c29003d0001")
+    a.bs("67", "bok")
+    a.e("0c29003f0001")
+    a.bs("66", "bn")
+    a.lab("bok")
+    a.e("0c97" + f"{0x10E0:08x}")  # cmpi.l #$10E0,(a7)
+    a.bs("66", "bi2")
+    a.e("0279ffbf00ff1852")  # andi.w #$FFBF,$FF1852.l
+    a.lab("bi2")
+    a.e("023c00fe")  # andi.b #$fe,ccr
+    a.e("4e75")
+    a.lab("bn")
+    a.e(BATTLE_HEAD.hex())  # move.l a1,$FF3474.l
+    a.e("4ef9" + f"{BATTLE_START + 6:08x}")
     # 카메라 추적 스텁 — 고속이 켜졌으면 d4 = |목표−현재|(x) · d5 = |목표−현재|(y)(호출한 쪽이 d0·d1 = 목표, d2·d3 = 현재로 둔다), 아니면 원 명령
     if len(a.out) & 1:
         a.e("00")
@@ -873,5 +912,6 @@ def apply(rom, cs) -> int:
     rom.write(
         "dbgmenu-edge", EDGE_SITE, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["edgestub"]) + b"\x4e\x71"
     )
+    rom.write("dbgmenu-battle", BATTLE_START, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["btlstub"]))
     rom.write("dbgmenu-wall", WALL_BNE, bytes.fromhex("6000"))  # bne.w → bra.w
     return 9
