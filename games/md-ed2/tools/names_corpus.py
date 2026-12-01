@@ -5,6 +5,7 @@
 """
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -192,13 +193,65 @@ def _names_pairs(rom: bytes):
             yield f"names:{cat}[{idx}]", jp, (halfspace.plain(ent.get("ours") or "") or None), SLOT
 
 
-def pairs():
+def _build_pairs():
     rom = common.rom()
-    yield from _script_pairs(rom)
-    yield from _joined_script_pairs(rom)
-    yield from _sysmsg_pairs(rom)
-    yield from _battle_pairs(rom)
-    yield from _names_pairs(rom)
+    out = []
+    for gen in (_script_pairs, _joined_script_pairs, _sysmsg_pairs, _battle_pairs, _names_pairs):
+        out.extend(gen(rom))
+    return out
+
+
+def _fingerprint():
+    """말뭉치 입력 지문 — 게임 폴더(work/ 제외: 도구 코드·script·textmap·기준선·정본 사본) + shared/ 전부 + 원본 롬 + ED_* 환경변수 + 파이썬 판.
+    하나라도 바뀌면 캐시가 안 맞는다(조용히 낡은 말뭉치를 읽지 않게)."""
+    import hashlib
+    import os
+
+    h = hashlib.sha1()
+    h.update(sys.version.encode())
+    for k in sorted(k for k in os.environ if k.startswith("ED_")):
+        h.update(f"{k}={os.environ[k]}\0".encode())
+    for root in (common.GAME_DIR, common.ROOT / "shared"):
+        for p in sorted(root.rglob("*")):
+            if "__pycache__" in p.parts or not p.is_file():
+                continue
+            if root == common.GAME_DIR and p.relative_to(root).parts[0] == "work":
+                continue
+            h.update(str(p.relative_to(common.ROOT)).encode() + b"\0")
+            h.update(p.read_bytes())
+    h.update(common.ORIG_ZIP.read_bytes())
+    return h.hexdigest()
+
+
+_MEMO = None
+
+
+def pairs():
+    """같은 프로세스는 한 번만 만들고, 다른 프로세스(게이트의 공용 검사 여럿)는 입력 지문이 같을 때만 디스크 메모를 쓴다.
+    메모: work/cache/names_pairs.pkl (지문 + 말뭉치). 지문이 다르거나 읽기 실패면 새로 만들고 다시 쓴다."""
+    global _MEMO
+    if _MEMO is None:
+        import pickle
+
+        cache = common.WORK / "cache" / "names_pairs.pkl"
+        fp = _fingerprint()
+        try:
+            fp0, data = pickle.loads(cache.read_bytes())
+            if fp0 != fp:
+                data = None
+        except Exception:
+            data = None
+        if data is None:
+            data = _build_pairs()
+            try:
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                tmp = cache.with_suffix(f".tmp{os.getpid()}")
+                tmp.write_bytes(pickle.dumps((fp, data)))
+                tmp.replace(cache)
+            except OSError:
+                pass
+        _MEMO = data
+    return iter(_MEMO)
 
 
 if __name__ == "__main__":
