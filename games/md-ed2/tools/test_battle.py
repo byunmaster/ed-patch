@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common
 
-SRC = common.WORK / "build" / "debug" / "ed2-kr (DEBUG).bin"
+SRC = common.WORK / "build" / "md-ed2" / "ed2-kr.bin"  # 제품 롬(옛 debug 칸은 11-27 에 걷었다)
 OUT = common.WORK / "build" / "test-battle" / "ed2-kr (TESTBATTLE).bin"
 ENTRY = 0xB738
 RETURN_TO = 0xB742
@@ -225,6 +225,7 @@ def main() -> None:
     if common.BUILD_TAG != "test-battle":
         raise SystemExit(f"꼬리표 test-battle 에서만 굽는다(지금 {common.BUILD_TAG!r})")
     rom = bytearray(SRC.read_bytes())
+    rom[0x188A6:0x188AE] = bytes.fromhex("0c39006200ff01b2")  # 제품의 고속 이동 스텁(디버그 메뉴)을 원판 명령으로 되돌린다 — 이 시험 후크가 0x188A2 를 쓴다
     if rom[HOOK_AT : HOOK_AT + HOOK_ROOM] != bytes(HOOK_ROOM):
         raise SystemExit(f"{HOOK_AT:#x} 의 {HOOK_ROOM}B 가 0 이 아니다 — 후크 자리를 다시 찾는다")
     old = bytes(rom[ENTRY : ENTRY + 6])
