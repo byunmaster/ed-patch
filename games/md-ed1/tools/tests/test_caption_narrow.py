@@ -25,7 +25,8 @@ class FontTags(unittest.TestCase):
 class DigitWiden(unittest.TestCase):
     def test_digit_runs_get_wider_pitch_only(self):
         out = captions.widen_digits("<fe0e>왕자는 6살. 16살<fd80>")
-        self.assertEqual(out, "<fe0e>왕자는 <fd00><fe12>6<fe0e><fd05>살. <fd00><fe12>16<fe0e><fd05>살<fd80>")
+        w = f"<fe{0x0E + 2 * captions.DIGIT_EXTRA:02x}>"  # 덩이 피치 = 현재 피치 + 2×DIGIT_EXTRA(11-27 값 0)
+        self.assertEqual(out, f"<fe0e>왕자는 <fd00>{w}6<fe0e><fd05>살. <fd00>{w}16<fe0e><fd05>살<fd80>")
 
     def test_tag_digits_untouched(self):
         self.assertEqual(captions.widen_digits("<fd85><fe0e>안녕"), "<fd85><fe0e>안녕")
