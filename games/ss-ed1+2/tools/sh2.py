@@ -240,7 +240,7 @@ class Asm:
                     self.out[at + 1] = d & 0xFF
                 else:
                     assert -2048 <= d <= 2047, f"bra 범위 밖: {lab} (d={d})"
-                    w = 0xA000 | (d & 0xFFF)
+                    w = (0xB000 if kind == "bsr" else 0xA000) | (d & 0xFFF)
                     self.out[at] = w >> 8
                     self.out[at + 1] = w & 0xFF
         return bytes(self.out), body

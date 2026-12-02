@@ -509,6 +509,8 @@ def banner_extra(rs, plan):
 #   같은 꼴)이고 이름이 길이로 가운데 놓이지만 글자 잉크가 오른쪽으로 1px 치우쳐(실화면 호출 측정 — 긴꼴 30곳 좌 = 우+1·3곳 좌 = 우) **왼쪽이 오른쪽보다 1px 크다**.
 #   시작 x 를 ED1 과 같게 2px 앞당긴다(63→61): 좌 14·우 17 꼴, 왼 ≤ 오 · 차 3px(`tools/ss_banner_call.py` 로 재 본다).
 ED2_BANNER_XBASE_OFF = 0x30DE3  # `/ED2.BIN` 파일 오프셋 — `mov #63,r4`(RAM 0x06058DE2)의 즉치 바이트
+# 🔴 **ED2 배너 시작 y**(마스터 12-02 「ed2 입장배너 세로로 중앙정렬 안된듯, 1~2px 아래로」) — ED1 `BANNER_YBASE_OFF` 의 짝(같은 함수 꼴, x 바로 앞 `mov #61,r5`). 마스터 캡처 실측: 잉크 위 2.2px · 아래 5.5px(박스 안쪽 19.5px, 글 12px) → 61→62(+1px)로 ED1 이 고른 위3·아래4 와 같은 꼴.
+ED2_BANNER_YBASE_OFF = 0x30DDF  # `/ED2.BIN` 파일 오프셋 — `mov #61,r5`(RAM 0x06058DDE)의 즉치 바이트
 
 
 def patch_banner_field(f, files):
@@ -521,6 +523,15 @@ def patch_banner_field(f, files):
         bytes([ED2_BANNER_X_NEW]),
         expect=bytes([63]),
         label=f"ED2.BIN 입장배너 시작x(63→{ED2_BANNER_X_NEW}px)",
+    )
+    common.write_at(
+        f,
+        lba2,
+        size2,
+        ED2_BANNER_YBASE_OFF,
+        bytes([62]),
+        expect=bytes([61]),
+        label="ED2.BIN 입장배너 시작y(61→62px)",
     )
     lba, size = files["/ED.BIN"]
     # 🔴 HUD 지명 상자(`0x0607968C`)의 왼쪽 패딩 `add #16,r1`(RAM 0x060796A0) → 17. 왼쪽 반각 칸 수 = (폭 − 길이)/2 를 0 쪽으로 버리는데, 접미 앞 반각 공백(마스터 11-09)으로

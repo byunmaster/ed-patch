@@ -234,9 +234,9 @@ step "쉼표" "$T/check_comma.py"
 step "가운데 맞춤" "$T/check_center.py"
 echo "  ── 동적 조사 훅 (SH-2 디스어셈블 검산 + 참조 되읽기)"
 step "조사 훅" "$T/patch_josa_hook.py" --apply
-# 🔴 QA 전용 디버그 빌드 — `ED_DEBUG_QA=1 ED_BUILD_TAG=qa-debug` 일 때만 돈다(아니면 스스로 건너뜀 · 제품 롬 불변).
-echo "  ── QA 디버그 (조건부 — 제품 빌드는 건너뜀)"
-step "QA 디버그" "$T/patch_debug_qa.py" --apply
+# 🔴 디버그 = 기타 메뉴 「디버그」 창만(마스터 11-28 「메뉴에 들어가면 키조합은 빼도 돼」 — 키 조합 래퍼는 안 굽는다. patch_debug_qa.py 는 주소·토글표 라이브러리로만 남는다).
+echo "  ── 디버그 창 (제품 이미지에 굽는다)"
+step "디버그 메뉴(기타 > 디버그)" "$T/patch_debug_menu.py" --apply
 
 # 조판 지문 — ⚠ **게이트가 아니라 보고다**(문안을 바꾸면 당연히 바뀐다).
 # 새턴이 `shared/` 에 닿는 면은 셋이다 — `glossary`(이름) · `text.line_key`(저본 열쇠) ·
