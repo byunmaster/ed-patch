@@ -180,14 +180,23 @@ def _sys_slots(path):
     """`patch_ui` 가 시스템 메시지로 쓰는 자리 — 씬은 거기에 안 넣는다(두 주인 금지)."""
     global _SYS
     if _SYS is None:
-        import patch_ui
+        import memo
 
-        _f, mm = common.open_image()
-        _SYS = {}
-        for r in patch_ui.sys_rows(mm):
-            _SYS.setdefault(r[0], set()).add(r[3])
-        mm.close()
-        _f.close()
+        # 원본 이미지로 만든 표 — 프로세스마다 9초라 디스크 메모에 둔다(마스터 11-27 조판공유). 지문에 도구 코드·정본이 든다.
+        st = os.stat(common.ORIG_BIN)
+        m = memo.Memo("sys_slots")
+        mk = memo.key_of("sys_slots", st.st_size, st.st_mtime_ns)
+        _SYS = m.get(mk)
+        if _SYS is None:
+            import patch_ui
+
+            _f, mm = common.open_image()
+            _SYS = {}
+            for r in patch_ui.sys_rows(mm):
+                _SYS.setdefault(r[0], set()).add(r[3])
+            mm.close()
+            _f.close()
+            m.put(mk, _SYS)
     return frozenset(_SYS.get(path, ()))
 
 
@@ -614,7 +623,32 @@ def _lead_adverb_comma(text):
     return _LEAD_ADVERB.sub(r"\1", text)
 
 
+_CANON_CACHE = None
+
+
 def load_canon(quiet=False):
+    """프로세스 안에서 한 번만 만든다(132번 부르던 곳이 있다 — 마스터 11-27 조판공유). 호출자가 고쳐도 안 번지게 사본을 준다."""
+    global _CANON_CACHE
+    # 입력이 바뀌면(시험이 경로·임시 표를 바꾼다) 다시 만든다 — 키에 경로·수정 시각·임시 표를 넣는다.
+    k = (
+        LINE_DICT,
+        SCN_CANON,
+        os.path.getmtime(LINE_DICT) if os.path.exists(LINE_DICT) else None,
+        os.path.getmtime(SCN_CANON) if os.path.exists(SCN_CANON) else None,
+        repr(sorted(SHOP_1018.items())),
+        repr(sorted(JAGRI_MINE_1109.items())),
+    )
+    if _CANON_CACHE is None or _CANON_CACHE[0] != k:
+        info = {}
+        _CANON_CACHE = (k, _load_canon_uncached(quiet=True, info=info), info)
+    got = dict(_CANON_CACHE[1])
+    if not quiet:
+        i = _CANON_CACHE[2]
+        print(f"  저본 {len(got):,}원문 — {i['where']} + 정본 이름 {i['add']:,} + 새턴 전용 {i['ours']:,}")
+    return got
+
+
+def _load_canon_uncached(quiet=False, info=None):
     """`{JP 원문: 우리 문안}` — 사전을 **원문 그대로** 못 들고 있으므로 키로 붙인다.
 
     ⚠ 사전은 다른 게임 트리(`games/ps1-ed1+2/line_dict.json`)에 있다. 이 트리에 있으면
@@ -664,6 +698,8 @@ def load_canon(quiet=False):
     ours = load_ours()
     got.update(ours)
     got = {k: comma_rule(shop_verb_rule(silence_dots(v, k))) for k, v in got.items()}
+    if info is not None:
+        info.update(where=where, add=len(add), ours=len(ours))
     if not quiet:
         print(
             f"  저본 {len(got):,}원문 — {where} + 정본 이름 {len(add):,} + 새턴 전용 {len(ours):,}"

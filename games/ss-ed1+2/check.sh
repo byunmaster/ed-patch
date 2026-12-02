@@ -47,15 +47,20 @@ invalidate() {
 #    **직전 실행의 결과만** 뜻한다」가 선다.
 [ -n "$BUILD" ] && rm -f "$BUILD"/*.failed
 
+# ⏱ 단계별 시간(마스터 11-27 「조판공유」 — 다음 점검용): 끝에 총 시간과 느린 다섯을 찍는다. 임시 파일은 끝에 지운다.
+TIMES=$(mktemp 2>/dev/null) || TIMES=""
+GATE_T0=$(date +%s)
 step() {   # step <설명> <스크립트> [인자…]
   d=$1
   shift
+  t0=$(date +%s)
   out=$("$PY" "$@" 2>&1) || {
     echo "  ❌ $d — $PY $*"
     echo "$out" | tail -12 | sed 's/^/     /'
     invalidate
     exit 1
   }
+  [ -n "$TIMES" ] && echo "$(( $(date +%s) - t0 )) $d" >> "$TIMES"
   echo "$out" | grep -E '✅|되읽기|훑기|ℹ' | tail -4 | sed "s|^|     |"
 }
 
@@ -249,4 +254,8 @@ step "QA 디버그" "$T/patch_debug_qa.py" --apply
 echo "  ── 조판 지문 (공용이 우리 문안을 흔들었나 — 보고)"
 "$PY" "$ROOT/scripts/check/typeset_fingerprint.py" --game ss-ed1+2 2>&1 | sed 's/^/     /'
 
+if [ -n "$TIMES" ]; then
+  echo "  ⏱ 게이트 $(( $(date +%s) - GATE_T0 ))초 — 느린 다섯: $(sort -rn "$TIMES" | head -5 | awk '{t=$1; $1=""; printf "%s%s %ss", (NR>1?" · ":""), substr($0,2), t}')"
+  rm -f "$TIMES"
+fi
 echo "  ✅ 체인 통과 — work/build/<꼬리표>/ 에 이미지가 있다"

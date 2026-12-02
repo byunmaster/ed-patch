@@ -292,26 +292,48 @@ def _ledger(abs_start, n, label, data, offset=None):
         pass  # 장부는 감사용이다 — 못 써도 빌드를 막지 않는다
 
 
+_LED = {"id": None, "pos": 0, "recs": []}
+
+
+def _ledger_records():
+    """쓰기 장부의 `(도구, 시작, 길이)`(0 채움 쓰기 제외) — **덧붙이기 전용이라 읽은 데까지 기억하고 새 줄만 읽는다**
+    (93파일 × 장부 전체 재파싱이 21초였다, 마스터 11-27 조판공유). 파일이 바뀌었으면(inode·줄어듦) 처음부터."""
+    import json
+
+    st = os.stat(LEDGER)
+    ident = (st.st_ino, st.st_dev)
+    if _LED["id"] != ident or st.st_size < _LED["pos"]:
+        _LED.update(id=ident, pos=0, recs=[])
+    if st.st_size > _LED["pos"]:
+        with open(LEDGER, "rb") as lf:
+            lf.seek(_LED["pos"])
+            chunk = lf.read()
+        end = chunk.rfind(b"\n") + 1  # 쓰다 만 마지막 줄은 다음에
+        for ln in chunk[:end].decode("utf-8").splitlines():
+            r = json.loads(ln)
+            if not r.get("z"):
+                _LED["recs"].append((r["t"], r["a"], r["n"]))
+        _LED["pos"] += end
+    return _LED["recs"]
+
+
 def ledger_owned(lba, size, me):
     """이 파일(`lba`~`size`B)에서 **다른 도구가 이미 쓴 구간**(전부 0 인 쓰기는 초기화라 제외) → `[(시작, 끝)]` 파일 내부 오프셋, 합친 것.
 
     🔴 「원본과 바이트가 같으면 손대지 않은 자리」로 보면 안 된다 — 남이 쓴 바이트가 **우연히 원문과 같을 수 있다**(챕터 카드 꼬리 `%c\\0`: patch_ui 가 쓴 것인데 JP 와 같아
     뒤 단계가 자리로 오인해 대사를 덮어썼다, 2026-10-19 ED2 제1장 카드 「끝지상의 먹을거리…」). 쓰기 장부(`_ledger`)가 정답이다."""
-    import json
-
     lo, hi = lba * USER_SIZE, lba * USER_SIZE + size
     out = []
     try:
-        with open(LEDGER, encoding="utf-8") as lf:
-            for ln in lf:
-                r = json.loads(ln)
-                if r["t"] == me or r.get("z"):
-                    continue
-                a, e = max(r["a"], lo), min(r["a"] + r["n"], hi)
-                if e > a:
-                    out.append((a - lo, e - lo))
+        recs = _ledger_records()
     except OSError:
         return []
+    for t, ra, rn in recs:
+        if t == me:
+            continue
+        a, e = max(ra, lo), min(ra + rn, hi)
+        if e > a:
+            out.append((a - lo, e - lo))
     out.sort()
     merged = []
     for a, e in out:
