@@ -669,7 +669,7 @@ DBG_WIDE = {  # 번호 → (이름, 값, 칸 수) — 끔 라벨은 세 칸(타�
 DBG_TILE_BASE = {1: 0x32, 4: 0x32, 10: 0x7A, 13: 0x7A, 15: 0x92, 18: 0x92, 6: 0xAA, 20: 0xB6, 22: 0xDA, 23: 0xE2}
 DBG_LABELS: dict[int, str] = {}  # 8B 안 라벨(없음)
 # 글만 있는 라벨(번호 → 글, 칸 수). 아이템·워프 줄은 목록 창을 여는 줄(마스터 11-27 「워프·아이템은 이름 목록만」)이라 한 칸이면 된다. 번호 7·8·9·24·25 는 쓰지 못한다(11-27 실화면)
-DBG_WIDE_TEXT = {6: ("경험치 ＵＰ", 2), 20: ("소지금 1만 증가", 2), 22: ("아이템", 1), 23: ("  워프", 1)}
+DBG_WIDE_TEXT = {6: ("경험치 증가", 2), 20: ("소지금 1만 증가", 2), 22: ("아이템", 1), 23: ("  워프", 1)}
 DBG_WIDTH = 0x90  # 창 폭(원판 0x50 — 시스템·전투설정 창과 같은 0x90) — 라벨 16B 가 들어가고 긴 값(ＯＦＦ)이 오른쪽 안쪽 끝에 붙게(11-27 마스터 「OFF 도 오른쪽에 붙게」)
 DBG_TBL_SRC = 0x28674  # 서술자 +0x30 이 가리키는 표(단어 26 = 0x34B) 바로 뒤에 8B+00 00 칸이 번호순으로 이어진다
 DBG_TBL_HEAD = 0x34
@@ -903,17 +903,30 @@ def _debug_gold() -> bytes:
 
 
 def _debug_exp() -> bytes:
-    """경험치 UP — 파티 4칸 전부 「다음 레벨까지」 채운다. 엔진의 레벨→필요 경험치 함수 `$40E2`(레벨업 처리 `0x27328` 이 `$C(a2)` 에 넣는 값과 같다)를 쓰고, 레벨업 자체는 원래 시점(전투 정산)에 일어난다."""
+    """경험치 증가 — 파티 4칸 전부 「지금 경험치가 닿은 레벨의 다음 레벨」 총량으로 올린다(누적 — 누를 때마다 한 레벨분, 99 상한). 레벨 판정 `$409A`(경험치 → 레벨, 99 에서 멈춤)와 필요 경험치 `$40E2`(레벨 → 다음 레벨 총량)는 엔진 것이고, 전투 정산(`0x3B6E` 루프)은 레벨이 경험치에 닿을 때까지 한 레벨씩 되풀이하므로 쌓인 만큼 한 번에 오른다(마스터 12-02)."""
     return _asm(
         [
-            bytes.fromhex("48e7e080"),  # movem.l d0-d2/a0,-(a7)
+            bytes.fromhex("48e7e0a0"),  # movem.l d0-d2/a0/a2,-(a7)
             bytes.fromhex("41f900ff1dbc"),  # lea $FF1DBC.l,a0 — 파티 4칸 × 0x40
             bytes.fromhex("7403"),  # moveq #3,d2
             ("L", "lp"),
             bytes.fromhex("7000"),  # moveq #0,d0
             bytes.fromhex("10280003"),  # move.b 3(a0),d0 — 레벨
             ("b", 0x67, "nx"),  # 빈 칸
+            bytes.fromhex("2200"),  # move.l d0,d1 — 지금 레벨
+            bytes.fromhex("2448"),  # movea.l a0,a2
+            bytes.fromhex("4eb90000409a"),  # jsr $409A.l → d0 = 경험치로 본 레벨
+            bytes.fromhex("b280"),  # cmp.l d0,d1
+            ("b", 0x63, "mx"),  # bls — 경험치 레벨이 더 크거나 같다
+            bytes.fromhex("2001"),  # move.l d1,d0 — 지금 레벨이 더 크면 그것
+            ("L", "mx"),
+            bytes.fromhex("b0bc00000063"),  # cmp.l #99,d0
+            ("b", 0x65, "lo"),  # bcs — 99 미만만 올린다
+            bytes.fromhex("7000"),  # moveq #0,d0 — 상한: 그대로
+            ("b", 0x60, "st"),
+            ("L", "lo"),
             bytes.fromhex("4eb9000040e2"),  # jsr $40E2.l → d0 = 다음 레벨 총 경험치
+            ("L", "st"),
             bytes.fromhex("2228000c"),  # move.l $c(a0),d1
             bytes.fromhex("b280"),  # cmp.l d0,d1
             ("b", 0x64, "nx"),  # bcc — 이미 이상이면 그대로
@@ -922,7 +935,7 @@ def _debug_exp() -> bytes:
             bytes.fromhex("d1fc00000040"),  # adda.l #$40,a0
             ("r", bytes.fromhex("51ca"), "lp"),  # dbra d2,lp
             _HUD_REFRESH,
-            bytes.fromhex("4cdf0107"),  # movem.l (a7)+,d0-d2/a0
+            bytes.fromhex("4cdf0507"),  # movem.l (a7)+,d0-d2/a0/a2
             bytes.fromhex("4e75"),  # rts
         ]
     )
