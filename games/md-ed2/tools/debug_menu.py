@@ -27,6 +27,8 @@ KITA_LEN = 0x2C3D4  # move.l #$48,d0 (203C 00000048)
 KITA_DEF_OLD = 0x2EFB8
 KITA_DEF_LEN_OLD = 0x48
 WALL_BNE = 0x1B3E4  # bne.w $1B3F8 (6600 0012) — C 를 눌렀으면 막힘 검사를 건너뛴다
+WALL_SITE = 0x1B3DA  # move.w $FF1854,d7 / btst #5,d7 / bne.w $1B3F8 (14B) — 스텁으로 갈아 이벤트(자동 걸음) 중엔 벽 통과를 끈다(마스터 12-03)
+WALL_OLD = bytes.fromhex("3e3900ff1854080700056600" "0012")
 BATTLE_START = 0x6734
 BATTLE_HEAD = bytes.fromhex("23c900ff3474")  # move.l a1,$ff3474.l
 CHASE_RESUME = 0x673A
@@ -185,7 +187,7 @@ def allowed() -> dict[str, tuple[int, int]]:
         "dbgmenu-stub": (STUB_AT, STUB_AT + 6),
         "dbgmenu-kita": (KITA_LEA, KITA_LEA + 6),
         "dbgmenu-kita-len": (KITA_LEN, KITA_LEN + 6),
-        "dbgmenu-wall": (WALL_BNE, WALL_BNE + 2),
+        "dbgmenu-wall": (WALL_SITE, WALL_SITE + 14),
         "dbgmenu-speed": (SPEED_AT, SPEED_AT + 6),
         "dbgmenu-cam": (CAM_SITE, CAM_SITE + 8),
         "dbgmenu-edge": (EDGE_SITE, EDGE_SITE + 8),
@@ -775,6 +777,20 @@ def _handler(lay: dict) -> tuple[bytes, dict]:
     a.e("4cdf7fff")  # movem.l (a7)+,d0-d7/a0-a6
     a.lab("twn")
     a.e("4e75")
+    # 벽 통과 스텁(`0x1B3DA`~ 14B 대신) — 디버그 벽통과가 켜진 채(앞에서 LEVEL=0x62 확인) 이벤트 이동 스크립트(`$FF206A`≠0)가 도는 중이면 원판 검사(C 키)로 간다(마스터 12-03)
+    if len(a.out) & 1:
+        a.e("00")
+    a.lab("wallstub")
+    a.e("3e3900ff1854")  # move.w $FF1854,d7
+    a.e("4ab900ff206a")  # tst.l $FF206A.l
+    a.bs("66", "wchk")
+    a.e("4ef90001b3f8")  # jmp $1B3F8 — 막힘 검사 건너뜀(벽 통과)
+    a.lab("wchk")
+    a.e("08070005")  # btst #5,d7
+    a.bs("67", "wno")
+    a.e("4ef90001b3f8")  # jmp $1B3F8 (C 를 눌렀다)
+    a.lab("wno")
+    a.e("4ef90001b3e8")  # jmp $1B3E8 — 원판 다음 명령
     # 목록 창 끝 줄 스텁 — d0 = 눌린 키, a1 = 창, a2 = 커서 칸
     if len(a.out) & 1:
         a.e("00")
@@ -835,7 +851,7 @@ def apply(rom, cs) -> int:
     for at, old in (
         (KITA_LEA, bytes.fromhex("41f90002efb8")),
         (KITA_LEN, bytes.fromhex("203c00000048")),
-        (WALL_BNE, bytes.fromhex("66000012")),
+        (WALL_SITE, WALL_OLD),
         (BATTLE_START, BATTLE_HEAD),
         (SPEED_AT, SPEED_OLD[:6]),
         (CAM_SITE, CAM_ORIG),
@@ -1011,5 +1027,5 @@ def apply(rom, cs) -> int:
         "dbgmenu-edge", EDGE_SITE, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["edgestub"]) + b"\x4e\x71"
     )
     rom.write("dbgmenu-battle", BATTLE_START, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["btlstub"]))
-    rom.write("dbgmenu-wall", WALL_BNE, bytes.fromhex("6000"))  # bne.w → bra.w
+    rom.write("dbgmenu-wall", WALL_SITE, bytes.fromhex("4ef9") + struct.pack(">I", code_at + L["wallstub"]) + b"\x4e\x71" * 4)
     return 9
