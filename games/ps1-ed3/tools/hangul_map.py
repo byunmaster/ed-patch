@@ -65,6 +65,7 @@ import textenc
 #      (유저 물음 2026-09-07, 인게임 실측으로 확인). 얻는 건 모양과 쉼표지 예산이 아니다.
 # 🔴 마침표·쉼표는 **원본 자리를 다시 굽는다** — 코드 1(、)·2(。)가 이미 그 뜻이라 자리를
 #    새로 쓸 이유가 없다. 모양만 한국식으로 바꾼다(`PUNCT`). 여기 EXTRA 는 원본에 **없는** 것만.
+DEBUG_MENU_CHARS = "챕Ｕ서종/\ue050\ue051\ue052\ue053"  # 디버그 줄 이름 전용 글리프(전각 Ｕ · 챕) — 원판 글꼴에 없다
 EXTRA = " "  # ⚠ 말줄임표는 마침표 셋(`...`) — 원본도 「・・・」 셋이다
 PUNCT = {",": 0x01, ".": 0x02, "?": 0x04, "!": 0x05}  # 우리 부호 → 원본 코드(모양만 다시 굽는다)
 # `&` `%` 는 원판 전각 글리프(＆ 0x1b · ％ 0x1a)를 그대로 쓴다(마스터 11-14 — 반각 부호는 원판 모양을 살린다). 굽지 않고 자리도 안 받는다 · 12px 전각이라 `typeset.WIDTHS` 에 없다
@@ -280,6 +281,8 @@ def needed_chars(disc):
     for src in (freq, ui):
         out += [ch for ch, _ in src.most_common() if ch not in have and ch not in out]
     out += sorted(ch for ch in names if ch not in have and ch not in out)
+    # 디버그 메뉴 줄 이름(마스터 11-27 「경험치 UP」「챕터 이동」) — 대사·UI 문안엔 안 나오는 글자(`debug_menu.M1_ITEMS`)
+    out += [ch for ch in DEBUG_MENU_CHARS if ch not in have and ch not in out]
     return out
 
 

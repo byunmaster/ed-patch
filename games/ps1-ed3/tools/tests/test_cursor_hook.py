@@ -90,7 +90,7 @@ class TestCursorHook(unittest.TestCase):
         self.assertIn((6, 4), C.PROTO_WINDOWS)
 
     def test_other_windows_untouched(self):
-        for cols, rows, y in ((13, 4, -36), (6, 5, -36), (7, 4, -36), (12, 2, 30), (4, 2, -24)):
+        for cols, rows, y in ((13, 4, -36), (12, 2, 30), (4, 2, -24)):  # (6×5 는 목록 모드 — 시스템 창에 디버그 줄을 더해 6×5, 마스터 11-28 C안 · 7 열은 목록 모드 — 시스템 창, 마스터 11-27 「메뉴 반각 공백」)
             cpu, S, _lab = make([0x100, 0x101, 0x102], cols, rows=rows, y=y)
             before = [cpu.r16(FP + 0x28 + 2 * i) for i in range(cols)]
             cpu.run(_lab["hookc"])
@@ -99,9 +99,13 @@ class TestCursorHook(unittest.TestCase):
 
     # ── 목록 창(열 10·11, 마스터 11-09 「띄어쓰기는 반각」): 공백만 반 칸, 다른 반 칸 글자는 전각 폭
     def test_list_window_cursor_row_space_only(self):
-        for cols in (8, 9, 10, 11):
+        for cols in (7, 8, 9, 10, 11):
             self.check([0x100, 0x101, SPACE, 0x102, 0x103], cols, rows=8, y=40, want_half=(SPACE,))
             self.check([0x100, 0x0F1, 0x101, SPACE, 0x102], cols, rows=8, y=40, want_half=(SPACE,))
+
+    def test_system_window_6x5_is_list_mode(self):
+        """시스템 창(디버그 줄을 더해 6×5, 마스터 11-28 C안 — 반각 공백·왼쪽 정렬): 열 6·행 5 도 목록 모드(공백만 반 칸)."""
+        self.check([0x100, 0x101, SPACE, 0x102, 0x103], 6, rows=5, y=-36, want_half=(SPACE,))
 
     def test_list_row_hook_space_only(self):
         """목록 줄(`0x8001AF98`) 훅 — 창 모양과 무관, 칸 수는 fp+0x26."""
@@ -118,13 +122,29 @@ class TestCursorHook(unittest.TestCase):
         cpu, _S, lab = make([0x100, SPACE, 0x101], 11, rows=8, y=40)
         R = engine_patch._R
         cpu.regs[R["s0"]] = 0x1234
+        cpu.regs[R["gp"]] = 0x800B7E50
         cpu.run(lab["hookc"])
         self.assertEqual(cpu.regs[R["s0"]], 0x1234)
-        self.assertEqual(cpu.regs[R["gp"]], 0)
+        self.assertEqual(cpu.regs[R["gp"]], 0x800B7E50)  # 게임 gp 를 건드리지 않는다(11-29)
 
     def test_battle_ten_by_three_keeps_full_half_rule(self):
         """전투 10×3(MSG_WINDOWS)은 앞 규칙이 이긴다 — 목록(공백만) 규칙이 아니라 종전 반 칸 목록."""
         self.check([0x100, 0x0F1, 0x101, 0x102], 10, rows=3, y=-36)
+
+
+class TestNoGp(unittest.TestCase):
+    def test_hook_never_touches_gp(self):
+        """🔴 11-29 메뉴 BGM 끊김의 원인 — 훅이 `$gp`(=SDK 소형 데이터 기준, 0x800B7E50)를 0 으로 망쳤다. 훅·서브루틴 어디서도 $gp(28)를 읽거나 쓰지 않는다."""
+        import cursor_hook
+
+        w1, w2, _site, _lab, aw, _ab, _site_l = cursor_hook.build("ed3")
+        for name, words in (("R1", w1), ("R2", w2), ("allow", aw)):
+            for k, wd in enumerate(words):
+                op = wd >> 26
+                if op in (2, 3):  # j/jal — 필드 없음
+                    continue
+                regs = {(wd >> 21) & 31, (wd >> 16) & 31} | ({(wd >> 11) & 31} if op == 0 else set())
+                self.assertNotIn(28, regs, f"{name}+{4 * k:#x} {wd:#010x} 가 $gp 를 쓴다")
 
 
 if __name__ == "__main__":

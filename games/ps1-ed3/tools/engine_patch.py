@@ -27,6 +27,7 @@
 
 import hashlib
 import re
+import os
 import struct
 
 import capstone
@@ -159,6 +160,8 @@ def asm(text, base):
             w = _r(0x1A, _reg(a[1]), _reg(a[2]), 0)
         elif op == "mult":
             w = _r(0x18, _reg(a[0]), _reg(a[1]), 0)
+        elif op in ("mthi", "mtlo"):
+            w = _r(0x11 if op == "mthi" else 0x13, _reg(a[0]), 0, 0)
         elif op in ("mflo", "mfhi"):
             w = _r(0x12 if op == "mflo" else 0x10, 0, 0, _reg(a[0]))
         elif op == "jr":
@@ -502,7 +505,7 @@ def apply(exe, disc, table, josa=None):
     markers = josa["markers"] if josa else [(0x7FFF, 0, 0, 0)] * tile_hook.N_MARK
     blist = josa["blist"] if josa else []
     words, labels = tile_hook.hooks_b(disc, len(blist), with_josa=josa is not None)
-    mwords, mbase = tile_hook.msg_stub(disc, labels, table[" "])
+    mwords, mbase = tile_hook.msg_stub(disc, labels, table[" "], table.get("/", 0x7FFF))
     assert 4 * len(words) <= p["dead_len"], f"훅 코드가 죽은 함수 자리를 넘는다 ({4 * len(words)}B > {p['dead_len']}B)"
     blob = tile_hook.data_blob(p, half, markers, blist)
     assert len(blob) <= p["data_len"], f"자료가 자리를 넘는다 ({len(blob)}B > {p['data_len']}B)"
@@ -518,10 +521,17 @@ def apply(exe, disc, table, josa=None):
     struct.pack_into("<II", exe, _off(p["site_a"]), (3 << 26) | ((p["dead"] >> 2) & 0x3FFFFFF), 0)
     import cursor_hook
 
-    cursor = cursor_hook.apply(exe, disc, table[" "])
+    _stage = int(os.environ.get("ED_ENGINE_STAGE", "9"))  # 🔴 test-* 이분 탐색 전용 — 1 = 타일 훅만 · 2 = + 커서 훅 · 3 = + 통화 단위 · 9 = 전부
+    if _stage <= 1:
+        return "stage1"
+    cursor = cursor_hook.apply(exe, disc, table[" "], table.get("/", 0x7FFF))
     # 칸 연속성 서브루틴 — R2 사전조건(sha1)을 `cursor_hook.apply` 가 보므로 **그 뒤에** 쓴다
     dj = tile_hook.djump_words()
     struct.pack_into(f"<{len(dj)}I", exe, _off(tile_hook.DJUMP_ADDR), *dj)  # 칸 연속성 서브루틴(R2 맨 끝)
+    if _stage <= 2:
+        return "stage2"
     cursor += apply_currency_unit(exe, disc, table)
+    if _stage <= 3:
+        return "stage3"
     panel = apply_panel(exe, disc, table[" "]) + apply_result_windows(exe, disc) + apply_square_window(exe, disc) + apply_submenu_windows(exe, disc) + apply_lineup_window(exe, disc) + apply_itemsel_window(exe, disc) + cursor
     return f"타일 합성(반 칸 {len(half)}종) · 훅 {len(words)}워드 @ {p['dead']:#x} · 자료 {len(blob)}B @ {p['data']:#x}{panel}"

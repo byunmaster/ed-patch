@@ -91,7 +91,9 @@ def main(argv=None):
         raise SystemExit(__doc__)
     lba, size = common.iso_files(DISC)[EXE]
     orig = common.read_lba(DISC, lba, size)
-    new = common.read_lba(DISC, lba, size, path=argv[0])
+    # 🔴 구운 이미지는 EXE 를 이미지 끝으로 옮긴다(exe_relocate) — 옛 자리는 0 이다. 구운 이미지의 디렉터리에서 다시 찾는다.
+    nlba, nsize = common.iso_tree(argv[0])[0][EXE]
+    new = common.read_lba(DISC, nlba, nsize, path=argv[0])
     ts = tables_of(orig)
     bad = compare(orig, new, ts)
     n_ent = sum(n for t, _b, n in ts if t not in SKIP_TABLES)
