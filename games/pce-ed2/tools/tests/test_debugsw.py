@@ -141,7 +141,34 @@ class DebugSw(unittest.TestCase):
         self.assertEqual(w[debugsw.SPEED_HELD], b"\xea" * 6)
         self.assertEqual(w[debugsw.WALL_HEAD], b"\xea" * 3)  # 벽통과: 걷기 판정 머리 건너뛰기 제거(NPC 접촉 살림)
         self.assertEqual(w[debugsw.WALL_BNE], b"\x10")  # 타일 막힘 분기 → 죽은 NOP 칸 스텁
-        self.assertEqual(w[debugsw.WALL_STUB_AT], debugsw.WALL_STUB)
+        tj = w[debugsw.WALL_STUB_AT]  # 죽은 NOP 칸 → 새 스텁으로 JMP
+        self.assertEqual(tj[0], 0x4C)
+        at = ((tj[2] & 0x1F) << 8) | tj[1]
+        self.assertEqual(w[(0x6D, at)], debugsw.wall_stub(at))
+        st = debugsw.wall_stub(at)  # 이벤트 진행 중($81 bit0)·PATH 켬이면 막힘(JMP $6A33 로), 둘 다 아니면 막힘 무시(JMP $6A29)
+        self.assertEqual(st[0], 0x8F)
+        self.assertEqual(st[1], debugsw.WALL_EVENT_FLAG)
+        self.assertEqual(st[3:5], bytes([0x8F, 0x86]))
+        self.assertEqual(st[6:], bytes([0x4C, 0x29, 0x6A, 0x4C, 0x33, 0x6A]))
+        self.assertEqual(st[2], 6)  # 둘째 BBS 끝(+6)에서 JMP $6A33(+9)까지 — 이벤트면 막힘으로
+        self.assertEqual(st[5], 3)
+
+        def land(z81, z86):  # 스텁을 손으로 따라가 JMP 도착지를 본다(BBS0 = 비트 켜짐이면 분기)
+            base, pc, zp = 0x6000 + at, 0x6000 + at, {0x81: z81, 0x86: z86}
+            while True:
+                o = st[pc - base]
+                if o == 0x8F:
+                    rel = st[pc - base + 2]
+                    pc = pc + 3 + (rel - 256 if rel > 127 else rel) if zp[st[pc - base + 1]] & 1 else pc + 3
+                elif o == 0x4C:
+                    return st[pc - base + 1] | (st[pc - base + 2] << 8)
+                else:
+                    raise AssertionError(o)
+
+        self.assertEqual(land(0, 0), 0x6A29)  # 평소 + 벽통과 켬(PATH 꺼짐) = 막힘 무시(원래 디버그 기능)
+        self.assertEqual(land(0, 1), 0x6A33)  # 평소 + 벽통과 끔 = 원판대로 막힘
+        self.assertEqual(land(1, 0), 0x6A33)  # 이벤트 중 + 벽통과 켬 = 막힘 유지(마스터 12-03)
+        self.assertEqual(land(1, 1), 0x6A33)
         for mb, mo in debugsw.MON_SPEED_READS:  # 몬스터 속도 읽기는 주인공 현재 속도($31EA) 대신 기본 속도($31E9)
             self.assertEqual(w[(mb, mo)], b"\xe9")
 

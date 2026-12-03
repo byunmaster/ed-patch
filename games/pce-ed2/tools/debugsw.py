@@ -346,7 +346,20 @@ def item_cb_stub() -> bytes:
 WALL_HEAD = (0x6D, 0x0985)  # `$6985 BBR0 $86,$6980`(PATH 꺼짐이면 걷기 판정 통째 건너뜀)
 WALL_BNE = (0x6D, 0x0A28)  # `$6A27 BNE $6A33`(타일 막힘 → SEC)의 상대 거리 0A → 10 — 죽은 NOP 칸의 스텁으로. ⚠ `$6A26`(AND 인자)은 걷기 루틴이 실행 중에 덮어쓴다(`$69A6 STA $6A26`) — 거기를 건드리면 안 된다
 WALL_STUB_AT = (0x6D, 0x0A39)  # `$6A39~$6A3F` NOP×7(`$6A37 BRA $6A40` 이 건너뛰는 죽은 칸)
-WALL_STUB = bytes([0x0F, 0x86, 0xED, 0x4C, 0x33, 0x6A])  # BBR0 $86,$6A29(PATH 꺼짐 = 막힘 무시) / JMP $6A33(SEC·RTS)
+WALL_STUB = bytes([0x0F, 0x86, 0xED, 0x4C, 0x33, 0x6A])  # (옛 12-01 꼴 — 시험이 원형 비교용으로 쓴다) BBR0 $86,$6A29(PATH 꺼짐 = 막힘 무시) / JMP $6A33(SEC·RTS)
+WALL_EVENT_FLAG = 0x81  # bit0 = 이벤트(스크립트·대화) 진행 중 — 필드 0, 대화·자동 이동 중 1(12-03 실측, 걷기 루프가 `BBS0 $81` 로 기다린다)
+
+
+WALL_NEW_AT = (0x6D, 0x1DC5)  # 새 스텁 12B — `layout.PADDING` 이 이 앞 12B 를 비워 둔다(문자열 이사가 뱅크 끝까지 채우므로 alloc 이 아니라 고정 칸)
+
+
+def wall_stub(at: int) -> bytes:
+    """벽통과 스텁 — 타일 막힘 분기(`$6A27 BNE`)가 오는 곳. 이벤트 진행 중(`$81` bit0)이면 PATH 와 상관없이 막힘 그대로(자동 이동이 벽에 부딪혀 방향을 바꾸는 방식이라 통과하면 꼬인다 — 마스터 12-03), 아니면 PATH 꺼짐 = 막힘 무시. `at` = 이 스텁의 뱅크 안 오프셋(주소 = 0x6000+at)."""
+    base = 0x6000 + at
+    blk = base + 9  # 아래 JMP $6A33 위치(BBS0 두 개 = 6B, JMP $6A29 = 3B 뒤)
+    def bbs(zp, here):
+        return bytes([0x8F, zp, (blk - (here + 3)) & 0xFF])
+    return bbs(WALL_EVENT_FLAG, base) + bbs(0x86, base + 3) + bytes([0x4C, 0x29, 0x6A, 0x4C, 0x33, 0x6A])
 SPEED_HELD = (0x6A, 0x089)  # `$6089 TST #$01,$2228 / BEQ $6091`(I 를 쥔 채일 때만) — NOP×6 로 SPEED 켬이면 늘 빠르게(마스터는 켜고 끄는 줄을 원한다)
 SPEED_HELD_ORIG = bytes.fromhex("93012822f002")
 MON_SPEED_READS = (  # 몬스터 이동(뱅크 0x6D)이 읽는 속도 — 원판은 `$31EA`(주인공 현재 속도; 평소 `$31E9` 와 같다) 를 읽어 추격 속도·이동 속도를 정한다.
@@ -469,6 +482,9 @@ def install(prog: layout.Prog, enc) -> None:
     # (12-01 실측: 루디아성 병사에 같은 입력으로 부딪히면 충돌 켬 = 대화, 벽통과 켬 = 대화 없음). 머리 건너뛰기를 없애고, 타일 막힘(`$6A25 AND #$08 / BNE $6A33`)만 PATH 꺼짐이면 무시한다.
     assert prog.o(*WALL_HEAD, 3) == bytes.fromhex("0f86f8"), "걷기 판정 머리 PATH 검사가 기대와 다르다"
     assert prog.o(*WALL_BNE, 1) == b"\x0a" and prog.o(*WALL_STUB_AT, 7) == b"\xea" * 7, "타일 막힘 분기·죽은 NOP 칸이 기대와 다르다"
-    prog.put(*WALL_STUB_AT, WALL_STUB, "벽통과 — 타일 막힘 무시 스텁(PATH 꺼짐), NPC 접촉은 그대로")
+    assert set(prog.o(*WALL_NEW_AT, 12)) == {0xFF}, "벽통과 새 스텁 칸이 0xFF 가 아니다"
+    wall_at = WALL_NEW_AT[1]
+    prog.put(0x6D, wall_at, wall_stub(wall_at), "벽통과 — 타일 막힘 무시 스텁(PATH 꺼짐·이벤트 진행 중이 아닐 때만), NPC 접촉은 그대로")
+    prog.put(*WALL_STUB_AT, bytes([0x4C, wall_at & 0xFF, 0x60 | (wall_at >> 8)]), "벽통과 — 죽은 NOP 칸에서 새 스텁으로 점프")
     prog.put(*WALL_HEAD, b"\xea\xea\xea", "벽통과 — 걷기 판정 머리 건너뛰기 제거")
     prog.put(*WALL_BNE, b"\x10", "벽통과 — 타일 막힘 분기를 스텁으로")
