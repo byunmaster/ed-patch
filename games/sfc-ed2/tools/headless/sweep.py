@@ -31,7 +31,7 @@ WORK = common.WORK / "derived" / "headless"
 OUTROOT = common.WORK / "review" / "headless"
 MESEN_SRC = common.ROOT / "vendor/emucap/adapters/mesen2/work/mesen/bin/linux-x64/Release/linux-x64/publish"
 MESEN = WORK / "mesen" / "Mesen"
-DEFAULT_ROM = common.BUILD_DIR / "sfc-ed2" / "Dragon Slayer - Eiyuu Densetsu 2 (KR).sfc"
+DEFAULT_ROM = common.BUILD_DIR / common.BUILD_TAG / "Dragon Slayer - Eiyuu Densetsu 2 (KR).sfc"
 FLAGS = ["--timeout=1800", "--debug.scriptWindow.allowIoOsAccess=true", "--preferences.singleInstance=false", "--snes.port1.type=SnesController", "--donotSaveSettings"]
 
 

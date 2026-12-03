@@ -27,7 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared"))
 import common
 import debug_patch
-import debug_qa
+import banner_center
+import debug_menu
 import hangul_font
 import hud_tiles
 import kr
@@ -295,6 +296,15 @@ def jump_leads(src: bytes, seg_map: dict, sg: dict, names: dict, e1w: dict) -> d
     return out
 
 
+def _dict_call_width(src: bytes, bank: int, lohi: int, names: dict) -> int:
+    """호출(`$10 lo hi`)의 목표가 사전 이름 토큰 하나(`E0 nn 06` — `$E0` 이름 사전, 번호 nn)이면 그 이름의 폭. 아니면 0.
+    🔴 「그 탓인지 ⟨대도 게일⟩님의 뒤는 절대 잇지…」 처럼 이름이 한 줄에 먼저 나가는데 조판기는 이 폭을 0 으로 쳐서 줄이 넘쳤고, 엔진이 낱말 사이 공백에서 끊어 **다음 줄 첫 칸이 공백**이 됐다(마스터 11-30)."""
+    o = common.snes2off((bank << 16) | lohi)
+    if o + 3 > len(src) or src[o] not in (0xE0, 0xE1) or src[o + 2] != 0x06:
+        return 0
+    return typeset.width(f"<E{src[o] & 1}:{src[o + 1]}>", names)
+
+
 def call_lead(src: bytes, a: int, seg_map: dict, names: dict, tw: dict) -> tuple[int, int] | None:
     """구간 바로 앞이 호출(`$10 lo hi`)이면 부른 조각(이름 「아트라스」·「왕자님」)이 이 줄에 먼저 나간다 — 그 폭만큼 이 구간 첫 줄이 이미 차 있다(안 세면 엔진이 낱말 가운데서 끊는다 — 마스터 10-25 「여행을」 홀로 한 줄)."""
     if a < 3 or src[a - 3] != 0x10:
@@ -303,7 +313,8 @@ def call_lead(src: bytes, a: int, seg_map: dict, names: dict, tw: dict) -> tuple
     tgt = segs.seg_id(common.snes2off((bank << 16) | src[a - 2] | src[a - 1] << 8))
     v = seg_map.get(tgt)
     if not v:
-        return None
+        w = _dict_call_width(src, bank, src[a - 2] | src[a - 1] << 8, names)  # 부른 조각이 대사 구간이 아니라 사전 이름 토큰(`E0 nn 06`)이면 그 이름 폭
+        return (w, 0) if w else None
     st = typeset.end_state(resolve_josa(v["kr"], names), tw)
     return st if st != (0, 0) else None
 
@@ -532,6 +543,8 @@ def _build(slots, dead: list, font_out: bool = True, lenient: bool = False) -> t
         rec("스텁", f"patch:{nm}", ad, ad, why, ln, "되돌리기 수단 없음(코드 패치 — 끄면 이 스텁을 부르는 옮김 블록 전부가 죽는다)")
     seg_map, ui_map, dict_map = collect_texts(src)
     names = dict_names(src, dict_map)
+    # 디버그 메뉴 — 「기타」 창 블록을 6줄로 늘려 맨 아래에 「디버그」
+    ui_map["$C0D263"] = {**ui_map["$C0D263"], "rows": [*ui_map["$C0D263"]["rows"], debug_menu.ENTRY_LABEL], "grow": True}
 
     # 1. 쓰일 글자 수집 → 글리프 배정(결정적)
     chars = kr.Chars()
@@ -567,13 +580,13 @@ def _build(slots, dead: list, font_out: bool = True, lenient: bool = False) -> t
         chars |= ptrs16_canon_chars(src, key, v)
     for v in names.values():
         chars |= kr.chars_of(v)
-    if debug_qa.ENABLED:  # QA 디버그 문구(제품 롬엔 없다 — ED_DEBUG_QA=1 일 때만)
-        for t in list(debug_qa.TEXTS.values()) + [debug_qa.item_text(i) for i in range(1, 100)]:
-            chars |= kr.chars_of(t)
+    for t in debug_menu.CHARS:
+        chars |= kr.chars_of(t)
     chars |= kr.JOSA_CHARS
     for c in kr.JOSA_CHARS:
         chars[c] += 10**6  # 조사 훅이 부르는 글자는 절대 밀려나면 안 된다
-    alloc = kr.allocate(chars, slots, lenient=lenient)
+    # 고정 색인은 실제로 굽는 2차에만(1차 census 는 가상 색인)
+    alloc = kr.allocate(chars, slots, lenient=lenient, pinned=kr.load("pinned").get("codes", {}) if lenient else None)
 
     far = Space(rom, writes)
     tail = Space(rom, writes, tail=True)
@@ -618,11 +631,13 @@ def _build(slots, dead: list, font_out: bool = True, lenient: bool = False) -> t
             rows.append(kr.encode(resolve_josa(r, names), alloc) if r is not None else raw.rstrip(b" "))
         dead.append((common.snes2off(addr), common.snes2off(addr) + 5 + blk["rows"] * blk["stride"]))
         try:
+            if v.get("grow"):
+                raise SystemExit("grow")  # 줄 수가 늘어난 블록 — 제자리 불가, 꼬리로
             ui.put_rows(rom, addr, rows, writes, v.get("n"))
             stats["ui_inplace"] += 1
         except SystemExit:
             _new = tail.cur
-            tail.cur = ui.move_block(rom, src, addr, tail.cur, rows, writes)
+            tail.cur = ui.move_block(rom, src, addr, tail.cur, rows, writes, grow=bool(v.get("grow")))
             rec("옮김", f"ui{key}", addr, _new, "창 블록이 제자리에 안 들어가 꼬리로 옮기고 stride·폭을 넓힌다 — 즉치 포인터를 전부 돌린다", tail.cur - _new)
             stats["ui_moved"] += 1
 
@@ -1073,8 +1088,12 @@ def _build(slots, dead: list, font_out: bool = True, lenient: bool = False) -> t
         writes.append((patches.FONT_OUT, patches.FONT_OUT + len(ft)))
         assert patches.FONT_OUT >= common.ROM_SIZE
 
-    if debug_qa.ENABLED:
-        debug_qa.build(rom, src, writes, far, lambda t: kr.encode(t, alloc))
+    dbg0 = far.cur
+    debug_menu.build(rom, src, writes, far, lambda t: kr.encode(t, alloc))
+    rec("스텁", "patch:DEBUG_MENU", dbg0, dbg0, "디버그 메뉴 — 「기타」 창 6번째 줄 「디버그」와 그 창(켬/끔 블록 두 벌 · 동작 코드 · 조우·벽·속도 훅 스텁)을 확장 뱅크에 둔다", far.cur - dbg0, "되돌리기 수단 없음(기타 창 줄 수 · 선택 분기 표가 이 코드를 부른다)")
+    bn0 = far.cur
+    banner_center.build(rom, src, writes, far)
+    rec("스텁", "patch:BANNER_CENTER", bn0, bn0, "지명 배너(세계 지도 마을 아이콘) 가운데 맞춤 — 복사 루프 `$C0:EC32` 를 확장 뱅크 루틴으로 바꾼다(앞에 4px 빈 칸)", far.cur - bn0, "되돌리기 수단 없음(원판 복사 루프 25B 를 덮었다 — 원판 바이트는 `originals` 에 있다)")
 
     # 옛 사본 지움(마스터 11-17, PCE I 사본 사고) — 번역한 문안의 원판 바이트가 포인터가 떠난 뒤에도 남은 자리를 0xFF 로. 범위는 `check_orig_copies.py --write-erase` 가 만든 textmap/orig_erase.json.
     # 사전조건: 지금 롬 바이트가 원판과 같아야 한다(다르면 번역·패치가 쓴 자리 — 지우면 안 된다).

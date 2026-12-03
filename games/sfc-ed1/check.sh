@@ -13,120 +13,128 @@ T="$ROOT/games/sfc-ed1/tools"
 
 echo "== sfc-ed1 =="
 
+# 단계마다 ⏱ — 무엇이 느린지 게이트가 스스로 말한다(마스터 11-27). 출력은 stderr(`>/dev/null` 로 막힌 단계에서도 보인다).
+GATE_T0=$(date +%s)
+tm() {
+  _t0=$(date +%s)
+  _lb=$(printf '%s ' "$@" | sed 's|[^ ]*/||g')
+  "$@" || { _r=$?; echo "  ⏱ $(( $(date +%s) - _t0 ))s  ${_lb}(실패)" >&2; return "$_r"; }
+  echo "  ⏱ $(( $(date +%s) - _t0 ))s  ${_lb}" >&2
+}
+
 # 1. 원본 지문 + 내부 헤더 — 소장본이 바뀌거나 손댄 롬이면 여기서 죽는다
-"$PY" "$T/common.py"
+tm "$PY" "$T/common.py"
 
 # 조판 지문(F10) — 번역 문안 전량을 조판기(typeset.wrap→layout)에 태운 구역별 해시. 조판 규칙·후보·글꼴 폭이
 # 바뀌면 운다. 문안을 의도적으로 바꿨을 때만 `--freeze`(자동 갱신 금지). 값은 games/sfc-ed1/typeset_fingerprint.json.
-"$PY" "$ROOT/scripts/check/typeset_fingerprint.py" --game sfc-ed1
+tm "$PY" "$ROOT/scripts/check/typeset_fingerprint.py" --game sfc-ed1
 
 # 2. 대본 — 포인터 표 4벌(3339·433·343·19) · 사전 6벌 · main 글자 177,108B. 스캐너가 흔들리면 운다
-"$PY" "$T/text.py" --check
+tm "$PY" "$T/text.py" --check
 
 # 3. 스크립트 라벨 모델 — 본체 153KB 를 라벨로 풀어 오프셋을 다시 계산해 되쓰면 바이트가 같아야 한다
-"$PY" "$T/script.py" --roundtrip
+tm "$PY" "$T/script.py" --roundtrip
 
 # 4. 배치기 — 확장 뱅크로 옮겨 쓴 롬을 되읽어 원본 디코드와 대조 + 무변경 구간 byte 대조(파일은 안 남긴다)
-"$PY" "$T/build.py" --check
+tm "$PY" "$T/build.py" --check
 
 # 5. 번역 정본 — textmap 의 번역문이 조각의 토큰(사전·제어)을 전부 같은 순서로 품는가(원문 덤프를 먼저 낸다)
-"$PY" "$T/units.py" --dump >/dev/null
-"$PY" "$T/textmap.py" --check
+tm "$PY" "$T/units.py" --dump >/dev/null
+tm "$PY" "$T/textmap.py" --check
 
-# 6. 한글 롬 경로 — **굴리는 이미지가 이 경로로 나온다.** 5번까지는 원문 배치만 보므로
-#    번역을 끼운 뒤에야 생기는 사고를 못 잡는다(2026-09-08 저장 소프트락: 조각을 다시 담다가
-#    `<E0>` 뒤의 `<E4>` 가 이웃과 떨어져 저장 문안이 옆 문안으로 흘러 들어갔다 —
-#    되읽기·왕복·무변경 구간 셋 다 초록이었다). 파일은 안 남긴다(`--project`).
-#    여기서 죽는 것: 흘러내림 이웃이 끊김 · 종료 꼴이 갈림 · 군집이 뱅크를 넘음 ·
-#    무변경 구간 · 사전/전투 UI 되읽기.
-"$PY" "$T/build.py" --project >/dev/null
+# 6. (11-27 삭제) 한글 롬 경로 투영 `build.py --project` — 15번 `check_real_build` 가 같은 `build_kr` 를 굽는다(`--project` = `--kr` 에서 이미지 쓰기만 뺀 것).
+#    같은 빌드를 두 번 만들던 것을 한 번으로(≈150초). 위 사고(저장 소프트락 — 흘러내림 이웃 · 종료 꼴 · 군집 뱅크 · 무변경 구간 · 사전/전투 UI 되읽기)는
+#    `build_kr` 안에서 죽으므로 15번 실패로 그대로 잡힌다. 꺼진 VWF 경로(8번)는 입력이 달라 따로 돈다.
 
 # 7. 조판 — 필드 조립형 시스템 메시지(도구·주문·상태 결과)에 **실제 후보 전체**(인물·도구·주문+레벨·수·장소)를
 #    넣어 17칸 창에 흘려 본다. 엔진은 17칸째에서 기계적으로 넘기므로 넘친 자리가 줄 첫 칸 부호·공백·어절 끊김이 된다
 #    (2026-09-27 — 「세리오스의 주문은 봉인되어 있다」+「!」 가 딱 17칸이라 「!」 가 고아가 됐다).
 #    🔴 필드·전투·씬 **전 영역**에서 tm-draft 아닌 위반이 하나라도 있으면 실패한다(종전엔 필드만 막아
 #    전투·씬이 되돌아가도 초록이었다 — 2026-09-27 전 세션 점검, 전투 조각에 위반을 넣어 실패 확인).
-"$PY" "$T/typeset.py" --check
+#    🔴 11-27 조판공유: 7(`typeset --check`) · 7b(`linemetrics`) · 24(`check_typeset_axes`) 를 **한 프로세스**에서 돌려 `typeset.wrap` 결과를 나눠 쓴다
+#    (`check_typeset_all.py` — 셋이 같은 문안 전량을 조판기에 세 번 태우던 것. 프로세스 안 메모뿐이라 낡은 결과가 남을 길이 없다). 24번은 아래에 자리만 남긴다.
+tm "$PY" "$T/check_typeset_all.py"
 
 # 7b. 줄·쪽 나눔 지표(번역 규칙 2-16, 마스터 10-26) — 대사 전량의 **조판 결과**로 센다: a 쪽 끝 한 어절 고아 · b 문장 중간 한 낱말 쪽 ·
 #    c 문장 중간 손 개행 · d 절째 내리면 들어가는데 쪼갠 줄. 기준선(`linemetrics_baseline.json`)보다 늘면 실패(래칫, 줄면 `--freeze`).
-"$PY" "$T/linemetrics.py" --check --show 0
 
 # 8. 대사창 가변 폭(VWF, `hook_vwf.py`) — **정본은 켜진 채**(마스터 판정 10-08)라 위 1~7번이 켠 경로를 본다. 꺼진 경로(`ED_VWF=0`,
 #    시험·대조용)도 같은 문안으로 조판 위반 없고 투영이 서는지 매번 본다 — 안 보면 꺼진 코드가 조용히 썩는다.
-ED_VWF=0 "$PY" "$T/typeset.py" --check
-ED_VWF=0 "$PY" "$T/build.py" --project >/dev/null
+tm env ED_VWF=0 "$PY" "$T/typeset.py" --check
+tm env ED_VWF=0 "$PY" "$T/build.py" --project >/dev/null
 
 # 9. 조사 일치(F8) — 을/를 받침 불일치 · 런타임 변수 뒤 고정 조사. 0건 유지. 단위 테스트가 검사기 자신을 지킨다
-"$PY" "$T/check_josa.py"
+tm "$PY" "$T/check_josa.py"
 
 # 9b. 부호 규칙(번역 규칙 2-11 `…` 뒤 반각 공백 · 2-12 `?!` 앞에 `…` · 1-7 `～` 뒤 마침표 금지, 마스터 10-12) — 0건 유지
 #     + 11-13 문장부호 전수(마스터 「게임별 문장부호 한번 검토」): 1-3 `...`·`・`·`… …` 잔존 금지 + `…` 개수 = round(원문 점/3) · 1-7 ASCII `~` · 1-1 ⁉‼ · `?.` 겹침 — 양성 대조 포함
-"$PY" "$T/check_punct.py"
+tm "$PY" "$T/check_punct.py"
 
 # 10. 화면 일본어(F7) — 칸(사전·지명·메뉴)은 미번역 0 이어야 한다. 문장은 분모와 함께 알리기만(번역 중)
-"$PY" "$T/check_jp_left.py"
+tm "$PY" "$T/check_jp_left.py"
 
 # 10a. 원판 사본 점검(마스터 11-17, PCE I 사고) — 우리가 번역해 바꾼 대본·사전 덩어리와 같은 바이트가 원판 이미지의 **영역 밖**에 따로 있거나 제품 확장 뱅크에 원문 그대로 있으면 실패(허용은 사유 적은 목록만)
-"$PY" "$T/check_orig_copies.py"
+tm "$PY" "$T/check_orig_copies.py"
 
 # 10b. 공유 꼬리 이음(관리자 11-06) — 분기·호출이 문장 한가운데로 들어가는 진입점마다 번역문에 `<@>` 라벨이 있어야 한다(없으면 어미·조사가 깨져 이어진다)
-"$PY" "$T/check_splice.py"
+tm "$PY" "$T/check_splice.py"
 
 # 11. 자기 표 0(마스터 10-08) — 게임 폴더에 JP→KR 표가 남았나. 정본에서 읽을 수 없는 값은 관리자 후보로 올리고 천장(own_tables_baseline.json)이 줄기만 한다
-"$PY" "$T/check_own_tables.py"
+tm "$PY" "$T/check_own_tables.py"
 
 # 12. 표 목표 — 메시지 포인터 표(main·alt1~3)의 목표가 번역 단위 목록(본체 구간) 안에 있나. 목록 밖 문장은 화면 일본어 게이트가 분모로도 못 본다
 #     (2026-10-18: 메인 표 101개가 본체 밖 `$05`·`$1E` 를 가리켰는데 통째로 일본어였다). 기준선(textmap/targets_outside.json)보다 늘면 실패, 반입하면 줄인다
-"$PY" "$T/check_targets.py"
+tm "$PY" "$T/check_targets.py"
 
 # 13. 문장 끝 사전 토큰 덤프 · 글 뒤로 간 화자 이름표 — 토큰 계약(5번)은 「들어 있나」만 봐서 위치를 못 본다. `tm-draft` 가 토큰을 문장 끝에 덤프해
 #     최종 롬에서 이름이 한 번 더 찍혔다(2026-10-18, 632조각). 기준선(textmap/tail_tokens_baseline.json)보다 늘면 실패
-"$PY" "$T/check_tail_tokens.py"
+tm "$PY" "$T/check_tail_tokens.py"
 
 # 14. 이름 뒤 조사 전수 — 정본 고유명사 전 목록(+사전이 푸는 이름) × 이/가·은/는·과/와·을/를 을 뒤 받침과 대조한다. 기존 조사 검사는 이 축을 많이 비켜 간다(md-ed2 「슬러그이」, 10-18)
-"$PY" "$T/check_josa_names.py"
+tm "$PY" "$T/check_josa_names.py"
 
 # 15. 제품 롬 실빌드 — 위 `--check`·`--project` 는 쓰기 직전까지만 간다(전투 UI 등 쓰기 경로 끝은 안 탄다). 정본 이름이 칸보다 길어도
 #     rc 0 에 낡은 롬이 남던 구멍(md-ed2, 10-18). 낡은 롬·`.failed` 를 지우고 보고하는 그 제품 롬을 `--kr` 로 굽는다 — 실패·산출물 없음이면 실패
-"$PY" "$T/check_real_build.py"
+tm "$PY" "$T/check_real_build.py"
 
 # 16. 번역 정본에 PUA(U+E000~F8FF) 0 — PS1 문안을 끌어올 때 딸려 오는 내부 자리표시 문자는 다른 기종 글리프로 구워진다(md-ed2 「약초구말이군」, 10-18)
-"$PY" "$T/check_pua.py"
+tm "$PY" "$T/check_pua.py"
 
 # 17. 토큰 자리 — 제어·사전 토큰이 원문과 같은 쪽(글 앞/뒤)에 있나. 토큰 계약(5번)은 순서만 봐서 PS1 문안 뒤에 토큰을 몰아 붙인 초안이 통과했다
 #     (「물건이옵니다.감사합니다.」·「주지.세리오스」·소니아 대사 무한 되풀이, 2026-10-19 qa). 0건 유지
-"$PY" "$T/check_token_order.py"
+tm "$PY" "$T/check_token_order.py"
 
 # 18. 쪽당 슬롯 한도 — 쪽 칸(17×4=68) + 고정 칸 예산이 글리프 슬롯 수 안인가. 넘으면 지금 쪽이 자기 슬롯을 뺏겨 글자가 다른 글자로 바뀐다
 #     (「기다 . 주시옵소서」·「이야기입니하고」, qa 2026-10-20 — 2단계 배정 `hook.V_LM` 의 전제). 0건 유지
-"$PY" "$T/check_page_slots.py"
+tm "$PY" "$T/check_page_slots.py"
 
 # 19. 구운 글리프끼리 같은 비트맵이면 실패 — ss-ed1+2 에서 글꼴 행 맞춤이 쉼표 꼬리를 잘라 반각 쉼표가 마침표와 같은 그림으로 구워졌다(문안 쉼표 3,983곳 전부 마침표, 10-20).
 #     롬에서 읽어 센다(`rawtab` 부호 그림 · 글리프 뱅크). 못 쟀으면 실패
-"$PY" "$T/check_glyph_dups.py"
+tm "$PY" "$T/check_glyph_dups.py"
 
 # 20. 구조 대조(마스터 10-22 「재배치사고 막는 정적검사」) — 15번이 구운 제품 롬을 원판과 **같은 길로 나란히 걸어** 제어 코드 열(색·창 지움·조건·화자·쪽 넘김·종결·
 #     호출/분기/점프와 그 목표)이 같은지 본다. 대사를 한 블록씩 띄우는 하네스·qa 로는 안 보이고 연속 재생에서만 드러나는 부류(ss-ed3 10-21: 대사 끝 채움 FF FF 가
 #     다음 블록 호출을 막아 첫 장면 대사 1,046블록이 빠짐)를 롬에서 직접 잡는다. 허용되는 달라짐은 재배치 장부(`relocations.tsv`, 빌드가 자동 생성)에 있는 것뿐 —
 #     장부가 빌드와 다르면(재배치가 바뀌었다) 실패, 알려진 어긋남(`ctrl_flow_known.tsv`)은 래칫(늘면 실패 · 안 나오면 지우라고 실패)
-"$PY" "$T/check_ctrl_flow.py"
+tm "$PY" "$T/check_ctrl_flow.py"
 
 # 21. 크롤 회귀(마스터 10-28) — 크롤 줄 폭 ≤ 224px · 크롤 조각 사이에 점프 조각이 안 낀다(크롤 엔진은 `F9` 를 몰라 주소 바이트를 글자로 찍는다)
-"$PY" "$T/check_crawl.py"
+tm "$PY" "$T/check_crawl.py"
 
 # 22. 마스터 판정 문안 잠금(마스터 10-30 판정 되돌림 점검) — 검수·재조판이 마스터 판정을 되돌리지 못하게 `master_rulings.json` 의 금지·필수 꼴을 지킨다(공용 판정기 + 어댑터 `tools/rulings_corpus.py`, 10-30 공용 이전)
 #     (ss-ed3 에서 「로그 씨」가 세 번 되살아났다). 판정을 받으면 거기 한 줄을 더한다.
-"$PY" "$ROOT/scripts/check/master_rulings.py" --game sfc-ed1
+tm "$PY" "$ROOT/scripts/check/master_rulings.py" --game sfc-ed1
 
 # 23. 호출 끝 개행 대조(마스터 10-30 띄어쓰기 개행 점검) — 원판 조각의 `<RETURN>` 앞 개행이 우리 조각의 `<FE>` 앞에도 있나. 사전 문장 토큰(`{D5:xx}`)은 끝 개행이 없어
 #     호출 복귀 뒤 글이 같은 줄에 붙었다(95자리 — 화면 전/후 촬영으로 확정). 예외 없음
-"$PY" "$T/check_call_newline.py"
+tm "$PY" "$T/check_call_newline.py"
 
 # 24. 조판 축 전수(마스터 10-31 「조판검사 — 첫칸공백·고아부호·빈줄개행·여러 창 균등 분배 … 색누락도」, 번역 규칙 2 전부 + 4-6) — 실제로 굽는 글(`Typesetter` 결과)을 **씬·전투·시스템 전 문안**에서 축별로 센다:
 #     첫 칸 공백 · 고아 부호 · 빈 줄 · 부호 앞/뒤 공백 · 낱말 속 접힘 · 넘침 · 마지막 창 한 어절(h) · 창 줄 수 치우침(h2) · 전투 보상 줄 · 색 열기/닫기 수가 원판과 같은가 · 색이 낱말 한가운데서 열리나 → 전부 0.
 #     쪽 끝 한 어절 고아(a)·문장 중간 한 낱말 쪽(b)은 기준선 래칫. 축마다 일부러 틀린 글을 먹여 못 세면 실패(양성 대조) — 줄 지표(`linemetrics`, 씬만)를 전 영역으로 넓힌 것
-"$PY" "$T/check_typeset_axes.py"
+# (24 는 위 7 의 `check_typeset_all.py` 가 함께 돈다 — `check_typeset_axes.py` 단독 실행도 그대로 된다)
 
 # 25. 문안 경보 둘(관리자 11-13) — ① 반말 줄 안 듣는 이 높임 「-시-」 섞임 ② 원문 대비 길이 급감. 기준선 래칫(새로 늘면 실패) + 양성 대조. 「그대」 금지는 master_rulings 게이트가 맡는다
-"$PY" "$T/check_text_alarms.py"
+tm "$PY" "$T/check_text_alarms.py"
+
+echo "  ⏱ 게이트 합계 $(( $(date +%s) - GATE_T0 ))s"

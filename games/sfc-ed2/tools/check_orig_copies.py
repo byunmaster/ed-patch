@@ -51,7 +51,7 @@ def kana_count(b: bytes) -> int:
 
 
 def default_rom() -> Path:
-    return common.BUILD_DIR / "sfc-ed2" / "Dragon Slayer - Eiyuu Densetsu 2 (KR).sfc"
+    return common.BUILD_DIR / common.BUILD_TAG / "Dragon Slayer - Eiyuu Densetsu 2 (KR).sfc"
 
 
 def blobs(orig: bytes) -> list[tuple[str, bytes]]:

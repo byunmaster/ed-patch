@@ -16,7 +16,9 @@
   n blankline 빈 줄 개행(규칙 2-18, 마스터 11-08) — 쪽(둘째 창부터) 머리가 빈 줄이거나 창 안쪽에 빈 줄이 낀다. 구간 머리의 `\\n` 은 화자 줄 개행(헤더가 앞 조각에 있다)이라 화면에 빈 줄이 안 생겨 센 대상 밖(원판도 같은 구조 — 11-08 화면 확인)
   e compound   굳은 [명사+명사] 구가 줄·쪽 끝에서 갈렸다 — 앞 어절이 조사·어미로 안 끝나고 같은 이음이 문안 전량에 2회 이상"""
 
+import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -90,6 +92,39 @@ def typeset_all(glue: bool = True) -> dict[str, str]:
     return res
 
 
+_MEMO = common.WORK / "cache" / "typeset_all.json"
+
+
+def _input_key() -> str:
+    """조판 결과를 정하는 입력의 지문 — 도구 코드(tools/)·게임 소스(textmap·정본 json·장부)·shared/ 전부·원본 롬·ED_* 환경변수.
+    하나라도 바뀌면 메모를 안 쓴다(같은 지문일 때만 재사용 — 게이트 안 조판 중복 제거)."""
+    h = hashlib.sha1()
+    root = Path(__file__).resolve().parents[3]
+    game = Path(__file__).resolve().parents[1]
+    files = [f for d in (game / "tools", game / "textmap", root / "shared") for f in d.rglob("*") if f.is_file() and "__pycache__" not in f.parts]
+    files += [f for f in game.iterdir() if f.is_file()]
+    for f in sorted(files):
+        h.update(f.relative_to(root).as_posix().encode() + b"\0" + hashlib.sha1(f.read_bytes()).digest())
+    h.update(hashlib.sha1(common.rom_bytes()).digest())
+    h.update(repr(sorted((k, v) for k, v in os.environ.items() if k.startswith("ED_"))).encode())
+    return h.hexdigest()
+
+
+def save_memo(res: dict[str, str]) -> None:
+    """`typeset_all()`(glue=True) 결과를 입력 지문과 함께 남긴다 — 뒤 단계(조판 지문)가 같은 조판을 다시 돌리지 않게."""
+    _MEMO.parent.mkdir(parents=True, exist_ok=True)
+    _MEMO.write_text(json.dumps({"key": _input_key(), "res": res}, ensure_ascii=False), encoding="utf-8")
+
+
+def load_memo() -> dict[str, str] | None:
+    """메모의 지문이 지금 입력과 같을 때만 돌려준다(아니면 None → 호출자가 직접 조판)."""
+    try:
+        d = json.loads(_MEMO.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d["res"] if d.get("key") == _input_key() else None
+
+
 def _pages(text: str) -> list[list[str]]:
     t = re.sub(r"<1e>.*?<04>\n?", "", text, flags=re.S)
     t = re.sub(r"<E[01]:\d+>", "\x01", t)  # 이름 변수 자리 — 줄 머리 부호가 이름 뒤 조각이면 고아 부호가 아니다
@@ -147,6 +182,8 @@ def main() -> None:
         T.CLAUSE, T.LINE_CLAUSE, T.SOFTNL = 0, 0, 0
     T.LEANS.clear()
     res = typeset_all(glue=not OLD)
+    if not OLD:
+        save_memo(res)
     lean_texts = set(T.LEANS)
     m = measure(res)
     m["lean"] = sorted(k for k, a in ARGS.items() if a[0] in lean_texts)  # 붙임을 포기해 창 수를 지킨 구간 — 퇴행 판정에서 뺀다(규칙 2-17)

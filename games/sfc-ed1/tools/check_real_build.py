@@ -2,9 +2,10 @@
 
 `build.py --check`·`--project` 는 쓰기 직전까지만 간다. 정본 이름이 칸보다 길어 쓰기 경로(전투 UI 등)가
 죽어도 rc 0 이고 낡은 롬이 그대로 남아 「초록」으로 보고될 수 있다(md-ed2 발견, 10-18).
-그래서 여기서: ① 낡은 이미지·`.failed` 를 먼저 지우고 ② `build.py --kr` 을 제품 꼬리표로 돌려
+그래서 여기서: ① 낡은 이미지·`.failed` 를 먼저 지우고 ② `build.py --kr` 을 (꼬리표 미지정이면 제품 꼬리표로) 돌려
 ③ 종료 코드 0 · `.failed` 없음 · 이미지 하나 · manifest 해시 일치 가 아니면 실패한다.
-시험용 환경 변수(`ED_DEBUG`·`ED_BUILD_TAG`·`ED_VWF`)는 걷어 낸다 — 시험 칸에 굽고 초록을 말하면 안 된다.
+디버그·VWF 끔 스위치(`ED_DEBUG`·`ED_VWF`)는 걷어 낸다 — 시험 빌드로 초록을 말하면 안 된다.
+꼬리표(`ED_BUILD_TAG`)는 **따른다** — 지정하면 그 칸(`test-*`)에 굽고 제품 칸은 건드리지 않는다(11-28: 걷었더니 시험용 게이트가 제품 칸 `sfc` 를 덮었다).
 
   python3 tools/check_real_build.py
 """
@@ -18,7 +19,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 KR_NAME = "Dragon Slayer - Eiyuu Densetsu (KR).sfc"
-TEST_ENV = ("ED_DEBUG", "ED_BUILD_TAG", "ED_VWF")
+TEST_ENV = ("ED_DEBUG", "ED_VWF")
 
 
 def clean(d: Path) -> int:

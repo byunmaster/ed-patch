@@ -33,7 +33,7 @@ def main() -> int:
     if rom is None:
         import glob
 
-        rom = Path(glob.glob(str(common.BUILD_DIR / "sfc-ed2" / "*.sfc"))[0]).read_bytes()
+        rom = Path(glob.glob(str(common.BUILD_DIR / common.BUILD_TAG / "*.sfc"))[0]).read_bytes()
     src = common.rom_bytes()
     t = common.snes2off(monsters.TABLE)
     bad = []

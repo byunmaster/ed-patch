@@ -477,11 +477,24 @@ def menu_bake(out: bytearray, rom: bytes) -> dict:
     used_codes: list[int] = []
     too_long: list[str] = []
 
+    late = {"on": False, "pool": []}  # 🔴 12-02: 일본어 라벨 창을 다 다시 구운 **뒤**(디버그 창이 마지막으로 부른다)엔 그 라벨이 쓰던 옛 타일이 풀려 있다 — 원본 롬으로 잰 풀(92)이 다 차면 그 풀려난 코드를 이어서 쓴다
+
     def slot(ch: str) -> int:
         if ch not in slot_of:
-            if len(used_codes) >= len(pool):
-                raise SystemExit(f"메뉴 상주 글리프 자리가 모자란다: {''.join(slot_of)} + {ch}")
-            c = pool[len(used_codes)]
+            if len(used_codes) < len(pool):
+                c = pool[len(used_codes)]
+            else:
+                if not late["on"]:
+                    raise SystemExit(f"메뉴 상주 글리프 자리가 모자란다: {''.join(slot_of)} + {ch}")
+                if not late["pool"]:
+                    late["pool"] = [
+                        x
+                        for x in tiles.overwritable(bytes(out), tiles.layout_tiles(bytes(out)), keep_codes(rom) | set(used_codes))
+                        if x not in used_codes
+                    ]
+                if not late["pool"]:
+                    raise SystemExit(f"메뉴 상주 글리프 자리가 모자란다(늦은 풀도 바닥): {''.join(slot_of)} + {ch}")
+                c = late["pool"].pop(0)
             used_codes.append(c)
             t = code_tile[c]
             bake_glyph(out, sheet, t, hangul_font.render(ch, font), hangul_font.CELL_W == 8)
@@ -564,6 +577,19 @@ def menu_bake(out: bytearray, rom: bytes) -> dict:
 
     monster_status.bake(out, rom)
     loose = bake_loose_boxes(out, rom, slot, code_tile)
+    # 시스템 창 5번째 「디버그」 + 디버그 창 — 제품 롬 기본(마스터 11-27). 같은 배정기로 라벨 글리프를 굽는다
+    import sysdebug
+
+    def cell(ch: str) -> tuple[int, int]:
+        if "가" <= ch <= "힣" or "Ａ" <= ch <= "Ｚ" or "\ue000" <= ch <= "\ue0ff":  # 마지막 = 반 칸 공백을 합성한 칸 글리프
+            t = slot(ch)
+        else:
+            t = code_tile[half[ch]]  # 반각(숫자·영문)은 원본 타일을 그대로 가리킨다
+        return t, t + 0x10
+
+    late["on"] = True
+    sysdebug.apply(out, rom, slot, cell)
+    done.append(("시스템 창 디버그", sysdebug.LABEL))
     return {
         "glyphs": "".join(slot_of),
         "labels": len(done),
@@ -733,17 +759,13 @@ def mutable_ranges() -> list[tuple[int, int]]:
         o2 = common.snes2off(a + 0x100)
         r.append((o2, o2 + 16))
     r += hook.patch_ranges()
-    import debugkey
-
-    r += debugkey.patch_ranges()
     if common.DEBUG:
         import debugpatch
 
         r += debugpatch.patch_ranges()
-    if common.DEBUG_QA:
-        import qadebug
+    import sysdebug
 
-        r += qadebug.patch_ranges()
+    r += sysdebug.patch_ranges()
     b = common.snes2off(NAME_BOX)  # 파티 이름 상자(구워진 타일맵)
     r.append((b, b + NAME_STRIDE * NAME_COUNT))
     b = common.snes2off(HUD_ATO)  # HUD E 줄 머리 「あと」 타일 두 장
@@ -773,7 +795,8 @@ def mutable_ranges() -> list[tuple[int, int]]:
     import tiles  # 상주 글리프를 구울 수 있는 자리 전부(실제로 구운 것은 그 부분집합이다)
 
     ct = tiles.code_tile(rom)
-    for c in tiles.overwritable(rom, tiles.layout_tiles(rom), keep_codes(rom)):
+    # 12-02: 라벨 창을 다시 구운 뒤엔 그 창의 옛 타일이 풀려 늦게 배정되는 글리프(`menu_bake` 의 `late` 풀)가 거기 앉는다 — 배치 표 제외 없이 잰 덮어써도 되는 코드 전부가 상한이다
+    for c in tiles.overwritable(rom, set(), keep_codes(rom)):
         for t0 in (ct[c], ct[c] + 0x10):
             r.append((sheet + 8 * t0, sheet + 8 * (t0 + 1)))
     for t0 in punct_tiles(rom):  # 한국식 문장부호 타일 넷(위·아래)
@@ -989,6 +1012,7 @@ def kr_items(
     import places
 
     texts += places.glyph_texts()  # 지명(HUD·로드 메뉴) — 표 밖 문안
+    texts += dicts.item_list_names()  # 메뉴 창용 아이템 이름(공백 반 칸 합성) — 표 D2L
     texts.append(
         hook.josa_chars()
     )  # 런타임 조사 16형태 — 훅이 색인으로 집는다(문안에 없어도 필요하다)
@@ -1703,28 +1727,28 @@ def build_kr(
         )
         led.snap(out, "사전·전투 UI 이관")
         _base = dynamic_slots(out, rom, poc["resident_codes"])
+        _crawl = crawl_slots(out, rom, _base)
+        import tiles as _tiles
+
+        # 🔴 12-01 잔상 근본 ②: 오프닝·엔딩 전용 코드를 **빈 타일 쌍으로 옮겨** 인게임에서도 쓴다(`tiles.REMAP_TOP_TILES`) — 인게임 풀 51 → ~149
+        _remap = _tiles.remap_plan(_crawl, _tiles.layout_tiles(out)) if os.environ.get("ED_NO_REMAP") != "1" else {}
+        _crawl = [c for c in _crawl if c in _remap] + [c for c in _crawl if c not in _remap]
         hk = hook.apply(
             out,
             rom,
             k["rep"],
-            _base + crawl_slots(out, rom, _base),
-            xfrom=len(_base),
-            item_table=dk["tables"][0xD2],
-            place_tables=(dk["지명"]["a"], dk["지명"]["b"], dk["지명"]["c"]),
+            _base + _crawl,
+            xfrom=len(_base) + len(_remap),
+            remap=_remap,
+            item_table=dk["tables"]["D2L"],
+            place_tables=(dk["지명"]["a"], dk["지명"]["b"], dk["지명"]["c"], dk["지명"]["e"]),
             spell_table=dk["런타임 치환"]["주문 표 주소"],
         )
         led.snap(out, "렌더러 훅")
-        import debugkey
-
-        dk["디버그 진입키"] = debugkey.apply(out, rom)  # 제품 롬 — 주메뉴 L+R+Select 1초(마스터 11-07, 종전 필드 L+R 1초 대체)
         if common.DEBUG:  # 🔴 시험 빌드 전용 — 제품 롬(ED_DEBUG 없음)은 이 줄을 안 지난다
             import debugpatch
 
             dk["디버그 진입"] = debugpatch.apply(out, rom)
-        if common.DEBUG_QA:  # 🔴 QA 전용(마스터 11-18) — ED_DEBUG_QA=1 빌드에만
-            import qadebug
-
-            dk["QA 디버그"] = qadebug.apply(out, rom)
 
     if with_hook:
         dicts.verify(out, k["rep"])  # 🔑 **체인이 다 끝난 롬**에서 게임의 포인터를 따라 되읽는다

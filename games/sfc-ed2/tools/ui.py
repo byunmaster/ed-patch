@@ -102,12 +102,14 @@ def put_rows(rom: bytearray, addr: int, rows: list[bytes], writes: list, n: int 
     writes.append((o + 5, o + 5 + n * stride))
 
 
-def move_block(rom: bytearray, src: bytes, addr: int, new_addr: int, rows: list[bytes], writes: list, w: int | None = None) -> int:
+def move_block(rom: bytearray, src: bytes, addr: int, new_addr: int, rows: list[bytes], writes: list, w: int | None = None, grow: bool = False) -> int:
     """창 블록을 `new_addr`(확장 뱅크)로 옮기며 stride·w 를 줄 내용에 맞춰 넓힌다. 창 폭은 줄 **전체**(앞뒤 공백 포함) px 로 잡는다 —
     원본도 앞뒤에 반각 공백 1~2 개를 두어 글자가 테두리에 안 닿게 한다(공백 없이 넘기면 마지막 글자가 잘린다, 2026-10-12 에뮬 실측). 이 블록을 가리키는 즉치 포인터를 전부 고친다.
     반환 = 다음 빈 주소(`new_addr` + 블록 길이)."""
     o = common.snes2off(addr)
     x, y, w0, n, _stride = src[o : o + 5]
+    if grow:
+        n = len(rows)  # 줄 수를 늘린 블록 — 머리의 줄 수가 새 값이 된다
     if len(rows) != n:
         raise SystemExit(f"{common.fmt(addr)}: 줄 수 {len(rows)} ≠ {n}")
     stride = max(len(r) for r in rows) + 1

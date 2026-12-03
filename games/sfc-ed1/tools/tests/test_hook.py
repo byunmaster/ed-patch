@@ -113,6 +113,8 @@ ENTRY = {
     "placecopy_a": (True, False, "far"),  # 지명(HUD) — 여섯째 문
     "placecopy_b": (True, False, "far"),  # 지명(로드 메뉴)
     "placecopy_c": (True, False, "far"),  # 지명(로드 메뉴 슬롯 줄)
+    "placecopy_d": (True, False, "far"),  # 지명(디버그 창 워프 목록 — HUD 복사와 달리 고정을 안 푼다)
+    "placecopy_e": (True, False, "far"),  # 지명(필드 워프의 날개 도착지 목록 — 왼쪽 맞춤 표 e, 11-28)
     "spellcopy": (True, False, "far"),  # 필드 주문 목록(B2)
     "name13": (False, False, "far"),  # 13칸 고정 — 다섯째 문(원본은 MVN). 호출자가 REP #$30
     "name13_v": (False, False, "far"),  # A4 값(목적지 $030F)
@@ -121,6 +123,13 @@ ENTRY = {
     "fetch": (True, False, "near"),
     "alloc": (True, False, "near"),
     "q_wait": (True, False, "near"),
+    "live_scan": (True, False, "near"),  # NMI 안 화면 기준 슬롯 수명(BG1 타일맵 훑기) — drain 끝에서 JSR
+    "is_fin": (False, False, "chunk"),  # inval_step: 끝 칸까지 봤다 — 깃발을 내리고 나간다
+    "is_go": (True, False, "chunk"),  # inval_step: 이른 RTS 뒤 본체
+    "inval_step": (True, False, "near"),  # NMI 안 미룬 슬롯 비우기(큰 VRAM 전송 뒤 NMI 여러 번에 나눠) — 시간 보호 뒤 JSR
+    "inval_blk": (True, False, "far"),  # `$00:AB85` 의 JSL — VRAM 블록 전송 직전 슬롯 오너 무효화
+    "ls_go": (True, False, "chunk"),  # live_scan 의 이른 RTS 뒤(컨텍스트 ≠ 0 이 아닐 때 본체)
+    "ls_sw": (False, False, "chunk"),  # live_scan: 한 바퀴 끝 — TMP → LIVE
     "josa": (True, False, "near"),
     "upload": (True, False, "near"),
     "cache_reset": (True, False, "near"),  # 오프닝 페이지 경계에서 오너 표를 비운다
@@ -172,6 +181,7 @@ VWF_ENTRY = {
     "vwf_ldg_n": (True, False, "near"),
     "wk_nm": (True, False, "near"),
     "vwf_cellmix": (True, False, "near"),
+    "cm_y7": (True, False, "chunk"),  # 노랑 칸 + 하늘 글자 혼합(팔레트 7) — cm_end 의 RTS 뒤 덩이
     "vwf_nmi_pal": (True, False, "near"),
     "vwf_refresh": (True, False, "near"),
     "vwf_fitchk": (True, False, "near"),

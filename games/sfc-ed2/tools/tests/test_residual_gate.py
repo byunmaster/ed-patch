@@ -28,7 +28,7 @@ class ResidualGate(unittest.TestCase):
             self.assertIn(h, starts)
 
     def _kr(self):
-        p = common.BUILD_DIR / "sfc-ed2" / "Dragon Slayer - Eiyuu Densetsu 2 (KR).sfc"
+        p = common.BUILD_DIR / common.BUILD_TAG / "Dragon Slayer - Eiyuu Densetsu 2 (KR).sfc"
         if not p.exists():
             self.skipTest("제품 롬 없음")
         return bytearray(p.read_bytes())

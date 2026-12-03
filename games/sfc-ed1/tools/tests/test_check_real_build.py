@@ -92,5 +92,51 @@ class Main(unittest.TestCase):
         self.assertEqual(rc, 1)
 
 
+class TagFollowed(unittest.TestCase):
+    """🔴 꼬리표(ED_BUILD_TAG)를 걷지 않는다 — 시험 꼬리표로 돌리면 제품 칸은 그대로여야 한다(11-28 제품 칸 덮임)."""
+
+    def test_env_tag_is_kept(self):
+        import os
+
+        self.assertNotIn("ED_BUILD_TAG", C.TEST_ENV)
+        saved = os.environ.get("ED_BUILD_TAG")
+        os.environ["ED_BUILD_TAG"] = "test-keep"
+        try:
+            for k in C.TEST_ENV:
+                os.environ.pop(k, None)
+            self.assertEqual(os.environ.get("ED_BUILD_TAG"), "test-keep")
+        finally:
+            if saved is None:
+                os.environ.pop("ED_BUILD_TAG", None)
+            else:
+                os.environ["ED_BUILD_TAG"] = saved
+
+    def test_product_slot_untouched_when_tag_differs(self):
+        import common
+
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        prod = d / "sfc"
+        prod.mkdir()
+        _good(prod)
+        tagged = d / common.BUILD_TAG
+        if tagged == prod:
+            self.skipTest("현재 꼬리표가 제품 꼬리표다")
+        tagged.mkdir()
+        saved = (common.BUILD_DIR, C.subprocess.run)
+        common.BUILD_DIR = d
+
+        def fake(*a, **k):
+            _good(tagged)
+            return subprocess.CompletedProcess([], 0)
+
+        C.subprocess.run = fake
+        try:
+            self.assertEqual(C.main(), 0)
+        finally:
+            common.BUILD_DIR, C.subprocess.run = saved
+        self.assertTrue((prod / C.KR_NAME).exists())  # 제품 칸 불변
+
+
 if __name__ == "__main__":
     unittest.main()
