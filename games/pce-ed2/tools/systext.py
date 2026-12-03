@@ -769,7 +769,7 @@ def _has_kana_or_kanji(b: bytes) -> bool:
 
 
 def is_menu_chunk(d: bytes) -> bool:
-    """패키지의 짧은 메뉴 덩이(상점 「살래요/팔래요」 · 「예/아니오」) — 줄마다 `01` 로 시작하고 대사 제어(`12`~`16`)가 없다."""
+    """패키지의 짧은 메뉴 덩이(상점 「살래요/팔래요」 · 「예/아니요」) — 줄마다 `01` 로 시작하고 대사 제어(`12`~`16`)가 없다."""
     lines = d.split(b"\x00")[:-1]
     if not lines or len(lines) > 2:
         return False

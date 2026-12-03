@@ -217,7 +217,7 @@ def _plan_one(rel, raw, tab: font.GlyphTable, dialogue_allowed: set[str] | None,
     for a, d in orig_decoded.items():
         if chapter.is_chapter_chunk(d):  # 장 제목 띠(장 카드)
             decoded[a] = chapter.blank(d) if rel in chapter.BLANK_RELS else chapter.edit(d, tab)  # 디버그·배틀 테스트 마을은 띠에 마을 제목 줄이 뜬다 — 장 제목 줄은 빈 칸으로(11-10)
-        elif systext.is_menu_chunk(d):  # 상점·예/아니오 메뉴 덩이
+        elif systext.is_menu_chunk(d):  # 상점·예/아니요 메뉴 덩이
             decoded[a] = systext.edit_menu_chunk(d, tab, MISSING_LABELS)
         else:  # 지명 라벨(패널 지명 · 왕국·도시 목록) — 정본에 없는 문구는 MISSING_LABELS 에 모은다
             decoded[a] = labels.edit_chunk(d, tab, MISSING_LABELS)
