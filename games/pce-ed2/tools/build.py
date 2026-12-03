@@ -336,7 +336,7 @@ def _missing_chars(rel, static: set[str]):
         d = package.decode_chunk(pkg, a, b)[0]
         for _li, _p, spk, txt in dialogue.candidates(rel, a, d):
             cnt.update(
-                set(c for c in "".join(txt + (spk or "")) if c not in " \u3000\n\f§") - static
+                set(c for c in "".join(txt + (spk or "")) if c not in " \u3000\n\f\v§") - static
             )
     for c in (
         codestr.chars_by_pkg().get(rel, set()) - static
@@ -493,7 +493,7 @@ def plan_program(
         kagi.install(prog, kagi.codes_for(chars))
         debugsw.install(
             prog
-        )  # 디버그 메뉴 숨김 제스처(필드에서 SELECT 1초) — 제품 롬에 들어간다(마스터 10-21 판정 19 A)
+        )  # 디버그 메뉴 「기타 > 디버그」 항목 — 제품 롬에 들어간다(마스터 10-21 판정 19 A)
         if debugqa.enabled():  # QA 전용 보강(ED_DEBUG_QA=1 + qa-debug/test-* 꼬리표) — 제품 롬 불변
             debugqa.install(prog)
     return prog
@@ -664,7 +664,7 @@ def build(edits_path: Path | None, trim: bool, dialogue_on: bool = True) -> Path
     work_dir.mkdir(parents=True, exist_ok=True)
     iso = work_dir / f"{common.ROM_STEM}.iso"
     cue = work_dir / f"{common.ROM_STEM}.cue"
-    for p in (iso, cue, Path(str(iso) + ".src"), work_dir / f"{common.ROM_STEM}.iso.failed"):
+    for p in (iso, cue, Path(str(iso) + ".src"), Path(str(iso) + ".key"), work_dir / f"{common.ROM_STEM}.iso.failed"):
         if p.exists():
             p.unlink()
     try:
@@ -678,6 +678,9 @@ def build(edits_path: Path | None, trim: bool, dialogue_on: bool = True) -> Path
     src = Path(str(iso) + ".src")
     if src.exists():
         os.replace(src, Path(str(final) + ".src"))
+    key = Path(str(iso) + ".key")
+    if key.exists():
+        os.replace(key, Path(str(final) + ".key"))
     os.replace(iso, final)
     for leftover in work_dir.iterdir():
         leftover.unlink()
@@ -721,8 +724,12 @@ def _build(edits_path, iso: Path, cue: Path, trim: bool, dialogue_on: bool = Tru
         check_full_layout(iso, cue)
     raw = load_edits(edits_path) if edits_path else []
 
-    def attempt(margin: int):
-        """한 번의 계획 — 정적 풀 여유 `margin` 으로 글자를 고르고 끝까지 계획한다. 풀이 넘치면 `hook.PoolOverflow`."""
+    caps_memo: dict = {}
+
+    def attempt(margin: int, probe: bool = False):
+        """한 번의 계획 — 정적 풀 여유 `margin` 으로 글자를 고르고 끝까지 계획한다. 풀이 넘치면 `hook.PoolOverflow`.
+        `probe` = 여유 탐색용 — 풀이 넘치는지만 본다(번호 확정 직후 본 프로그램 계획을 먼저 돌려 `PoolOverflow` 를 낸다). 3차 계획(패키지 지역 글리프 이분 탐색, 한 번에 ~280초)은
+        본 프로그램 계획에 영향이 없어(실측: 같은 +N 초과) 건너뛴다 — 여유가 정해진 뒤 한 번만 끝까지 돈다(11-27 중복 제거: 34분 → 약 10분, 결과 바이트 불변)."""
         tab = font.GlyphTable()
         plan_packages(raw, tab)  # ① 수집 — 글자를 모은다(패키지 · 시스템 문구)
         battlecode.collect(tab)  # 본편 밖(배틀 테스트 씬) 코드 문장의 글자도 정적 풀로
@@ -732,7 +739,10 @@ def _build(edits_path, iso: Path, cue: Path, trim: bool, dialogue_on: bool = Tru
             dialogue_on
         ):  # 대사 — 글리프 풀 예산 안에서 쓸 글자를 정하고, 그 글자만 쓰는 줄을 번역한다
             cap = hook.pool_capacity(prog0) - margin
-            caps = _pkg_caps(raw, tab)
+            ck = tuple(tab.chars)  # 수집 뒤 글자 목록이 같으면 눈금도 같다 — 여유 탐색 시도마다 25초씩 다시 재던 것을 한 번만
+            if ck not in caps_memo:
+                caps_memo[ck] = _pkg_caps(raw, tab)
+            caps = dict(caps_memo[ck])
             allowed = dialogue.choose(set(tab.chars), cap - len(tab.chars), caps)
             plan_packages(raw, tab, allowed)
         dialogue.STATS.clear()
@@ -740,6 +750,9 @@ def _build(edits_path, iso: Path, cue: Path, trim: bool, dialogue_on: bool = Tru
         MARKS_PARTIAL.clear()
         chars = tab.freeze()  # ② 번호 확정(코드포인트순, 결정적)
         glyph24 = [font.pool_glyph(ch) for ch in chars]
+        if probe:
+            plan_program(tab, glyph24, chars)
+            return None
         plan = plan_packages(
             raw, tab, set(tab.map), local=dialogue_on
         )  # ③ 같은 계획을 진짜 코드로 다시(+ 패키지별 지역 글리프)
@@ -749,7 +762,7 @@ def _build(edits_path, iso: Path, cue: Path, trim: bool, dialogue_on: bool = Tru
     margin = POOL_MARGIN
     while True:  # 정적 풀이 넘치면(수집 뒤 늘어난 글자) 여유를 그만큼 늘려 처음부터 다시 — 상수 여유가 모자라도 빌드가 안 깨진다
         try:
-            tab, plan, prog, glyph24, chars = attempt(margin)
+            attempt(margin, probe=dialogue_on)
             break
         except hook.PoolOverflow as e:
             if not dialogue_on:
@@ -760,11 +773,12 @@ def _build(edits_path, iso: Path, cue: Path, trim: bool, dialogue_on: bool = Tru
         for step in (8, 4, 2, 1):
             while margin - step >= POOL_MARGIN - 16:
                 try:
-                    tab2, plan2, prog2, glyph242, chars2 = attempt(margin - step)
+                    attempt(margin - step, probe=True)
                 except hook.PoolOverflow:
                     break
                 margin -= step
-                tab, plan, prog, glyph24, chars = tab2, plan2, prog2, glyph242, chars2
+    tab, plan, prog, glyph24, chars = attempt(margin)  # 정해진 여유로 끝까지 한 번
+    if dialogue_on:
         print(f"  글리프 풀 여유 {margin} · 정적 글리프 {len(chars)}자")
     if dialogue_on:
         print(
@@ -829,6 +843,9 @@ def _build(edits_path, iso: Path, cue: Path, trim: bool, dialogue_on: bool = Tru
     import romtag
 
     romtag.stamp(str(iso))
+    import buildkey
+
+    buildkey.stamp(str(iso), trim, dialogue_on, edits_path)
     print(f"빌드 OK: {iso}  sha1 {common.sha1_of(iso)}")
 
 

@@ -15,6 +15,7 @@ class Sim:
         self.i = 0
         self.sp = 0xFF
         self.pc = 0
+        self.inside = None  # (시작, 끝) — 이 범위 안으로 가는 JMP 는 끝내지 않고 따라간다
         self.log = []
 
     # --- 메모리
@@ -282,7 +283,11 @@ class Sim:
             p = self.fetch16() + self.x
             self.wr(p, self.nz(self.rd(p) + 1))
         elif op == 0x4C:
-            return self.fetch16()
+            t = self.fetch16()
+            if self.inside and self.inside[0] <= t < self.inside[1]:  # 루틴 안쪽 점프(분기 범위 밖 — 11-27 wrap 부호 처리)는 따라간다
+                self.pc = t
+                return None
+            return t
         elif op == 0x60:
             if self.sp == start_sp:
                 return -1

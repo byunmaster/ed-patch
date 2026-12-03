@@ -20,6 +20,7 @@ import dialog
 import jptext
 import package
 import typeset
+import voicetime
 
 MAP = common.GAME_DIR / "data" / "align_map.json"
 PS1 = common.ROOT / "games" / "ps1-ed1+2" / "script"
@@ -68,7 +69,7 @@ def own() -> dict:
                 if not ln.strip() or ln.startswith("#"):
                     continue
                 cols = ln.split("\t")
-                _own[cols[0]] = (cols[1].replace("¶", "\f"), cols[2] if len(cols) > 2 and cols[2] else None)
+                _own[cols[0]] = (cols[1].replace("¶", "\f").replace("\\n", "\v"), cols[2] if len(cols) > 2 and cols[2] else None)
     return _own
 
 
@@ -608,7 +609,7 @@ def edit_chunk(rel: int, chunk: int, decoded: bytes, tab, allowed: set[str] | No
             body += b"\x60"
         if p.speaker is not None:
             head += b"\x16" + tab.enc(spk) + b"\x14" + p.post
-        lines[li] = head + body + p.tail
+        lines[li] = voicetime.fit(f"{rel}:{chunk}:{li}", lines[li], head + body + p.tail)  # 음성 자동 진행 창 — 원문 창 길이에 맞춘다(표에 있는 줄만, 11-27)
     return b"\x00".join(lines)
 
 
