@@ -288,6 +288,7 @@ PEND_D = 0x7EF84A  # 워드: 미룬 슬롯 비우기 — 전송 구간 시작(�
 PEND_E = 0x7EF84C  # 워드: 끝(배타)
 PEND_I = 0x7EF84E  # 바이트: 다음에 볼 슬롯
 PEND_F = 0x7EF84F  # 바이트: 1 = 미룬 일이 있다
+V_SKIPN = 0x7EF850  # 바이트: NMI 맨 앞 시간 보호로 **연달아** 건너뛴 횟수 — 2 번 건너뛰면 세 번째는 건너뛰지 않는다(건너뛰는 동안 `live_scan` 도 멈춰 화면에 쓰이는 슬롯을 재배정해 글자가 반쪽씩 섞였다, 12-02 오프닝 캡처·`MR_FSKIP` 재현)
 INVAL_STEP_N = 25  # 미룬 슬롯 비우기 NMI 당 칸 수(칸당 ~100 사이클 → ~11 스캔라인)
 LIVE_PER_NMI = 32  # NMI 한 번에 훑는 타일맵 칸 수(32칸 × 32프레임 = 한 바퀴 ≈ 0.5초) — 강제 블랭크가 화면 안으로 번지지 않게 작게 둔다
 OWNER_BASE = VAR + 96  # 슬롯별 「지금 이 슬롯이 담은 글리프」 — nslot 만큼(build_payload 가 정한다)
@@ -1731,7 +1732,7 @@ def build_payload(
     a.cpx(imm=0x0044, m16=True)
     a.bne(label="d_liveclr")
     a.lda(imm=0x00)
-    for v in (V_HEAD, V_TAIL, V_NEXT, V_PEND_N, V_OVERFLOW):
+    for v in (V_HEAD, V_TAIL, V_NEXT, V_PEND_N, V_OVERFLOW, V_SKIPN):
         a.op("sta", addr=v, mode="long")
     a.lda(imm=0xFF)
     a.op("sta", addr=V_JB, mode="long")  # 조사: 글리프로 판정
@@ -1776,16 +1777,16 @@ def build_payload(
     a.op("lda", addr=0x00213D, mode="long")
     a.op("and", imm=0x01)
     a.beq(label="d_g1")
-    a.jmp(addr="d_fin", mode="abs")
+    a.jmp(addr="d_sk1", mode="abs")
     a.label("d_g1")
     a.xba()
     a.cmp(imm=225)
     a.bcs(label="d_g2")
-    a.jmp(addr="d_fin", mode="abs")
+    a.jmp(addr="d_sk1", mode="abs")
     a.label("d_g2")
     a.cmp(imm=250)
     a.bcc(label="d_g3")
-    a.jmp(addr="d_fin", mode="abs")
+    a.jmp(addr="d_sk1", mode="abs")
     a.label("d_g3")
     if vwf:
         a.op("lda", addr=kv["V_PALD"], mode="long")
@@ -1805,8 +1806,10 @@ def build_payload(
     a.xba()
     a.cmp(imm=225)
     a.bcs(label="d_vok")
-    a.jmp(addr="d_fin", mode="abs")
+    a.jmp(addr="d_sk2", mode="abs")
     a.label("d_vok")
+    a.lda(imm=0x00)
+    a.op("sta", addr=V_SKIPN, mode="long")  # 건너뛰지 않았다 — 연속 횟수 처음부터
     a.jsr(addr="inval_step", mode="abs")  # 미룬 슬롯 비우기(큰 VRAM 전송 뒤) — 한 NMI 에 몇 칸씩
     a.lda(imm=0x80)
     a.op("sta", addr=0x2115, mode="abs")  # VMAIN — $2119 뒤 +1 워드
@@ -1832,6 +1835,25 @@ def build_payload(
     a.bne(label="d_loop")
     a.label("d_end")
     a.jsr(addr="live_scan", mode="abs")
+    # 건너뛰기(시간 보호) — 연달아 두 번까지만. 세 번째는 시간이 빠듯해도 한다(안 그러면 `live_scan`·글리프 업로드·슬롯 비우기가 멈춰 화면 슬롯이 재배정되어 글자가 섞인다)
+    a.label("d_sk1")
+    a.op("lda", addr=V_SKIPN, mode="long")
+    a.cmp(imm=0x02)
+    a.bcs(label="d_f1")
+    a.inc()
+    a.op("sta", addr=V_SKIPN, mode="long")
+    a.jmp(addr="d_fin", mode="abs")
+    a.label("d_f1")
+    a.jmp(addr="d_g3", mode="abs")
+    a.label("d_sk2")
+    a.op("lda", addr=V_SKIPN, mode="long")
+    a.cmp(imm=0x02)
+    a.bcs(label="d_f2")
+    a.inc()
+    a.op("sta", addr=V_SKIPN, mode="long")
+    a.jmp(addr="d_fin", mode="abs")
+    a.label("d_f2")
+    a.jmp(addr="d_vok", mode="abs")
     a.label("d_fin")
     a.ply()
     a.plx()
@@ -2155,11 +2177,17 @@ def build_payload(
     #    쓰레기 글자로 남았다(2026-10-09 C5 레벨업 쪽 첫 줄). 가득이면(다음 머리 == 꼬리) 꼬리가 움직일 때까지 돈다.
     #    NMI 가 막힌 때(강제 블랭크)를 대비해 횟수를 한정한다(넘으면 그냥 쓴다 — 예전 동작).
     #    A·X·플래그를 지킨다.
+    #    🔴 12-02: 한계를 **프레임 몇 장 → 약 100프레임**(안쪽 0x4000 × 바깥 16)으로 늘렸다 — NMI 맨 앞 시간 보호(`d_go` 의 V≥250 건너뛰기)가 자주 걸리는 에뮬레이터·장면(오프닝의 큰 VRAM 전송)에서는
+    #    NMI 가 몇 프레임씩 큐를 못 비우고, 안쪽 한계(≈7프레임)가 먼저 넘으면 「그냥 쓴다」 로 앞 항목이 사라져 **캐시(owner)는 올렸다고 하는데 VRAM 은 옛 글자**가 된다(반쪽 섞인 글자 — 마스터 12-02 오프닝 캡처,
+    #    `MR_FSKIP` 로 건너뛰기를 40프레임에 한 번만 통과시키면 재현). NMI 가 영영 안 도는 경우(강제 블랭크)만 한계로 빠져나간다.
     a.label("q_wait")
     a.php()
     a.sep(imm=0x20)
     a.rep(imm=0x10)
     a.phx()
+    a.phy()
+    a.ldy(imm=0x0010, m16=True)
+    a.label("qw_o")
     a.ldx(imm=0x4000, m16=True)
     a.label("qw_l")
     a.op("lda", addr=V_HEAD, mode="long")
@@ -2169,7 +2197,10 @@ def build_payload(
     a.bne(label="qw_ok")
     a.dex()
     a.bne(label="qw_l")
+    a.dey()
+    a.bne(label="qw_o")
     a.label("qw_ok")
+    a.ply()
     a.plx()
     a.plp()
     a.rts()
