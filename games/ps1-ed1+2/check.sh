@@ -20,6 +20,17 @@ PY="$ROOT/.venv/bin/python"
 [ -x "$PY" ] || PY=python3
 T="$G/tools"
 
+# 단계별 시간 — 끝에 큰 순서로 찍는다(다음 점검용, 11-27). 공용 sh(dash)라 $SECONDS 대신 date.
+TIMES=$(mktemp)
+_t0=$(date +%s)
+_ts=$_t0
+mark() { _now=$(date +%s); echo "$((_now - _ts)) $1" >> "$TIMES"; _ts=$_now; }
+# 후보 순회(조판 포함) 캐시 — 검사기 스무 곳이 같은 순회를 각자 만들던 것을 한 번만 만든다.
+# 입력 지문(소스·정본·파생·공용 조판·원본·ED_*)이 같을 때만 재사용 — reinsert_kr_pilot.iter_candidates.
+ED_CAND_CACHE=$(mktemp -d)
+export ED_CAND_CACHE
+trap 'rm -rf "$ED_CAND_CACHE" "$TIMES"' EXIT
+
 # 🔴 핫픽스 대본(hotfix/script)이 있으면 **핫픽스를 덮은 빌드도 돈다**(11-12). 아래 빌드는 제품 태그라 오버레이를 안 읽는다 —
 #   핫픽스 문안이 제어문자 센티널을 잃어 `fmt_drop` 으로 탈락해도(실측 11-12 ED1SCN4 도구점) 여기선 초록이었고, 핫픽스 롬을
 #   굽는 순간에야 터졌다. 시험 꼬리표(`test-`)로 굽고(⚠ **제품 빌드보다 먼저** — 빌드가 `work/derived` 의 장부·중간물을 덮어써서, 핫픽스 빌드가 나중이면 아래 구조·되읽기 게이트가 제품 이미지를 핫픽스 상태의 중간물과 대조해 운다 11-12) 통과하면 칸을 지운다(실패 산출물은 `*.failed` 로 남아 원인을 본다).
@@ -36,11 +47,13 @@ if ls "$G"/hotfix/script/*.json >/dev/null 2>&1; then
     exit 1
   fi
   rm -f "$HFLOG"
+  mark "핫픽스 빌드"
 fi
 
 echo "  ── 빌드 (구조 계약 · 무변경 구간 · 일본어 잔존 · 인자 센티널)"
 "$PY" "$T/build.py" >/dev/null || { echo "  ❌ 빌드 실패 — python3 games/ps1-ed1+2/tools/build.py"; exit 1; }
 echo "     ✅ 통과"
+mark "제품 빌드"
 
 # ⚠ **이름창·블록 경계는 정본으로 옮긴 씬만 본다.** 안 옮긴 씬은 아직 정발 배정이라 후보가
 #   잔뜩 뜨는데, 그건 「실패」가 아니라 「할 일」이다.
@@ -70,14 +83,17 @@ gate_fail() {
 # 🔴 2026-10-22: check_scn_structure 추가(마스터 「재배치사고 막는 정적검사」) — 원본↔최종 이미지의 대사 블록을 글자 빼고
 #   제어 코드 열로 짝지어 비교 + 포인터 착지 + 빈틈 + 재배치 장부(relocations.tsv) 일치. ss-ed3 에서 채움 바이트가
 #   다음 블록 호출을 막아 첫 장면 대사가 빠진 사고(10-21)가 문안·조판 게이트로는 안 잡혀서다.
-for t in check_own_tables check_ed2_sys_corpus check_ptr_target_coverage check_scn_structure check_exe_ctrl_tokens check_orig_breaks check_baked_typeset check_tail_cut check_register_alerts check_punct_marks check_terms check_spellings check_forbidden check_proper_nouns check_battle_wrap check_battle_grid_wrap check_punct check_ellipsis check_name_echo check_onomatopoeia check_pointer_tables check_iso_layout check_readback check_movie_coverage check_card_centering check_window_nl check_log_register check_register_vs_jp check_jp_left check_scn_jp_left check_shop_verbs check_variants check_leader_variants check_window_frame check_scene_buf check_pointer_audit check_glyph_pairs check_jp_left_overlay check_hardcoded_ko check_ed2_stale_strcat check_battle_number_space check_typeset_rules check_prewrap_rules check_exe_data_tables check_blank_lines check_join_blocks check_hud_banner_centering check_card_lean check_orig_copies; do
+# 정발 한글 문장 대조 check_forbidden 은 게이트에서 뺐다(마스터 11-26) — 배포 전 docs/publishing.md 3번에서 한 번.
+for t in check_own_tables check_ed2_sys_corpus check_ptr_target_coverage check_scn_structure check_exe_ctrl_tokens check_orig_breaks check_baked_typeset check_tail_cut check_register_alerts check_punct_marks check_terms check_spellings check_proper_nouns check_battle_wrap check_battle_grid_wrap check_punct check_ellipsis check_answer_aniyo check_name_echo check_onomatopoeia check_pointer_tables check_iso_layout check_readback check_movie_coverage check_card_centering check_window_nl check_log_register check_register_vs_jp check_jp_left check_scn_jp_left check_shop_verbs check_variants check_leader_variants check_window_frame check_scene_buf check_pointer_audit check_glyph_pairs check_jp_left_overlay check_hardcoded_ko check_ed2_stale_strcat check_battle_number_space check_typeset_rules check_prewrap_rules check_exe_data_tables check_blank_lines check_join_blocks check_hud_banner_centering check_card_lean check_orig_copies; do
   out=$("$PY" "$T/$t.py" 2>&1) || gate_fail "$t" "$out"
   echo "$out" | tail -3 | sed 's/^/     /'
+  mark "$t"
 done
 
 # 마스터 판정 문안 잠금(10-30) — 공용 판정기(`scripts/check/master_rulings.py`) + 이 게임 말뭉치 어댑터(`tools/rulings_corpus.py`)
 out=$("$PY" "$ROOT/scripts/check/master_rulings.py" --game ps1-ed1+2 2>&1) || gate_fail master_rulings "$out"
 echo "$out" | tail -3 | sed 's/^/     /'
+mark "master_rulings"
 
 # 일본어 잔존 — ⚠ 탈락 없이도 원문이 남는 길이 **둘** 있다. ① 색 구간(`%c…%c`)을 못 채우면
 # 그 구간이 원문 그대로 나간다(ED2 49블록 실측). ② **정본에 항목조차 없는 블록** — 순회가
@@ -85,12 +101,15 @@ echo "$out" | tail -3 | sed 's/^/     /'
 # 잡힌다. ⚠ 요약은 검사기가 **맨 끝 한 줄**로 합쳐 낸다(중간에 진행 출력이 끼어든다).
 out=$("$PY" "$T/check_jp_leak.py" 2>&1) || gate_fail check_jp_leak "$out"
 echo "$out" | tail -1 | sed 's/^/     /'
+mark "jp_leak ED1"
 "$PY" "$T/check_jp_leak.py" --ed2 2>&1 | tail -1 | sed 's/^/     [ED2] /'
+mark "jp_leak ED2"
 
 # ED2 는 아직 재삽입 체인 밖이라 빌드가 문안을 안 본다 — 예행으로 대신 본다.
 # ⚠ **게이트로 안 세운다**(exit 코드를 안 본다) — 제어런 재현 불가처럼 「지금 못 고치는」
 # 자리가 섞여 있다. 수치가 나빠지면 사람이 본다. ED2 를 체인에 올리면 이 줄은 지운다.
 "$PY" "$T/check_ed2_reinsert.py" -q 2>&1 | tail -1 | sed 's/^/     /'
+mark "ed2_reinsert"
 
 # 블록 경계 — 🔴 **ED2 도 게이트다**(2026-09-06). 예전엔 「ED2 를 체인에 올리자 붙음이
 # 463곳 나왔고 그건 실패가 아니라 할 일」이라 보고만 했는데, **463곳은 08-17 에 다 닫혔고
@@ -98,26 +117,31 @@ echo "$out" | tail -1 | sed 's/^/     /'
 # shellcheck disable=SC2086
 out=$("$PY" "$T/check_block_join.py" $SCN 2>&1) || gate_fail "check_block_join(ED1)" "$out"
 echo "$out" | tail -1 | sed 's/^/     /'
+mark "block_join ED1"
 # shellcheck disable=SC2046
 out=$("$PY" "$T/check_block_join.py" $(for i in $(seq 1 13); do echo -n "ED2SCN$i "; done) 2>&1) || gate_fail "check_block_join(ED2)" "$out"
 echo "$out" | tail -1 | sed 's/^/     [ED2] /'
+mark "block_join ED2"
 
 # 조사 받침 일치 + 변수 뒤 병기. ⚠ **상주 게이트다** — 오타는 아직 화면에 안 나온 자리에
 # 있다가 배정이 진행되며 하나씩 올라온다(실측 2026-08-17: 화면 코퍼스 0건인데 전량엔 3건).
 out=$("$PY" "$T/check_josa_agreement.py" 2>&1) || gate_fail check_josa_agreement "$out"
 echo "$out" | grep -E '✅|❌' | sed 's/^/     /'
+mark "josa"
 
 # line_dict.json 이름 층이 지금 사전과 갈렸나 — 🔴 **상주 게이트다**(2026-10-07, 새턴 세션).
 # 사전이 바뀌어도 재수출을 안 돌리면 이 층은 안 따라오고, 새턴(유일한 소비자)에 옛 이름이
 # 그대로 나간다(실측: 炎の剣·ガイド·バルアズス島·盗賊 판정 뒤에도 옛 값이 13자리씩 남아 있었다).
 out=$("$PY" "$T/check_line_dict_names.py" 2>&1) || gate_fail check_line_dict_names "$out"
 echo "$out" | sed 's/^/     /'
+mark "line_dict_names"
 
 # 같은 화자·같은 JP 인데 문안이 갈리는 자리 — ⚠ **게이트로 안 세운다**(늘 빨간불이 된다).
 # 블록마다는 멀쩡하고 **블록 사이**만 깨지는 부류라 다른 게이트가 못 본다.
 # 🔴 **--games 기본값이 ED1 하나라 이제까지 ED2 는 한 번도 안 봤다**(오늘의 여섯째 사례,
 # 2026-09-13). 여기서 명시로 둘 다 준다.
 "$PY" "$T/check_same_jp.py" --games ED1,ED2 2>&1 | grep -E '⚠|✅|ℹ' | sed 's/^/     /'
+mark "same_jp"
 
 # 조판 지문 — ⚠ **락도 관측 대장도 조판을 안 본다**(화자 + 창 본문만 해시). 줄바꿈 규칙을
 # 건드리면 이미지는 바뀌는데 아무 알림도 안 뜬다. 플랫폼을 병행하면 그 구멍이 사고가 된다 —
@@ -130,31 +154,40 @@ echo "$out" | sed 's/^/     /'
 "$PY" "$ROOT/scripts/check/typeset_fingerprint.py" 2>&1 \
   | awk 'NR==1{first=$0} {last=$0; n=NR} END{print first; if (n>1) print last}' \
   | sed 's/^/     /'
+mark "typeset_fingerprint"
 
 # 어투 혼용(존대↔해라체) — 게이트가 아니다(한 창에 두 상대가 섞이는 정당한 자리가 있다).
 "$PY" "$T/check_speech_level.py" 2>&1 | head -2 | sed 's/^/     /'
+mark "speech_level"
 
 # 인물표 대조(말투 등급) — ⚠ **게이트가 아니다**(도구 자신의 설계: 등급은 상대·상황에 따라
 # 정당하게 오르내린다, 사람이 본다). 그래도 매 커밋 보이게 배선한다 — 손으로만 돌리면
 # 돌린 회차에만 보이고, 09-06 회차 뒤로 아무도 안 돌려 09-12 QA 까지 안 걸렸다.
 "$PY" "$T/check_speaker_register.py" 2>&1 | tail -2 | sed 's/^/     /'
+mark "speaker_register"
 
 # 줄 갈림 잔여 — ⚠ **게이트가 아니다**(조판기가 못 고친 나머지라 「할 일」이지 「실패」가
 # 아니다 — 폭 초과는 문안을 줄여야 하고, 하드개행 보호 블록은 사람이 다시 놓아야 한다).
 # 늘어나는지만 매 커밋 본다.
 "$PY" "$T/check_line_breaks.py" 2>&1 | tail -1 | sed 's/^/     /'
+mark "line_breaks"
 
 # 줄·쪽 나눔 지표(번역 규칙 2-16) — **래칫 게이트**: a·b·c·d 가 기준선(page_split_baseline.json)보다 늘면 실패.
 out=$("$PY" "$T/check_page_split.py" 2>&1) || gate_fail check_page_split "$out"
 echo "$out" | grep "줄·쪽 나눔 지표" | sed 's/^/     /'
+mark "page_split"
 
 if [ -n "$SCN" ]; then
   # shellcheck disable=SC2086
   out=$("$PY" "$T/check_speakers.py" $SCN 2>&1) || gate_fail check_speakers "$out"
+mark "speakers"
   echo "$out" | tail -1 | sed 's/^/     /'
   echo "     (이름창은 정본 씬만: $SCN)"
 fi
 
 echo
 "$PY" "$T/status.py"
+mark status.py
+echo "  ── 단계별 시간(큰 순 12) — 전체 $(( $(date +%s) - _t0 ))초"
+sort -rn "$TIMES" | head -12 | sed 's/^/     /'
 exit "$fail"

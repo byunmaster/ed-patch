@@ -298,6 +298,58 @@ def prewrap(exe, game, s):
     return bytes(out)
 
 
+_ORIG_MEMO = {}  # (game, 입력 바이트) → 원판 prewrap 출력 — 원판 EXE 는 안 바뀌므로 회차 사이에도 재사용
+
+
+def _orig_cache_path():
+    """원판 prewrap 결과 디스크 캐시 — 지문 = 이 도구 소스 + 원본 이미지(크기·mtime) + 파이썬 판.
+    빌드(`new`) 쪽은 매번 바뀌므로 캐시하지 않는다(11-27 게이트 중복 제거: 원판은 입력이 같으면 늘 같은 답)."""
+    import hashlib
+
+    h = hashlib.sha1()
+    with open(os.path.abspath(__file__), "rb") as f:
+        h.update(f.read())
+    st = os.stat(common.ORIG_BIN)
+    h.update(f"{st.st_size}|{st.st_mtime_ns}|{sys.version}".encode())
+    d = os.path.join(common.WORK_DIR, "gatecache")
+    return os.path.join(d, f"prewrap-orig-{h.hexdigest()[:16]}.pkl")
+
+
+def _orig_load():
+    import pickle
+
+    try:
+        with open(_orig_cache_path(), "rb") as f:
+            _ORIG_MEMO.update(pickle.load(f))
+    except Exception:  # noqa: BLE001 — 없거나 깨졌으면 새로 잰다
+        pass
+
+
+def _orig_save():
+    import glob
+    import pickle
+
+    path = _orig_cache_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    for old in glob.glob(os.path.join(os.path.dirname(path), "prewrap-orig-*.pkl")):
+        if old != path:
+            os.remove(old)  # 지문이 다른 옛 캐시는 쓸모없다
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "wb") as f:
+        pickle.dump(_ORIG_MEMO, f, protocol=4)
+    os.replace(tmp, path)
+
+
+def prewrap_run(lab, exe, game, s):
+    """`prewrap` — 원판(lab == "원판")만 메모."""
+    if lab != "원판":
+        return prewrap(exe, game, s)
+    k = (game, s)
+    if k not in _ORIG_MEMO:
+        _ORIG_MEMO[k] = prewrap(exe, game, s)
+    return _ORIG_MEMO[k]
+
+
 def violations(src, out):
     """①·②·③·④·⑦(이름 구간 절단)·⑧(글 소실)·폭 — 자동으로 끼운 개행만 본다(입력에 있던 개행은 문안 몫)."""
     v = []
@@ -391,7 +443,7 @@ def _battle_table(tbl):
         #   prewrap 이 아무것도 안 바꿔도 걸리므로 입력 자체의 판정을 뺀다.
         base = violations(s, s)
         for lab, exe in (("원판", orig), ("빌드", new)):
-            out = prewrap(exe, "ED2", s)
+            out = prewrap_run(lab, exe, "ED2", s)
             v = [x for x in violations(s, out) if x not in base]
             # ⑨(폭에 꼭 찬 줄 뒤의 개행 → 빈 줄)는 **엔진을 고쳐 없앴다**(10-03 `stub_eager_nl`, 에뮬 A/B).
             #   종장 배 안내(09-28)에서 발견해 검사기에 넣었던 규칙인데 문안이 아니라 드로어가 원인이었다.
@@ -406,6 +458,7 @@ def _battle_table(tbl):
 
 
 def main():
+    _orig_load()
     img = os.path.join(common.BUILD_DIR, "Eiyuu Densetsu (KR).bin")
     tbl = J.build_bit_table()
     names = {n for n in set(PI.NAMES.values()) | set(PS.NAMES_ED2.values()) if n and len(n) <= 10}
@@ -431,11 +484,12 @@ def main():
                     s = bytes(s).split(b"\x00")[0]
                     n += 1
                     for lab, exe in (("원판", orig), ("빌드", new)):
-                        for x in violations(s, prewrap(exe, game, s)):
+                        for x in violations(s, prewrap_run(lab, exe, game, s)):
                             tally[lab][x] = tally[lab].get(x, 0) + 1
         worst = max(worst, sum(tally["빌드"].values()))
         print(f"  {game}: 조립 문장 {n}종 — 원판 {tally['원판'] or 0} → 빌드 {tally['빌드'] or 0}")
     worst = max(worst, _battle_table(tbl))
+    _orig_save()
     print(f"  {'✅' if not worst else '❌'} 런타임 줄넘김 ①~④·⑦~⑨: 빌드 {worst}건")
     return 1 if worst else 0
 
