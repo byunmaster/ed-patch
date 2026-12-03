@@ -410,10 +410,20 @@ def main():
         ):
             if xs:
                 print(f"  🔴 {label} {len(xs)} — {' '.join(f'0x{c:03X}' for c in xs[:8])}")
+        # 🔴 **정본에 없는 글자가 문안에 있으면 그 줄은 화면에서 일본어로 남는다**(빌드는 건너뛰고 알리기만 한다 — 시험 빌드 `--test` 는 자리를 빌려 숨긴다).
+        #    12-03 「굽어보는」의 「굽」이 정본에 없어 책 한 줄이 일본어로 떴는데 이 게이트가 초록이었다 → 실패로 친다.
+        #    고치는 길: `--freeze`(이미 배정된 글자는 안 옮긴다 — 새 글자만 덧붙는다).
+        missing = [c for c in needed_chars(a.disc) if c not in canon]
+        if missing and a.disc != "ed3":
+            print(f"  ⚠ [{a.disc}] 문안에 쓰이는데 글리프 정본에 없는 글자 {len(missing)} — 아직 박지 않은 디스크라 실패로 안 친다(ED3 만 게이트)")
+            missing = []
+        if missing:
+            print(f"  🔴 문안에 쓰이는데 글리프 정본에 없는 글자 {len(missing)} — {''.join(missing[:30])} (그 줄이 일본어로 남는다)")
+            print("     `hangul_map.py --disc ed3 --freeze` 로 덧붙이거나 낱말을 바꾼다.")
         if canon != table:
             print("  ⚠ 지금 계산한 배정이 정본과 다르다 — 새 소재를 찾은 것이다.")
             print("     다시 박으려면 `--freeze`, ⚠ 그때 **이미 넣은 문안을 다시 구워야 한다.**")
-        ok = not (bad or outside or blankg)
+        ok = not (bad or outside or blankg or missing)
         print(f"{a.disc}: 글리프 자리 정본 — {'✅ 원본과 안 부딪힌다' if ok else '🔴 부딪힌다'}")
         return 0 if ok else 1
     if not a.freeze:
