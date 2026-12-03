@@ -97,7 +97,30 @@ def axis_pua(rows):
     ⚠ 새턴 인코딩은 cp932 라 PUA 를 `F0 xx` 로 구워 폰트 밖 글자가 찍힌다(md-ed2 에서 「약초구말이군」 75스트림).
       `typeset_scn.to_saturn` 이 U+E003 을 공백으로 바꾼다 — 그 뒤에도 남으면 실패.
     """
-    return [(f, o, m.group().encode("unicode_escape").decode(), kr) for f, o, _jp, kr in rows for m in _PUA.finditer(kr)]
+    return [
+        (f, o, m.group().encode("unicode_escape").decode(), kr)
+        for f, o, _jp, kr in rows
+        for m in _PUA.finditer(kr)
+    ]
+
+
+# 대답·선택지 「아니오」는 「아니요」(마스터 12-03, 번역 규칙 3-11). 서술어 「~이/가 아니오(나·만…)」(하오체)는 맞는 말이라 둔다.
+_ANIO = re.compile(r"아니오(?![가-힣])")  # 「아니오나·아니오만」 = 하오체 연결형(서술어)
+_ANIO_PRED = re.compile(r"[이가]\s*$")
+
+
+def axis_aniyo(rows):
+    """⑬ 대답 자리의 「아니오」 — 뒤에 한글이 없고 앞이 「이/가 」 가 아니면 대답으로 본다(서술어는 통과)."""
+    import names_corpus
+
+    allrows = [(f, o, kr) for f, o, _jp, kr in rows]
+    allrows += [(w, 0, kr) for w, _jp, kr, *_ in names_corpus.pairs() if kr]
+    return [
+        (f, o, kr[max(0, m.start() - 8) : m.end() + 6], kr)
+        for f, o, kr in allrows
+        for m in _ANIO.finditer(kr)
+        if not _ANIO_PRED.search(kr[: m.start()])
+    ]
 
 
 def axis_josa(rows):
@@ -420,6 +443,7 @@ def main():
         ("⑧ 부호 앞 공백", axis_space_before_punct()),
         ("⑪ 장 끝 카드 제목이 정본과 갈렸다", axis_chapter_cards()),
         ("⑫ 문안에 PUA 글자가 섞였다", axis_pua(rows)),
+        ("⑬ 대답 자리의 「아니오」 (→ 아니요)", axis_aniyo(rows)),
     ):
         if not hits:
             print(f"  ✅ {title}: 0건")

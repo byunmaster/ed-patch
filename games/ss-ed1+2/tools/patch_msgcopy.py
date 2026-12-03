@@ -136,6 +136,9 @@ def plan(fname, d, strs):
     return rows, fix
 
 
+_SYS_ROWS = None
+
+
 def text_starts(fname, d):
     """우리가 쓴 문안(시스템 정본)의 시작 주소 집합 — 빌드 이미지 기준."""
     import patch_ui as U
@@ -143,7 +146,11 @@ def text_starts(fname, d):
     base = U.ptr_base(fname)
     _f, mm = common.open_image()
     out = set()
-    for p, _l, _s, _at, _sp, pre, _kr, ptrs, _jp in U.sys_rows(mm):
+    # 🔴 파일 12개마다 같은 원본 이미지로 `sys_rows` 를 다시 만들었다(9초 × 12 = 107초, 마스터 11-27 조판공유) — 한 번만.
+    global _SYS_ROWS
+    if _SYS_ROWS is None:
+        _SYS_ROWS = U.sys_rows(mm)
+    for p, _l, _s, _at, _sp, pre, _kr, ptrs, _jp in _SYS_ROWS:
         if p != fname or not ptrs:
             continue
         for q in ptrs:

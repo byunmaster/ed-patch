@@ -47,15 +47,20 @@ invalidate() {
 #    **직전 실행의 결과만** 뜻한다」가 선다.
 [ -n "$BUILD" ] && rm -f "$BUILD"/*.failed
 
+# ⏱ 단계별 시간(마스터 11-27 「조판공유」 — 다음 점검용): 끝에 총 시간과 느린 다섯을 찍는다. 임시 파일은 끝에 지운다.
+TIMES=$(mktemp 2>/dev/null) || TIMES=""
+GATE_T0=$(date +%s)
 step() {   # step <설명> <스크립트> [인자…]
   d=$1
   shift
+  t0=$(date +%s)
   out=$("$PY" "$@" 2>&1) || {
     echo "  ❌ $d — $PY $*"
     echo "$out" | tail -12 | sed 's/^/     /'
     invalidate
     exit 1
   }
+  [ -n "$TIMES" ] && echo "$(( $(date +%s) - t0 )) $d" >> "$TIMES"
   echo "$out" | grep -E '✅|되읽기|훑기|ℹ' | tail -4 | sed "s|^|     |"
 }
 
@@ -229,9 +234,9 @@ step "쉼표" "$T/check_comma.py"
 step "가운데 맞춤" "$T/check_center.py"
 echo "  ── 동적 조사 훅 (SH-2 디스어셈블 검산 + 참조 되읽기)"
 step "조사 훅" "$T/patch_josa_hook.py" --apply
-# 🔴 QA 전용 디버그 빌드 — `ED_DEBUG_QA=1 ED_BUILD_TAG=qa-debug` 일 때만 돈다(아니면 스스로 건너뜀 · 제품 롬 불변).
-echo "  ── QA 디버그 (조건부 — 제품 빌드는 건너뜀)"
-step "QA 디버그" "$T/patch_debug_qa.py" --apply
+# 🔴 디버그 = 기타 메뉴 「디버그」 창만(마스터 11-28 「메뉴에 들어가면 키조합은 빼도 돼」 — 키 조합 래퍼는 안 굽는다. patch_debug_qa.py 는 주소·토글표 라이브러리로만 남는다).
+echo "  ── 디버그 창 (제품 이미지에 굽는다)"
+step "디버그 메뉴(기타 > 디버그)" "$T/patch_debug_menu.py" --apply
 
 # 조판 지문 — ⚠ **게이트가 아니라 보고다**(문안을 바꾸면 당연히 바뀐다).
 # 새턴이 `shared/` 에 닿는 면은 셋이다 — `glossary`(이름) · `text.line_key`(저본 열쇠) ·
@@ -249,4 +254,8 @@ step "QA 디버그" "$T/patch_debug_qa.py" --apply
 echo "  ── 조판 지문 (공용이 우리 문안을 흔들었나 — 보고)"
 "$PY" "$ROOT/scripts/check/typeset_fingerprint.py" --game ss-ed1+2 2>&1 | sed 's/^/     /'
 
+if [ -n "$TIMES" ]; then
+  echo "  ⏱ 게이트 $(( $(date +%s) - GATE_T0 ))초 — 느린 다섯: $(sort -rn "$TIMES" | head -5 | awk '{t=$1; $1=""; printf "%s%s %ss", (NR>1?" · ":""), substr($0,2), t}')"
+  rm -f "$TIMES"
+fi
 echo "  ✅ 체인 통과 — work/build/<꼬리표>/ 에 이미지가 있다"

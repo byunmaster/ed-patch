@@ -76,6 +76,7 @@ sys.path.insert(
 
 import common
 import linerules
+import memo
 import canon as shared_canon
 from font import HALF_QUOTES  # 반각으로 그려지는 곡선 따옴표 — 폭 0.5
 from canon import table
@@ -690,13 +691,37 @@ def _chain_keys():
     return _CHAIN_KEYS
 
 
+_MEMO = None
+_NAMES_FP = {}
+
+
+def _names_fp(names):
+    """이름 표 해시 — 같은 객체면 한 번만(조판의 유일한 비문안 입력)."""
+    k = id(names)
+    if k not in _NAMES_FP:
+        _NAMES_FP[k] = memo.key_of(sorted(names.items(), key=repr) if hasattr(names, "items") else names)
+    return _NAMES_FP[k]
+
+
 def typeset(jp, kr, names, why=None, chain=False, ctl=None):
-    global _N3_OK
+    """⚠ 순수 함수라 결과를 디스크 메모(`memo.py`, 지문에 도구 코드·정본 포함)에 둔다 — 게이트의 같은 조판 중복 제거
+    (마스터 11-27). `why`(계측 리스트)를 주면 부작용이 있어 메모를 건너뛴다."""
+    global _N3_OK, _MEMO
+    if why is None:
+        if _MEMO is None:
+            _MEMO = memo.Memo("typeset")
+        mk = memo.key_of(jp, kr, _names_fp(names), chain, ctl)
+        hit = _MEMO.get(mk)
+        if hit is not None:
+            return hit
     _N3_OK = line_key(jp or "") not in _chain_keys()
     try:
-        return _typeset_guarded(jp, kr, names, why, chain, ctl)
+        got = _typeset_guarded(jp, kr, names, why, chain, ctl)
     finally:
         _N3_OK = True
+    if why is None:
+        _MEMO.put(mk, got)
+    return got
 
 
 def _typeset_guarded(jp, kr, names, why=None, chain=False, ctl=None):
