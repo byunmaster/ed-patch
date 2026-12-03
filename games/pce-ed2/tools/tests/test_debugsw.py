@@ -26,6 +26,8 @@ def fake_prog() -> layout.Prog:
         (debugsw.WARP_CLOSE_SITE[:2], debugsw.WARP_CLOSE_ORIG),
         (debugsw.TOG_SITE[:2], debugsw.TOG_ORIG),
         (debugsw.ITEM_CANCEL_SITE, bytes.fromhex("3674")),
+        (debugsw.ITEM_CB_SITE, debugsw.ITEM_CB_ORIG),
+        ((0x68, debugsw.ITEM_CB_OFF), b"\x00" * debugsw.ITEM_CB_LEN),
         *(((0x69, o), bytes.fromhex(h)) for o, _n, h in debugsw.DEAD_CODE),
         (debugsw.SEL_SITE[:2], debugsw.SEL_ORIG),
         (debugsw.SEL_MEM_SITE, b"\xff\x73"),
@@ -100,6 +102,8 @@ class DebugSw(unittest.TestCase):
         self.assertNotIn((0x6A, 0x063), w)  # 필드 SELECT 는 원판대로(퀵메뉴)
         self.assertEqual(w[(debugsw.KEY[0], debugsw.KEY[1] + 1)], b"\x00")  # RUN 개발 루프의 SELECT 검사 무력화
         self.assertEqual(w[debugsw.MENU_GATE], b"\xea\xea\xea")
+        self.assertEqual(w[(0x68, debugsw.ITEM_CB_OFF)], debugsw.item_cb_stub())  # 디버그 ITEM! 목록 — 지급하고 다시 그리지 않는 스텁
+        self.assertEqual(w[debugsw.ITEM_CB_SITE], bytes([0x20, (0x4000 + debugsw.ITEM_CB_OFF) & 0xFF, (0x4000 + debugsw.ITEM_CB_OFF) >> 8]))
         self.assertEqual(
             w[debugsw.BATTLE_GATE],
             bytes([0x4C, debugsw.BATTLE_STUB_ADDR & 0xFF, debugsw.BATTLE_STUB_ADDR >> 8]),

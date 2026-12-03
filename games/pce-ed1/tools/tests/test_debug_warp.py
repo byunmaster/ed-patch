@@ -112,12 +112,12 @@ class WarpHookTest(unittest.TestCase):
         return c.pc == sentinel, bool(mem[W.WMODE])
 
     def test_hook_decisions(self):
-        """장 표에 있으면 방문 깃발이 꺼져 있어도 올리고, 없으면 깃발을 따른다. idx 63 도 장 표로 판정하며 W 모드를 푼다."""
+        """장 표에 있으면 방문 깃발이 꺼져 있어도 올리고, 없으면 깃발을 따른다. idx 63 도 장 표로 판정한다. W 모드 표시는 훅이 안 지우고(횃불 유지 루틴 `keep` 이 푼다) 표시는 그대로 남는다."""
         self.assertEqual(self._hook(1, 50, flag_off=True), (True, True))  # 2장 구엔의탑 — 깃발 꺼짐에도 올림
         self.assertEqual(self._hook(0, 50, flag_off=True), (False, True))  # 1장 — 표 밖 + 깃발 꺼짐 → 건너뜀
         self.assertEqual(self._hook(0, 50, flag_off=False), (True, True))  # 1장 — 표 밖이라도 방문했으면(앞 장 마을과 같게)
-        self.assertEqual(self._hook(5, 63, flag_off=True), (True, False))  # 종장 바니스성 — 표 안, 모드 풀림
-        self.assertEqual(self._hook(4, 63, flag_off=True), (False, False))  # 5장 — 표 밖 + 깃발 꺼짐
+        self.assertEqual(self._hook(5, 63, flag_off=True), (True, True))  # 종장 바니스성 — 표 안, 모드는 `keep` 이 푼다
+        self.assertEqual(self._hook(4, 63, flag_off=True), (False, True))  # 5장 — 표 밖 + 깃발 꺼짐
         self.assertEqual(self._hook(1, 1, flag_off=True), (True, True))  # 엘아스타
         self.assertEqual(self._hook(1, 63, flag_off=False, wmode=False), (True, False))  # W 모드 아님 — 원래 깃발 그대로
 
@@ -178,13 +178,16 @@ class BlockedSceneTest(unittest.TestCase):
 
     def test_wdraw_red_only_in_scene_41(self):
         drawn, _m = self._run(W.BLOCK_SCENE, "wdraw")
+        if W.debug_speed.ENABLED:  # 새 창(`debug_menu`)이 W 줄을 직접 빨갛게 그린다 — 옛 한 글자 덮어쓰기는 걷었다(마스터 11-30)
+            self.assertEqual(drawn, [])
+            return
         self.assertEqual(drawn, [(W.RED, W.BAT_W, b"\x82\x76\x06")])
         for scene in (0, 40, 42):
             self.assertEqual(self._run(scene, "wdraw")[0], [], scene)
 
     def test_pmi_rows_redraw_not_e_handler(self):
         """P·M·I 행(0·1·5)은 원판이 `$64E0` 의 창 다시 그리기로 돌아온다 — 스텁 진입이 E 행 처리(`ORIG_E`)로 새면 안 된다(마스터 11-18 「P M 이 ON 으로 안 바뀌네」)."""
-        for row in (0, 1, 5):
+        for row in tuple(r + W.ROW_SHIFT for r in (0, 1, 5)):
             org, blob, _pool, disp = W.assemble()
             a = W.code(org)
             mem = bytearray(0x10000)

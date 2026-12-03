@@ -32,6 +32,12 @@ STUB_BANK, STUB_OFF = (
 STUB_ORG = 0x6000 + STUB_OFF
 TOG_BANK, TOG_OFF = 0x69, 0x1FC8  # 뱅크 0x69 꼬리 FF 56B — far call n=1 로 MPR3 `$7FC8`
 TOG_ORG = 0x6000 + TOG_OFF
+NOCLR = 0x3EA2  # 「다음 창 그리기는 틀·배경을 지우지 않는다」 — 토글 줄(S·P·M)을 고른 직후 한 번(마스터 11-29 「디버그 창은 뭘 골라도 다시 그려지지 않아야」). `$3E80~$3EEF` 정적 검색: 원판 안 읽고 안 씀
+BLK_AL = 0x3EA3  # 값 칸 비우기 임시 — BAT 주소(lo·hi) · 복사할 빈 칸 낱말(lo·hi): `$3EA3~$3EA8`
+COND_BANK, COND_OFF = 0x69, 0x00DA  # 뱅크 0x69 FF 15B — 창 틀 그리기 호출(`$6552 JSR $5BAA · JSR $5BCD`)을 대신 받는 조건 루틴(far call 로 MPR3 `$60DA`)
+COND_ORG = 0x6000 + COND_OFF
+FRAME_SITE_OFF = 0x0552  # 뱅크 0x6E `$6552`
+FRAME_OLD = bytes.fromhex("20aa5b20cd5b")
 TOG_SITE_OFF = 0x0507  # 뱅크 0x6E `$6507`
 TOG_OLD = bytes.fromhex("a5f82901f00baca537a90159a63799a637")
 COUNT_OFF = 0x04F4  # 뱅크 0x6E `$64F4` — `LDA #$06 / STA $FC`(행 수)의 즉치
@@ -68,6 +74,7 @@ def labels7() -> bytes:
 PLAYER_HI = 0xD5  # 영 페이지 `$D5` — 원판 코드가 직접 참조하지 않는 유일한 칸(전수 스캔 · `$D4,X` 형 색인 접근은 있어 시험으로 확인한다). 주인공 이동만 읽는 속도 상위 바이트
 PLAYER_HI_SITES = (0x1F9A, 0x1FAB, 0x1FC4, 0x1FD5, 0x1FE5)  # 뱅크 0x6A `$7F7E`(조작 엔티티 이동 — 호출부 하나뿐)의 `SBC/ADC $7D` 다섯 곳의 피연산자
 PLAYER_HI_BANK = 0x6A
+FOLLOW_BANK, FOLLOW_OFF = 0x6B, 0x0EC7  # 뱅크 0x6B `$8EC6`(`LDA $7D`)의 피연산자 — 엔티티 걸음 속도 읽기 조각(X=8·10·12 가 틱마다 둘씩 지난다)
 
 
 def stub() -> bytes:
@@ -126,6 +133,8 @@ def tog_code() -> bytes:
     op("LDA", "zp", 0xF8)  # S 줄 — I 가 아니면 아무것도 안 한다(Y=0 → 원판 P 칸의 빈 처리)
     op("AND", "imm", 1)
     op("BEQ", "rel", "ret")
+    op("LDA", "imm", 1)
+    op("STA", "abs", NOCLR)  # 창 틀을 안 지우고 값만 다시 그린다
     op("LDA", "imm", KEY)  # 지금 켜짐이면 0, 아니면 KEY
     op("CMP", "abs", SPEED)
     op("BNE", "rel", "st")
@@ -139,6 +148,11 @@ def tog_code() -> bytes:
     op("LDA", "zp", 0xF8)
     op("AND", "imm", 1)
     op("BEQ", "rel", "ret")  # I 가 아니면 값을 안 건드린다(원판 `BEQ $6518`)
+    op("CPY", "imm", 2)  # P·M(원판 색인 0·1)만 토글 뒤 창을 다시 그린다 — 틀은 두고
+    op("BCS", "rel", "nf")
+    op("LDA", "imm", 1)
+    op("STA", "abs", NOCLR)
+    a.label("nf")
     op("LDA", "imm", 1)
     a.out += bytes([0x59, 0xA6, 0x37])  # EOR $37A6,Y(어셈블러 표에 없는 꼴)
     op("STA", "absy", 0x37A6)
@@ -148,7 +162,86 @@ def tog_code() -> bytes:
     return a.bytes()
 
 
-def rows_code() -> bytes:
+def cond_code() -> bytes:
+    """창 틀 그리기(`JSR $5BAA · JSR $5BCD`) 자리 — `NOCLR` 가 서 있으면 한 번 건너뛴다(틀·배경 그대로, 글자만 다시 쓴다)."""
+    import hook
+
+    a = hook.Asm(COND_ORG)
+    op = a.op
+    op("LDA", "abs", NOCLR)
+    op("STZ", "abs", NOCLR)
+    op("BNE", "rel", "skip")
+    op("JSR", "abs", 0x5BAA)
+    a.out += bytes([0x4C, 0xCD, 0x5B])  # JMP $5BCD
+    a.label("skip")
+    op("RTS")
+    b = a.bytes()
+    assert len(b) == 15, len(b)
+    return b
+
+
+def blank_code(org: int) -> bytes:
+    """값이 ON 인 토글 줄(S·P·M)의 **셋째 값 칸**을 비운다 — 값 글자는 ON 이 두 칸·OFF 가 세 칸이라, 창 틀을 안 지우고 글자만 다시 쓰면 ON 일 때 셋째 칸에 옛 OFF 끝 글자 타일 번호가 남아 옆 글자가 비친다.
+    BAT `$0190 · $0210 · $0290` 부터 두 칸과 그 아래 타일 줄(+0x40)에 글자 사이 빈 칸 낱말 `$8508`(실화면 BAT 덤프)을 쓴다 — 12px 글자 셋 = 다섯 칸, 둘 = 세 칸이라 ON 일 때 옛 OFF 의 뒤 두 칸(`+0x190·+0x191`)이 남는다. ⚠ 창 가장자리 칸 `$927F` 는 검은 네모가 된다. 뱅크 0x70 에서 far call(MPR3)로 돈다."""
+    import hook
+
+    a = hook.Asm(org)
+    op = a.op
+    op("LDX", "imm", 0)
+    a.label("loop")
+    op("CPX", "imm", 0)
+    op("BNE", "rel", "p")
+    op("LDA", "abs", SPEED)
+    op("EOR", "imm", KEY)
+    op("BEQ", "rel", "do")
+    op("BRA", "rel", "next")
+    a.label("p")
+    a.out += bytes([0xBD, 0xA5, 0x37])  # LDA $37A5,X — X=1·2 → `$37A6`·`$37A7`
+    op("BEQ", "rel", "next")
+    a.label("do")
+    op("LDA", "absx", "TLO")
+    op("STA", "abs", BLK_AL)
+    op("LDA", "absx", "THI")
+    op("STA", "abs", BLK_AL + 1)
+    op("JSR", "abs", "wr")
+    op("LDA", "abs", BLK_AL)
+    op("CLC")
+    op("ADC", "imm", 0x40)
+    op("STA", "abs", BLK_AL)
+    op("LDA", "abs", BLK_AL + 1)
+    op("ADC", "imm", 0)
+    op("STA", "abs", BLK_AL + 1)
+    op("JSR", "abs", "wr")
+    a.label("next")
+    op("INX")
+    op("CPX", "imm", 3)
+    op("BNE", "rel", "loop")
+    op("RTS")
+    a.label("wr")  # MAWR ← BLK_AL, VWR ← 빈 낱말
+    op("LDA", "imm", 0)
+    op("STA", "zp", 0xF7)
+    op("ST0", "imm", 0)
+    op("LDA", "abs", BLK_AL)
+    op("STA", "abs", 0x0002)
+    op("LDA", "abs", BLK_AL + 1)
+    op("STA", "abs", 0x0003)
+    op("LDA", "imm", 2)
+    op("STA", "zp", 0xF7)
+    op("ST0", "imm", 2)
+    for _ in range(2):  # 두 칸(VWR 이 주소를 하나씩 올린다)
+        op("LDA", "imm", 0x08)
+        op("STA", "abs", 0x0002)
+        op("LDA", "imm", 0x85)
+        op("STA", "abs", 0x0003)
+    op("RTS")
+    a.label("TLO")
+    a.data(bytes([0x90, 0x10, 0x90]))
+    a.label("THI")
+    a.data(bytes([0x01, 0x02, 0x02]))
+    return a.bytes()
+
+
+def rows_code(blk: int = 0x7890) -> bytes:
     """`$6583~$65D6`(84B) 대체 — 값 줄을 화면 순서(S · P · M · 빈 넷)로 그린다. 커서 색인은 그대로(P=0 … I=5, S=6)라 토글·분기기는 안 바뀐다."""
     import hook
 
@@ -160,6 +253,7 @@ def rows_code() -> bytes:
             op("LDA", "imm", v)
             op("STA", "zp", z)
 
+    a.out += far_call(0x70, blk)  # 값이 ON 인 줄의 셋째 값 칸 비우기(뱅크 0x70 `blank_code`) — 글자를 쓰기 **전에** 비운다(글자 뒤에 비우면 한 프레임 동안 옛 OFF 끝 글자가 비친다)
     # 맨 위 줄 S: F8 = (SPEED == KEY) ? 1 : 0 → 값 문자열 `$96B6 + 7·F8`(ＯＦＦ · ＯＮ, 원판 P·M 행과 같다)
     op("LDA", "abs", SPEED)
     op("EOR", "imm", KEY)
@@ -189,84 +283,7 @@ def rows_code() -> bytes:
     return b + b"\xea" * (len(ROWS_OLD) - len(b))
 
 
-HIDE_BANK, HIDE_OFF = (
-    0x76,
-    0x1DC0,
-)  # 뱅크 0x76 꼬리(원본 FF, 피리 스텁·팔레트 보관 `+0x1DBF` 뒤) — 장면이 열려 있는 내내 MPR5 = `$A000` 창이라 그냥 `JSR $BDC0`
-HIDE_ORG = 0xA000 + HIDE_OFF
-HIDE_FLAG = 0x3EA1  # 「M 이 몬스터를 숨겼다」 — 끌 때 한 번만 숨김을 푼다(원판 피리 숨김 루프는 건드리지 않는다)
-MON_KIND = 0x38  # 엔티티 둘째 바이트 종류 `& F8` — 필드 몬스터 계열(원판 숨김 루프 `6b:$9869~` 와 같은 판별). NPC 는 0x30 · 플레이어 0x00
-HIDE_BIT = 0x40  # 엔티티 첫 바이트의 「안 그림」 비트(원판 숨김 루프가 세우고 내린다)
-
-
-HIDE_MARK = 0x3EC0  # 슬롯(엔티티 번호 1~31)마다 1B — 「M 이 숨긴 것」 표(`$3E80~$3EEF` 정적 검색: 원판은 `$3E95·$3EB9·$3EBD` 만 참조). 끌 때 이것만 푼다(원판이 숨긴 엔티티는 그대로)
-
-
-def hide_code() -> bytes:
-    """매 필드 틱(`$82DD` 의 속도 호출 직후) 부르는 `JSR` 대상 — M(조우 끄기 `$37A7`)이 켜져 있으면 몬스터 엔티티를 숨기고(마스터 11-27 「전투없음이면 필드에 몬스터가 안 나오게」),
-    끄는 틱에 한 번 **M 이 숨긴 것만**(표 `HIDE_MARK`) 푼다. 엔티티 표 `$C200 + 8n`(0번 = 플레이어 제외, 31칸까지). X·Y 보존, A 는 버린다(원판 자리가 A 를 안 쓴다)."""
-    import hook
-
-    a = hook.Asm(HIDE_ORG)
-    op = a.op
-
-    def slot_to_x():  # X = 8·Y
-        op("TYA")
-        a.out += bytes([0x0A, 0x0A, 0x0A])  # ASL ×3
-        op("TAX")
-
-    op("LDA", "abs", 0x37A7)
-    op("BNE", "rel", "on")
-    op("LDA", "abs", HIDE_FLAG)
-    op("BEQ", "rel", "ret")
-    op("STZ", "abs", HIDE_FLAG)
-    a.out += bytes([0xDA, 0x5A])  # PHX PHY
-    op("LDY", "imm", 31)
-    a.label("lc")
-    op("LDA", "absy", HIDE_MARK)
-    op("BEQ", "rel", "nc")
-    op("LDA", "imm", 0)
-    op("STA", "absy", HIDE_MARK)
-    slot_to_x()
-    op("LDA", "absx", 0xC200)
-    op("AND", "imm", 0xFF ^ HIDE_BIT)
-    op("STA", "absx", 0xC200)
-    a.label("nc")
-    a.out += bytes([0x88])  # DEY
-    op("BNE", "rel", "lc")
-    op("BRA", "rel", "fin")
-    a.label("on")
-    op("LDA", "imm", 1)
-    op("STA", "abs", HIDE_FLAG)
-    a.out += bytes([0xDA, 0x5A])  # PHX PHY
-    op("LDY", "imm", 31)
-    a.label("ls")
-    slot_to_x()
-    op("LDA", "absx", 0xC201)
-    op("AND", "imm", 0xF8)
-    op("CMP", "imm", MON_KIND)
-    op("BNE", "rel", "no")
-    op("LDA", "absx", 0xC200)
-    a.out += bytes([0x89, HIDE_BIT])  # BIT #$40
-    op("BNE", "rel", "ns")  # 이미 숨겨져 있다(원판이 숨긴 것 또는 우리가 숨긴 것)
-    op("ORA", "imm", HIDE_BIT)
-    op("STA", "absx", 0xC200)
-    op("LDA", "imm", 1)
-    op("STA", "absy", HIDE_MARK)
-    op("BRA", "rel", "ns")
-    a.label("no")
-    op("LDA", "imm", 0)
-    op(
-        "STA", "absy", HIDE_MARK
-    )  # 몬스터가 아니게 된 슬롯(맵이 바뀌어 다시 채워짐)의 옛 표를 지운다
-    a.label("ns")
-    a.out += bytes([0x88])  # DEY
-    op("BNE", "rel", "ls")
-    a.label("fin")
-    a.out += bytes([0x7A, 0xFA])  # PLY PLX
-    a.label("ret")
-    op("RTS")
-    return a.bytes()
+# 몬스터 숨김 코드(`hide_code`·HIDE_*)는 걷었다 — 마스터 11-29 「전투없음 = 몬스터는 원판대로 보이고 움직이며 접촉 전투 진입만 무시」(`site_new` 의 접촉 검사 차단만 남는다).
 
 
 def site_new() -> bytes:
@@ -285,6 +302,10 @@ E_BANK, E_OFF, E_LEN = (
 )  # 뱅크 0x70 E 행 파티원 한 명 처리(원판: EP 24비트에 +1000 — `LDY #$0C` ~ 끝 `STA ($10),Y`)
 E_SUB_OFF = 0x1DEF  # 같은 뱅크 FF 17B — EP 기록 루틴(`E_WRITE`)
 E_SUB_ORG = 0x6000 + E_SUB_OFF
+# 누적 루프(`e_acc`)는 뱅크 0x70 꼬리가 꽉 차(스프라이트 가림 코드 a·b·c·d) **뱅크 0x76 꼬리**에 둔다 — 블록이 풀리는 고정 뱅크(`flute_tiles` 와 같은 꼬리, 풀린 블록 한계 6656B < 0x1C00).
+# MPR5 `$A000~` 로 곧장 부르면 디버그 창에서는 MPR5 가 뱅크 0x77 이라 엉뚱한 곳으로 가 멈춘다(실측) — 먼 호출(`$4FD8`)로 MPR3 `$6000~` 에 걸어 부른다(그래서 쓰기 루틴도 같은 뱅크에 한 벌 둔다).
+E_ACC_BANK, E_ACC_OFF = 0x76, 0x1FA0
+E_ACC_ORG = 0x6000 + E_ACC_OFF
 E_FILL_OLD = bytes.fromhex(
     "".join(
         (
@@ -315,35 +336,31 @@ E_FILL_OLD = bytes.fromhex(
 
 
 def e_main() -> bytes:
-    """E 행(마스터 11-27 「다음 레벨까지」): 파티원마다 레벨(`+3`)의 다음 레벨 EP 문턱(원판 HUD 「다음 레벨까지」 계산 `$859F` — 뱅크 0x6D, 먼 호출 n=4)으로 EP(`+0x0C~0E`)를 채운다.
-    이미 문턱 이상이면 건드리지 않는다(EP 를 깎지 않는다). 레벨은 원판 때(다음 승리)에 오른다."""
-    b = bytes([0xA0, 0x03, 0xB1, 0x10, 0x85, 0xF8])  # LDY #3 / LDA ($10),Y / STA $F8 (레벨)
-    b += far_call_n(4, 0x859F)  # → $F8/$FA/$FB = 문턱(24비트)
-    b += bytes(
-        [
-            0xA0,
-            0x0C,
-            0x38,
-            0xA5,
-            0xF8,
-            0xF1,
-            0x10,
-            0xC8,
-            0xA5,
-            0xFA,
-            0xF1,
-            0x10,
-            0xC8,
-            0xA5,
-            0xFB,
-            0xF1,
-            0x10,
-        ]
-    )  # 문턱 − EP
-    b += bytes([0x90, E_LEN - 31])  # 문턱 < EP 면 건너뜀(끝 = 다음 파티원으로 가는 `$625A`)
-    b += bytes([0x20, E_SUB_ORG & 0xFF, E_SUB_ORG >> 8])  # JSR E_WRITE
+    """E 행(마스터 12-02 「경험치 증가 — 누를 때마다 다음 레벨까지 EXP 가 누적」): 파티원마다 누적 루틴(`e_acc`)을 부르고 나머지는 NOP."""
+    b = far_call(E_ACC_BANK, E_ACC_ORG)
     b += b"\xea" * (E_LEN - len(b))
     return b
+
+
+def e_acc() -> bytes:
+    """V = 저장 레벨(`+3`)에서 시작해 **EXP(`+0x0C~0E`) ≥ 문턱(V)(원판 HUD 「다음 레벨까지」 `$859F`, 뱅크 0x6D 먼 호출 n=4) 인 동안 V+1**(상한 99),
+    처음 EXP < 문턱(V) 인 V 의 문턱을 EXP 로 쓴다 — 누르는 횟수만큼 레벨이 쌓인다(PCE II `debugsw.exp_stack_code` 와 같은 규칙).
+    레벨 자체는 원판대로 다음 승리 때 오른다. 호출 한 번 = 파티원 한 명(`$10` = 기록 포인터)."""
+    c = bytearray([0xA0, 0x03, 0xB1, 0x10])  # LDY #3 / LDA ($10),Y (V)
+    v = len(c)
+    c += bytes([0x48, 0x85, 0xF8])  # v: PHA / STA $F8
+    c += far_call_n(4, 0x859F)  # → $F8/$FA/$FB = 문턱(V)
+    c += bytes([0xA0, 0x0C, 0x38])  # LDY #$0C / SEC
+    for i, z in enumerate((0xF8, 0xFA, 0xFB)):
+        if i:
+            c.append(0xC8)  # INY
+        c += bytes([0xB1, 0x10, 0xE5, z])  # LDA ($10),Y / SBC 문턱 — EXP − 문턱
+    c += bytes([0xB0, 1 + len(E_WRITE)])  # BCS more (EXP ≥ 문턱) — PLA + 쓰기 루틴을 건너뛴다
+    c += bytes([0x68]) + E_WRITE  # PLA / 문턱을 EXP 로 쓰기(`E_WRITE` 한 벌 — 끝 RTS)
+    c += bytes([0x68, 0x1A, 0xC9, 0x63])  # more: PLA / INC / CMP #99
+    c += bytes([0x90, (v - (len(c) + 2)) & 0xFF])  # BCC v
+    c += bytes([0x60])  # RTS (V 가 상한이면 그대로)
+    return bytes(c)
 
 
 def far_call_n(n: int, addr: int) -> bytes:
@@ -396,20 +413,14 @@ def patches():
     assert len(em) == E_LEN and len(E_WRITE) == 17
     put("debug E fill main", E_BANK, E_OFF, E_FILL_OLD, em)
     put("debug E fill write", E_BANK, E_SUB_OFF, b"\xff" * 17, E_WRITE)
+    put("debug E acc", E_ACC_BANK, E_ACC_OFF, b"\xff" * len(e_acc()), e_acc())
     put("debug speed site", SITE_BANK, SITE_OFF, SITE_OLD, site_new())
     for off in PLAYER_HI_SITES:  # `SBC/ADC $7D` → `$D5`(주인공 이동만 — 몬스터·NPC 이동은 다른 루틴이라 원판 `$7D`)
         put("debug speed player hi", PLAYER_HI_BANK, off, bytes([0x7D]), bytes([PLAYER_HI]))
-    t = tog_code()
-    assert len(t) <= 56, len(t)
-    put("debug speed toggle", TOG_BANK, TOG_OFF, b"\xff" * len(t), t)
-    new = (
-        far_call(TOG_BANK, TOG_ORG)
-        + bytes([0x90, 0x03, 0x4C, 0xE0, 0x64])
-        + b"\xea" * (len(TOG_OLD) - 11)
+    put(  # 동료(뒤따르는 파티원 — 엔티티 X=8·10·12)의 걸음 속도 읽기: 주인공만 두 배면 동료가 느려 대열(조형)이 늘었다 줄었다 흔들린다(마스터 11-28) → 같은 `$D5`
+        "debug speed follower hi", FOLLOW_BANK, FOLLOW_OFF, bytes([0x7D]), bytes([PLAYER_HI])
     )
-    put("debug speed toggle site", 0x6E, TOG_SITE_OFF, TOG_OLD, new)
-    put("debug speed row count", 0x6E, COUNT_OFF, bytes([6]), bytes([7]))
-    put("debug speed rows", 0x6E, ROWS_OFF, ROWS_OLD, rows_code())
+    # 옛 창 조각(토글 · 틀 조건 · 값 칸 비우기 · 줄 수 · 값 줄)은 `debug_menu`(시스템 창 꼴 새 창 — 마스터 11-30)가 통째로 대체한다
     lab = labels7()
     import debug_labels as dl
 
@@ -427,6 +438,4 @@ def patches():
     lab_addr = 0x8000 + lab_off
     tab_addr = lab_addr
     put("debug speed cursor table", 0x6D, lab_off, b"\xff" * len(CUR_TAB), CUR_TAB)
-    put("debug speed cursor ptr lo", 0x6E, CURPTR_OFF, bytes([0xB0]), bytes([tab_addr & 0xFF]))
-    put("debug speed cursor ptr hi", 0x6E, CURPTR_OFF + 4, bytes([0x95]), bytes([tab_addr >> 8]))
     return out

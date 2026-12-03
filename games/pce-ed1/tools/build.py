@@ -51,6 +51,8 @@ import credits_kr
 import debug_item
 import debug_item_list
 import debug_labels
+import debug_menu
+import debug_speed
 import debug_warp
 import flute_tiles
 import earlyfree
@@ -429,6 +431,9 @@ def code_patches(table: dict[str, bytes] | None = None) -> list[tuple[str, int, 
         # 4-f. 디버그 「I」(아이템 고르기) 를 워프와 같은 목록창으로(마스터 11-11 「디버그 아이템도 워프처럼 바꾸자」) — 뱅크 0x70 워프 코드 뒤. `debug_item_list` 머리말.
         p.extend(debug_item_list.patches(table))
         p.extend(debug_labels.patches(table))  # 4-g. 디버그 행 이름(PATH·MONSTER·GOLD·EXP·WARP·ITEM) · P·M 표시 뒤집기(ON 평소) · Gold +10000(마스터 11-25)
+        if debug_speed.ENABLED:  # 🔴 마스터 11-27 「이동속도」 · 「제품판으로 디버그」 — 제품 기본(ED_DEBUG_SPEED=0 으로 끈다). `debug_speed` 머리말
+            p.extend(debug_speed.patches())
+            p.extend(debug_menu.patches(table))  # 🔴 마스터 11-30 — 디버그 창을 시스템 창 꼴(한글 이름 · 값 오른쪽 · 넓은 창)로
     if want("sys"):
         # HUD 지명 칸 4px 단위 가운데(마스터 11-08 「hud는 1번으로」) — 이름 렌더러(뱅크 0x6D `$92BE`)의 시작 열을 표시(`F8 24`)가 있으면 +1(8px)로 둔다(`hud_half.py`)
         hh = hud_half.code()

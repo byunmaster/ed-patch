@@ -48,7 +48,9 @@ def forced_chars() -> set[str]:
         | battle.glyph_chars()
         | set(font.JOSA_CHARS)
         | set(font.DIGIT_CHARS)
+        | set("".join(__import__("debug_menu").ROW_NAMES) + __import__("debug_menu").TITLE)  # 디버그 창 한글 이름(마스터 11-30) — 늘 상주
     )
+    chars -= {" "}
     return {font.FULLWIDTH_BIOS.get(c, c) for c in chars}  # 전각 영문은 ASCII 대문자 글리프 별칭(`font.build_table`)
 
 

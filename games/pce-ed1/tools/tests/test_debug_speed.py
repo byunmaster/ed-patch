@@ -70,14 +70,26 @@ class DebugSpeed(unittest.TestCase):
         em = d.e_main()
         self.assertEqual(len(em), len(d.E_FILL_OLD))
         self.assertEqual(len(d.E_WRITE), 17)
-        # 레벨(+3) → 먼 호출(뱅크 0x6D `$859F`) → 문턱 − EP → 문턱이 작으면 건너뜀(BCC) → 쓰기 호출
-        self.assertEqual(em[:6], bytes([0xA0, 0x03, 0xB1, 0x10, 0x85, 0xF8]))
-        self.assertEqual(em[6:12], bytes([0x20, 0xD8, 0x4F, 0x04, 0x9F, 0x85]))
-        bcc = em.index(0x90, 12)
-        self.assertEqual(
-            bcc + 2 + em[bcc + 1], len(em)
-        )  # 건너뛰면 영역 끝(다음 파티원 처리)으로 간다
-        self.assertEqual(em[bcc + 2], 0x20)
+        # 파티원마다 누적 루틴을 먼 호출로 부르고(뱅크 0x76) 나머지는 NOP
+        self.assertEqual(em[:6], d.far_call(d.E_ACC_BANK, d.E_ACC_ORG))
+        self.assertEqual(set(em[6:]), {0xEA})
+
+    def test_e_acc(self):
+        """누적: 레벨(+3) → 먼 호출(`$859F`) → EXP − 문턱 → ≥ 면 V+1(상한 99) · < 면 문턱을 EXP 로 쓴다(쓰기 루틴 한 벌 포함, 끝 RTS)."""
+        a = d.e_acc()
+        self.assertLessEqual(d.E_ACC_OFF + len(a), 0x1FF0)  # 뱅크 0x76 꼬리(피리 스텁 한계 `0x1FF0`) 안
+        self.assertEqual(d.e_main()[:6], d.far_call(d.E_ACC_BANK, d.E_ACC_ORG))
+        self.assertEqual(a[:4], bytes([0xA0, 0x03, 0xB1, 0x10]))
+        self.assertEqual(a[4], 0x48)  # v: PHA
+        self.assertIn(bytes([0x20, 0xD8, 0x4F, 0x04, 0x9F, 0x85]), a)
+        bcs = a.index(0xB0, 12)
+        self.assertEqual(a[bcs + 2], 0x68)  # PLA 다음 쓰기 루틴
+        self.assertEqual(a[bcs + 3 : bcs + 3 + 17], d.E_WRITE)
+        self.assertEqual(a[bcs + 2 + a[bcs + 1]], 0x68)  # BCS → more: PLA
+        self.assertIn(bytes([0xC9, 0x63]), a)  # 상한 99
+        self.assertEqual(a[-1], 0x60)
+        bcc = len(a) - 3
+        self.assertEqual(bcc + 2 + (a[bcc + 1] - 256), 4)  # BCC v → 루프 머리(`PHA`)
 
 
 if __name__ == "__main__":
