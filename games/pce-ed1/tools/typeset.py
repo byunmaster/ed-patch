@@ -241,6 +241,13 @@ def _tie(text: str) -> str:
 
 
 def pages(text: str, *, speaker: bool | str, lead_px: int = 0, _bounds: list | None = None, four: bool = False, keep_windows: bool = False) -> list[list[str]]:
+    """디스크 캐시 바깥(`pages_cache` — 같은 입력·같은 지문일 때만 재사용, 게이트의 조판 반복 제거). 본체는 `_pages_real`."""
+    import pages_cache
+
+    return pages_cache.call(sys.modules[__name__], _pages_real, text, speaker, lead_px, _bounds, four, keep_windows)
+
+
+def _pages_real(text: str, *, speaker: bool | str, lead_px: int = 0, _bounds: list | None = None, four: bool = False, keep_windows: bool = False) -> list[list[str]]:
     """조판 결과에서 마스터가 줄 나눔을 직접 정한 쪽(`script/manual_lines.json`, 11-23 씬 168 s2 #6·#11 「개행 수정」)만 그 줄로 바꾼다 — 쪽 평문이 같고 줄이 폭에 들 때만.
     음성 자막(ON)과 대사창(OFF)이 같은 함수를 쓰므로 같은 줄 나눔이 반영된다. 첫 줄은 화자 곁(`speaker is True`)이면 10칸, 아니면 13칸."""
     out = _pages_outer(_tie(text), speaker=speaker, lead_px=lead_px, _bounds=_bounds, four=four, keep_windows=keep_windows)

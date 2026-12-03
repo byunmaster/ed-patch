@@ -12,6 +12,8 @@
 가리키는 참조는 0 을 낸다 — 인코더도 그 규칙을 그대로 지켜야 게임이 같은 바이트를 낸다.
 """
 
+import hashlib
+
 RING = 256
 WIDX0 = 0xEF
 MIN_LEN = 2
@@ -146,6 +148,13 @@ def encode(data: bytes, *, with_header: bool = True) -> bytes:
 
 
 def encode_optimal(data: bytes, *, with_header: bool = True) -> bytes:
+    """최적 파싱 인코더 — 입력 바이트가 같으면 결과가 같다(순수). 느려서(블록당 수 초) 디스크에 입력 지문 → 결과로 둔다(`pages_cache.memo`, 11-27)."""
+    import pages_cache
+
+    return pages_cache.memo("lzopt", (bool(with_header), hashlib.sha1(data).hexdigest()), lambda: _encode_optimal(data, with_header=with_header))
+
+
+def _encode_optimal(data: bytes, *, with_header: bool = True) -> bytes:
     """최적 파싱 인코더 — 탐욕이 원래 슬롯을 몇 바이트 넘길 때만 쓴다(빌드의 대체 경로).
 
     링 내용은 파싱과 무관하게 **출력 이력**으로 정해진다(디코더가 낸 바이트를 차례로 링에 쓴다).

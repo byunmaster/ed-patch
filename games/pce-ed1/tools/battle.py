@@ -445,7 +445,7 @@ def verify(iso: Path, table, extra: dict[str, str] | None = None) -> int:
         if not hit:
             continue
         cont = b"".join(
-            raw[(common.T2_SECTOR + rel + i) * common.RAW + 16 :][: common.USER] for i in range(8)
+            raw[(common.T2_SECTOR + rel + i) * common.RAW + 16 : (common.T2_SECTOR + rel + i) * common.RAW + 16 + common.USER] for i in range(8)  # ⚠ `raw[a:][:n]` 은 뒷부분을 매번 복사한다(54×8번 = 22초)
         )
         dl = (cont[0] | cont[1] << 8) - BASE
         ents = [

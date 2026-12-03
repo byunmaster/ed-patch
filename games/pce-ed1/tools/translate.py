@@ -41,9 +41,16 @@ def body_chars(scene_id: int) -> set[str]:
     return out
 
 
+_JP_CORPUS: str | None = None  # 한 프로세스 안에서 원문 파생물은 안 바뀐다 — 한 번만 읽는다(11-27 조판공유: `name_chars` 가 562번 다시 읽었다)
+_NAME_CHARS: frozenset[str] | None = None
+
+
 def _jp_corpus() -> str:
     """이 게임 원문 전체(씬 대사·시스템 표·전투 표의 JP 문자열)를 한 덩이로 — 정본 이름이 이 게임에 나오나 가르는 데 쓴다.
     ⚠ 부분 문자열 일치라 넉넉하게 잡힌다(과포함은 안전, 누락은 없다). 파생물이 없으면 죽는다 — 조용히 전체로 돌아가지 않는다."""
+    global _JP_CORPUS
+    if _JP_CORPUS is not None:
+        return _JP_CORPUS
     import glob
     import json
 
@@ -68,11 +75,15 @@ def _jp_corpus() -> str:
         raise FileNotFoundError(f"원문 파생물이 없다: {root}/(messages|sys|battle)")
     for f in files:
         walk(json.loads(Path(f).read_text("utf-8")))
-    return "\n".join(out)
+    _JP_CORPUS = "\n".join(out)
+    return _JP_CORPUS
 
 
 def name_chars() -> set[str]:
     """씬 대사 밖에서 오는 우리 글리프 글자 — 공용 정본(고유명사·UI·화자)의 화면 표기. 🔴 늘 상주한다."""
+    global _NAME_CHARS
+    if _NAME_CHARS is not None:  # 같은 프로세스에선 입력(정본·원문 파생물·화자 덮어쓰기)이 안 바뀐다 — 호출자가 집합을 고칠 수 있어 사본을 준다
+        return set(_NAME_CHARS)
     # 🔑 **화면에 나가는 표기만** 공용에서 받는다(`kr_texts`) — 열쇠도 `_aliases` 도 안 온다.
     #    ⚠ `load_speakers()` 는 **맵**이라 조판이 쓰고, 글리프 커버리지는 이쪽이다.
     import canon  # shared/ — 공통 문안 정본(ED1 = PS1 씨앗)
@@ -87,6 +98,7 @@ def name_chars() -> set[str]:
     names = [kr for _c, jp, kr in canon.all_names("ed1") if jp in corpus]
     for v in names + canon_vals + list(M.load_speaker_overrides().values()):
         chars |= {ch for ch in v if font.needs_glyph(ch)}
+    _NAME_CHARS = frozenset(chars)
     return chars
 
 
