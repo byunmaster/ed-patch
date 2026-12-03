@@ -301,17 +301,22 @@ GLYPHS = {
 
 # 세로 기준선(마스터 11-15 「원문 부호가 1px 내려와 있다」 → 전 기종 검사): 번역 글꼴(갈무리) 한글 잉크는 12칸 셀의 0~10행인데, 원판 BIOS 모양을 따른 이 표의 숫자·`!`·`?`(와
 # 원판 표의 대문자 A~Z)는 1~11행이라 같은 줄에서 한글보다 1px 아래였다(실화면 실측). 폭·모양은 그대로 두고 **한 행 위로**만 올린다(0행이 빈 글리프만).
-RAISE = tuple("0123456789!?")
+# 🔴 마스터 11-28 「한글을 전체적으로 1px 아래로」(`font.flags` 의 FLAG_DOWN): 한글 풀 글리프가 행 1~11 로 내려와 원판 BIOS 라틴·숫자(행 1~11)와 같은 줄이 된다.
+# 그래서 11-15 에 한글(행 0~10)에 맞춰 한 행 올려 둔 원판 도안(대문자 A~Z · 숫자·`!?`)은 **올리지 않고 원판 그대로** 두고,
+# 우리가 새로 그린 도안(`GLYPHS` — 한글 베이스라인 행 0~10 기준)은 한 행 내려 원판 줄(1~11)에 놓는다.
 UPPER = tuple("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
-def _raise_rows(rows):
-    assert not any("#" in c for c in rows[0]), "0행이 비어 있어야 한 행 올릴 수 있다"
-    return (*rows[1:], "." * 8)
+def _lower_rows(rows):
+    """한 행 내린다 — **맨 아래 행(11)이 비어 있는 도안만**(한글 베이스라인 0~10 기준으로 그린 `. - ' " :`). 행 11 까지 잉크가 있는 도안(원판 BIOS 모양의
+    숫자·`!?` · 갈무리 쉼표 꼬리 · 괄호)은 이미 BIOS 줄(1~11)에 놓여 있어 그대로 둔다."""
+    if any("#" in c for c in rows[-1]):
+        return rows
+    return ("." * 8, *rows[:-1])
 
 
-for _ch in RAISE:
-    GLYPHS[_ch] = _raise_rows(GLYPHS[_ch])
+for _ch in list(GLYPHS):
+    GLYPHS[_ch] = _lower_rows(GLYPHS[_ch])
 
 
 def glyph_bytes(rows) -> bytes:
@@ -327,12 +332,6 @@ def install(prog) -> int:
         i = codes.index(ord(ch))
         prog.put(BANK, GLYPH_OFF + 12 * i, glyph_bytes(GLYPHS[ch]), f"narrow font glyph {ch}")
         n += 1
-    for i, c in enumerate(codes):  # 원판 도안을 한 행 위로(바이트 값만 옮긴다 — 모양·폭 그대로). 목록엔 `I` 칸이 없고 `U` 코드가 두 칸이라 칸 번호로 돈다
-        if chr(c) in UPPER:
-            g = prog.o(BANK, GLYPH_OFF + 12 * i, 12)
-            assert g[0] == 0, chr(c)
-            prog.put(BANK, GLYPH_OFF + 12 * i, g[1:] + b"\x00", f"narrow font glyph slot {i} {chr(c)} (baseline up)")
-            n += 1
     for (ch, code), kana in zip(NEW.items(), SLOT_KANA, strict=True):
         i = codes.index(kana)
         prog.put(BANK, CODES_OFF + i, bytes([code]), f"narrow font code {ch}")

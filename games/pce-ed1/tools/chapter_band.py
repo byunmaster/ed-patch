@@ -48,7 +48,7 @@ BAT_ROWS = 2
 TILE = 8  # 1bpp 타일 하나 = 8바이트(8×8)
 BASE_TILE = 0xB0  # BAT 칸 값의 기준 (VRAM 0x1B0)
 PITCH = 12  # 글자 한 칸 = 12px (원문 실측)
-INK_TOP = 2  # 잉크 시작 행 (16px 띠 안에서, 원문 실측 2~13행 = 12행)
+INK_TOP = 3  # 잉크 시작 행 (16px 띠 안에서, 원문 실측 2~13행 = 12행)
 
 
 def bank_bytes(img=None):

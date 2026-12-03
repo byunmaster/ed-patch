@@ -208,6 +208,7 @@ def _plan_one(rel, raw, tab: font.GlyphTable, dialogue_allowed: set[str] | None,
     dialogue.reset_marks()
     S = len(tab.map) if tab.map is not None else 0
     tab.local = {ch: S + k for k, ch in enumerate(local)}
+    assert S + len(local) <= font.TITLE_LEADS * font.PER_LEAD, (S, len(local))  # 지역 글리프 코드가 제목 띠 코드(리드 +TITLE_LEADS)와 안 겹친다
     pkg = bytes(common.track_data(rel, PKG_SECTORS))
     ch = [(a, b) for a, b in package.chunks(pkg) if pkg[a : a + 8] != package.SENTINEL]
     decoded = {a: package.decode_chunk(pkg, a, b)[0] for a, b in ch}
@@ -302,9 +303,10 @@ def _pkg_caps(raw, tab: font.GlyphTable) -> dict[int, int]:
     """패키지마다 **전부 번역했을 때** 꼬리에 남는 자리로 담을 수 있는 지역 글리프 수 — 정적 풀을 누구에게 먼저 줄지 정하는 눈금이다."""
     allc = set().union(*dialogue.package_chars().values()) if dialogue.package_chars() else set()
     tmp = font.GlyphTable()
+    tmp.first = set(tab.first)
     tmp.map = {
-        c: i for i, c in enumerate(sorted(set(tab.chars) | allc))
-    }  # 길이만 맞으면 되는 가짜 번호 — 압축률이 조금 다를 수 있다
+        c: i for i, c in enumerate(font.order(tmp.first) + sorted((set(tab.chars) | allc) - tmp.first))
+    }  # 길이만 맞으면 되는 가짜 번호 — 압축률이 조금 다를 수 있다(제목 글자는 앞쪽 번호)
     caps = {}
     dialogue.KEEP_MARKS = (
         False  # 용량 눈금은 타이밍 제어 없이 잰다(타이밍은 패키지별로 나중에 살릴 수 있을 만큼만)
@@ -465,6 +467,7 @@ def plan_program(
     hangpunct.reserve(prog)
     kagi.reserve(prog)
     debugsw.reserve(prog)
+    debugsw.rows_new(tab.enc)  # 디버그 창 한글 이름의 글자를 수집 단계에서 모은다(마스터 11-30)
     narrow_font.install(
         prog
     )  # 반각 글꼴 표 — 문장부호·숫자를 원판 BIOS 모양으로(마스터 11-06 (다)안)
@@ -492,7 +495,7 @@ def plan_program(
         hangpunct.install(prog)  # 줄 끝 매다는 부호(. , ! ?)는 엔진 꺾음에서 4px 로 센다(마스터 11-22)
         kagi.install(prog, kagi.codes_for(chars))
         debugsw.install(
-            prog
+            prog, tab.enc
         )  # 디버그 메뉴 「기타 > 디버그」 항목 — 제품 롬에 들어간다(마스터 10-21 판정 19 A)
         if debugqa.enabled():  # QA 전용 보강(ED_DEBUG_QA=1 + qa-debug/test-* 꼬리표) — 제품 롬 불변
             debugqa.install(prog)

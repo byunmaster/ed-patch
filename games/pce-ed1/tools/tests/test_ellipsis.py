@@ -16,11 +16,11 @@ class Ellipsis(unittest.TestCase):
     def test_dots_are_on_the_period_row(self):
         e, p = rows(font.glyph("…")), rows(font.glyph("."))
         ink = [i for i, r in enumerate(e) if r]
-        self.assertEqual(ink, [9, 10], "점 셋은 마침표와 같은 두 행(9~10행, 원판 도안 1px 올림 뒤)")
-        self.assertEqual([i for i, r in enumerate(p) if r], [9, 10], "마침표는 바닥 2×2 점(행 9~10)")
-        self.assertEqual(e[9].bit_count(), 6)
-        self.assertEqual(e[9], e[10])
-        self.assertEqual(p[9].bit_count(), 2, "점 하나는 2px 네모 — 말줄임 점과 같은 크기")
+        self.assertEqual(ink, [10, 11], "점 셋은 마침표와 같은 두 행(10~11행 — 11-28 한글 전체 1px 아래)")
+        self.assertEqual([i for i, r in enumerate(p) if r], [10, 11], "마침표는 바닥 2×2 점(행 10~11)")
+        self.assertEqual(e[10].bit_count(), 6)
+        self.assertEqual(e[10], e[11])
+        self.assertEqual(p[10].bit_count(), 2, "점 하나는 2px 네모 — 말줄임 점과 같은 크기")
 
     def test_not_in_the_middle(self):
         self.assertEqual(sum(rows(font.glyph("…"))[:9]), 0, "위쪽(가운데) 행에 잉크가 없다")

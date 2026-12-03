@@ -85,6 +85,8 @@ class KoGlyphs:
 
     def glyph(self, lead: int, trail: int, local: list[str]) -> str:
         idx = (lead - font.LEAD0) * font.PER_LEAD + (trail - font.TRAIL0)
+        if idx >= font.TITLE_LEADS * font.PER_LEAD:  # 제목 띠 글자(리드 +TITLE_LEADS) — 같은 글리프
+            idx -= font.TITLE_LEADS * font.PER_LEAD
         s = self.static[idx] if 0 <= idx < self.static_n and idx < len(self.static) else (local[idx - self.static_n] if 0 <= idx - self.static_n < len(local) else "")
         if not s:
             self.unknown += 1
@@ -257,6 +259,9 @@ def literal_rows(iso: str, kg: KoGlyphs):
         for off, ps in sorted(sites.items()):
             ko_set = []
             dead = any(bk == b and lo <= off < lo + ln for bk, lo, ln, _h, _t in systext.DEAD_DEBUG)  # 죽은 디버그 문구 자리 — 글리프 풀로 돌려줘 한글 쪽에 문자열이 없다
+            import debugsw  # 원판 디버그 창 문자열은 제자리지만 그리기 호출이 모드별 본체(JMP)로 바뀌었다(11-30 「기본 + 고급 옵션」) — 짝을 따라갈 호출 자리가 없다
+
+            dead = dead or (b == debugsw.MENU_STR[0] and debugsw.MENU_STR[1] <= off < debugsw.MENU_STR[1] + debugsw.MENU_STR[2])
             ps = [p for p in ps if not any(bk == b and lo <= p < lo + ln for bk, lo, ln, _h, _t in systext.DEAD_DEBUG)]
             if dead or not ps:
                 DEAD_SITES.append(f"S{b:02X}:{off:04X}")

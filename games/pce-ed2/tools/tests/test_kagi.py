@@ -37,12 +37,14 @@ class Kagi(unittest.TestCase):
     def test_내림_플래그_묶기_풀기(self):
         for ch in "」』":
             g = font.pool_glyph(ch)
-            self.assertEqual(font.flags(ch) == font.FLAG_DOWN, any(g[22:24]), "행 11 에 잉크가 있을 때만 내림 플래그")
-            self.assertEqual(font.unpack(font.pack(g, font.flags(ch))), g)
+            self.assertTrue(font.flags(ch) & font.FLAG_DOWN)  # 11-28: 모든 풀 글리프가 한 행 내려 그려진다
+            shifted = font.unpack(font.pack(g, font.flags(ch)))
+            # 행 11 에 잉크가 있는 옛 도안은 미리 올려 저장 → 순이동 0, 그 밖은 한 행 아래
+            self.assertEqual(shifted, g if any(g[22:24]) else b"\0\0" + g[:22], ch)
         for ch in "「『":
             g = font.pool_glyph(ch)
-            self.assertEqual(font.unpack(font.pack(g, font.flags(ch))), g)
-        self.assertEqual(font.flags("「"), 0)
+            self.assertEqual(font.unpack(font.pack(g, font.flags(ch))), b"\0\0" + g[:22])
+        self.assertTrue(font.flags("「") & font.FLAG_DOWN)
         if font.KAGI_MASTER_FILE.exists():
             self.assertTrue(all(not any(font.pool_glyph(c)[22:24]) for c in font.KAGI), "마스터 도안은 행 0~10 안")
 
@@ -61,7 +63,9 @@ class Kagi(unittest.TestCase):
         r = sim.run(0x6000 + hook.HOOK_OFF)
         while r not in (-1, hook.ORIG_CHECK):
             r = sim.run(r, base_sp=0xFF)
-        self.assertEqual(bytes(sim.ram[0x109B : 0x109B + 24]), gl[4])
+        g = gl[4]
+        want = g if any(g[22:24]) else b"\0\0" + g[:22]  # 행 11 을 쓰는 옛 도안은 순이동 0, 그 밖(11-28 마스터 도안)은 한 행 아래
+        self.assertEqual(bytes(sim.ram[0x109B : 0x109B + 24]), want)
 
     def test_stub_디스어셈블(self):
         b = kagi.stub(CODES)

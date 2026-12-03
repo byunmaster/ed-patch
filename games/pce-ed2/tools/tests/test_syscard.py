@@ -47,7 +47,7 @@ class SysCard(unittest.TestCase):
         import narrow_font
 
         period = [y for y, r in enumerate(narrow_font.GLYPHS["."]) if "#" in r]
-        self.assertEqual(period, list(font.ELLIPSIS_FLOOR_ROWS))  # 마침표(바닥 2×2)와 같은 행
+        self.assertEqual(period, [r + 1 for r in font.ELLIPSIS_FLOOR_ROWS])  # 마침표(좁은 도안, 화면 행)는 풀 글리프(…, FLAG_DOWN 으로 한 행 내려 그림)와 같은 화면 행
 
     def test_조각은_24바이트이고_공백은_반각이다(self):
         specs, _ = syscard.glyph_set()
