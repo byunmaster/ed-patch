@@ -124,6 +124,9 @@ ENTRY = {
     "alloc": (True, False, "near"),
     "q_wait": (True, False, "near"),
     "live_scan": (True, False, "near"),  # NMI 안 화면 기준 슬롯 수명(BG1 타일맵 훑기) — drain 끝에서 JSR
+    "is_fin": (False, False, "chunk"),  # inval_step: 끝 칸까지 봤다 — 깃발을 내리고 나간다
+    "is_go": (True, False, "chunk"),  # inval_step: 이른 RTS 뒤 본체
+    "inval_step": (True, False, "near"),  # NMI 안 미룬 슬롯 비우기(큰 VRAM 전송 뒤 NMI 여러 번에 나눠) — 시간 보호 뒤 JSR
     "inval_blk": (True, False, "far"),  # `$00:AB85` 의 JSL — VRAM 블록 전송 직전 슬롯 오너 무효화
     "ls_go": (True, False, "chunk"),  # live_scan 의 이른 RTS 뒤(컨텍스트 ≠ 0 이 아닐 때 본체)
     "ls_sw": (False, False, "chunk"),  # live_scan: 한 바퀴 끝 — TMP → LIVE

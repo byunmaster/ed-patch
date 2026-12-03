@@ -289,6 +289,42 @@ if MR then
   end,emu.callbackType.exec,0xC00FC0,0xC00FC0,emu.cpuType.snes)
 end
 
+
+-- SW_JMP="프레임;KK:PCPC;주소=값,주소=값…|…"(OFF 기준) — 그 프레임에 WRAM 을 쓰고 PC 를 옮긴다(진단: 날개 도착 이음 `$C1:9847` 직접 호출 시험).
+local SJ=os.getenv("SW_JMP")
+if SJ then
+  local jobs={}
+  for jf,kk,pc,pk in SJ:gmatch("(%d+);(%x+):(%x+);?([%x=,]*)") do jobs[#jobs+1]={tonumber(jf),tonumber(kk,16),tonumber(pc,16),pk,false} end
+  emu.addMemoryCallback(function()
+    for _,jb in ipairs(jobs) do
+      if not jb[5] and f>=OFF+jb[1] then
+        jb[5]=true
+        local WM=emu.memType.snesWorkRam
+        if os.getenv("SW_JMPWRAM") then  -- "파일:슬롯(1~3)" — SRAM 슬롯(WRAM $0100~$060B 사본)을 통째로 써 넣는다(실제 세이브 상태 재현)
+          local fn,sl=os.getenv("SW_JMPWRAM"):match("^(.*):(%d)$")
+          local fh=io.open(fn,"rb"); local d=fh:read("*a"); fh:close()
+          local o=0x15+0x50C*(tonumber(sl)-1)
+          for i=0,0x50B do emu.write(0x100+i,d:byte(o+i+1),WM) end
+        end
+        for a_,v_ in jb[4]:gmatch("(%x+)=(%x+)") do emu.write(tonumber(a_,16),tonumber(v_,16),WM) end
+        local st=emu.getState(); st["cpu.pc"]=jb[3]; st["cpu.k"]=jb[2]; if os.getenv("SW_JMPA") then st["cpu.a"]=tonumber(os.getenv("SW_JMPA"),16) end; if os.getenv("SW_JMPSP") then st["cpu.sp"]=tonumber(os.getenv("SW_JMPSP"),16) end; st["cpu.ps"]=((st["cpu.ps"] or 0)|0x30)&0xFB; st["cpu.dbr"]=0
+        emu.setState(st)
+        return
+      end
+    end
+  end,emu.callbackType.exec,0xC00FC0,0xC00FC0,emu.cpuType.snes)
+end
+
+-- SW_ROMPOKE="파일오프셋=값,…" — 프레임 3 에 PRG ROM 바이트를 바꾼다(진단: 도착 기록 좌표 시험).
+if os.getenv("SW_ROMPOKE") then
+  local done=false
+  emu.addEventCallback(function()
+    if not done and f>=3 then
+      done=true
+      for a_,v_ in string.gmatch(os.getenv("SW_ROMPOKE"),"(%x+)=(%x+)") do emu.write(tonumber(a_,16),tonumber(v_,16),emu.memType.snesPrgRom) end
+    end
+  end,emu.eventType.endFrame)
+end
 -- ⚠ SW_MSG 화면의 **첫 줄(화자 머리 줄)은 믿지 않는다** — 창을 안 지우고 올려 앞 대사의 타일 줄이 남는다(11-06 「여관을 주무셨군요」 오인). 본문 줄만 본다. 같은 주소를 두 번 부르고 사이에 `a` 를 넣으면 본문 줄은 깨끗하다(앞 창이 열려 있어야 한다 — 닫힌 창에서 부르면 화면이 까맣게 된다). 같은 메시지를 `$C3:EDF1`(끝 쪽 `05`) 으로 부르면 창이 닫힌다.
 -- SW_MSG="프레임;SNES주소hex|…"(OFF 기준) — 대사 단위를 진짜 필드에서 부른다(`$A6~$A8` = 주소, PC = `$C1:8F0B` — 이벤트 스크립트의 `jml $C1:8F0B` 와 같다). 「동료가 되었습니다」 같은 구조 토큰이 든 단위로 진행 상태(파티)를 바꾸는 시험용.
 -- SW_CARD="프레임;SNES주소hex|…"(OFF 기준) — 장 끝 카드를 진짜 카드 출력 길로 부른다(`$CA:A5BE~A5DA` 와 같게: `$0130`←`$0131`, `$0131`=(`$0131`&C3)|0C, `$A6~$A8`=주소, PC=`$C0:A6E8`). 돌아갈 곳이 없어 카드 뒤는 믿지 않는다 — 카드 화면만 찍는 용도

@@ -101,6 +101,24 @@ for fr, list in string.gmatch(os.getenv("RP_POKE") or "", "(%d+):([%x=,]+)") do
     end
   end, emu.eventType.endFrame)
 end
+-- RP_WALL=<시작 프레임>: 걸음 판정 `jsl $B416` 가 돌아온 자리(`$00:AFF6`)에서 방향 `$150E` 를 눌린 방향(`$11FC`)으로 덮는다 — 지형 막힘(미끄러짐 계산) 무시 시험(12-02 벽통과 재도전)
+local WALLF = tonumber(os.getenv("RP_WALL") or "")
+if WALLF then
+  emu.addMemoryCallback(function()
+    if L.f >= WALLF then L.wr(0x150E, L.rd(0x11FC) & 0x0F) end
+  end, emu.callbackType.exec, 0x00AFF6, 0x00AFF6, emu.cpuType.snes)
+end
+-- RP_WW="150D,15C2" RP_WWF=<시작 프레임> RP_WWN=<주소당 최대 줄>: 그 WRAM 칸에 **누가 쓰나**(PC·값·프레임) — 조사용
+for hx in string.gmatch(os.getenv("RP_WW") or "", "%x+") do
+  local a, n = tonumber(hx, 16), 0
+  emu.addMemoryCallback(function(addr, val)
+    if L.f >= tonumber(os.getenv("RP_WWF") or "0") and n < tonumber(os.getenv("RP_WWN") or "40") then
+      n = n + 1
+      local st = emu.getState()
+      L.log(string.format("WW %04X=%02X pc=%02X:%04X f=%d", a, val or -1, st["cpu.k"] or 0, st["cpu.pc"] or 0, L.f))
+    end
+  end, emu.callbackType.write, a, a, emu.cpuType.snes)
+end
 -- RP_RAMADDRS=<16진,16진…> RP_RAMEVERY=<프레임>: 그 간격마다 WRAM 칸(1바이트씩)을 로그 — 점검(좌표·상태 칸)용
 local RA = os.getenv("RP_RAMADDRS")
 if RA then

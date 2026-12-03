@@ -477,11 +477,24 @@ def menu_bake(out: bytearray, rom: bytes) -> dict:
     used_codes: list[int] = []
     too_long: list[str] = []
 
+    late = {"on": False, "pool": []}  # 🔴 12-02: 일본어 라벨 창을 다 다시 구운 **뒤**(디버그 창이 마지막으로 부른다)엔 그 라벨이 쓰던 옛 타일이 풀려 있다 — 원본 롬으로 잰 풀(92)이 다 차면 그 풀려난 코드를 이어서 쓴다
+
     def slot(ch: str) -> int:
         if ch not in slot_of:
-            if len(used_codes) >= len(pool):
-                raise SystemExit(f"메뉴 상주 글리프 자리가 모자란다: {''.join(slot_of)} + {ch}")
-            c = pool[len(used_codes)]
+            if len(used_codes) < len(pool):
+                c = pool[len(used_codes)]
+            else:
+                if not late["on"]:
+                    raise SystemExit(f"메뉴 상주 글리프 자리가 모자란다: {''.join(slot_of)} + {ch}")
+                if not late["pool"]:
+                    late["pool"] = [
+                        x
+                        for x in tiles.overwritable(bytes(out), tiles.layout_tiles(bytes(out)), keep_codes(rom) | set(used_codes))
+                        if x not in used_codes
+                    ]
+                if not late["pool"]:
+                    raise SystemExit(f"메뉴 상주 글리프 자리가 모자란다(늦은 풀도 바닥): {''.join(slot_of)} + {ch}")
+                c = late["pool"].pop(0)
             used_codes.append(c)
             t = code_tile[c]
             bake_glyph(out, sheet, t, hangul_font.render(ch, font), hangul_font.CELL_W == 8)
@@ -574,6 +587,7 @@ def menu_bake(out: bytearray, rom: bytes) -> dict:
             t = code_tile[half[ch]]  # 반각(숫자·영문)은 원본 타일을 그대로 가리킨다
         return t, t + 0x10
 
+    late["on"] = True
     sysdebug.apply(out, rom, slot, cell)
     done.append(("시스템 창 디버그", sysdebug.LABEL))
     return {
@@ -781,7 +795,8 @@ def mutable_ranges() -> list[tuple[int, int]]:
     import tiles  # 상주 글리프를 구울 수 있는 자리 전부(실제로 구운 것은 그 부분집합이다)
 
     ct = tiles.code_tile(rom)
-    for c in tiles.overwritable(rom, tiles.layout_tiles(rom), keep_codes(rom)):
+    # 12-02: 라벨 창을 다시 구운 뒤엔 그 창의 옛 타일이 풀려 늦게 배정되는 글리프(`menu_bake` 의 `late` 풀)가 거기 앉는다 — 배치 표 제외 없이 잰 덮어써도 되는 코드 전부가 상한이다
+    for c in tiles.overwritable(rom, set(), keep_codes(rom)):
         for t0 in (ct[c], ct[c] + 0x10):
             r.append((sheet + 8 * t0, sheet + 8 * (t0 + 1)))
     for t0 in punct_tiles(rom):  # 한국식 문장부호 타일 넷(위·아래)

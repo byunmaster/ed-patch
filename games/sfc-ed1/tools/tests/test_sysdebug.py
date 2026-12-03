@@ -19,8 +19,8 @@ class Asm(unittest.TestCase):
 
 
     def test_code_assembles_and_length_is_value_independent(self):
-        a = S._main(EXT, 0xE800, 0xE900, 0xEA00, 0xEB00)
-        b = S._main({k: 0 for k in EXT}, 0, 0, 0, 0)
+        a = S._main(EXT, 0xE800, 0xE900, 0xEA00, 0xEB00, 0xEC00)
+        b = S._main({k: 0 for k in EXT}, 0, 0, 0, 0, 0)
         self.assertEqual(len(a), len(b))
         self.assertEqual(a[0], 0x08)  # php
         self.assertEqual(a[-1], 0x6B)  # rtl

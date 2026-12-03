@@ -28,26 +28,54 @@ ROWS = [
         0x30,
     ),  # 원판 사쿠사쿠 1·2 — 얻는 경험치·골드 2배 + 레벨업 성장 값 2배
     # 켜고 끄는 줄을 위에 모으고 실행형 줄은 그 아래(마스터 11-27 가이드)
-    ("<1f>경험치 ＵＰ", "<1f>경험치 ＵＰ", "act", "exp"),
+    ("<1f>경험치 증가", "<1f>경험치 증가", "act", "exp"),
     ("<1f>소지금 증가", "<1f>소지금 증가", "act", "money"),  # 마스터 11-30 「SFC I 처럼 소지금 증가」(앞서 UP 전각 판정을 대체). 1만 원 단위는 그대로
-    ("<1f>워프 개방", "<1f>워프 개방", "act", "warp"),  # 워프 → 아이템 순서(마스터 11-28 「순서 항상 지켜줘」)
+    ("<1f>워프", "<1f>워프", "act", "go"),  # 12-02 즉시 워프 — 쪽 목록에서 고르면 날개 선택기 없이 그 목적지로(워프 개방과 상관없이)
     ("<1f>아이템", "<1f>아이템", "act", "item"),
 ]
 PAGE_PREV, PAGE_NEXT = "<1f>이전 쪽", "<1f>다음 쪽"
-import os as _os
-# 12-01: 원판 매직 코드가 켜는 49개 중 플래그 27~48(`$045C~$0471`)에는 지하세계 17곳이 섞여 있다(서장에서 고르면 갈색→검정에서 멈춤).
-# 이분 시험 롬 4개(실화면)로 대응을 풀었다: 플래그 `$0464~$0468`(번호 35~39)만 지상 동굴 5곳(꽃의동굴·시련의동굴·왕가의묘·늑대의입·나락의입), 나머지 27~34·40~48 은 지하세계다.
-# 그래서 지상 마을·성 27곳(0~26) + 동굴 5곳(35~39)만 켜고 나머지를 건너뛴다. 지하는 즉시 워프(장 조건 검사)에서 다룬다.
-WARP_SKIP = [(int(x.split("-")[0], 16), int(x.split("-")[1], 16)) for x in _os.environ.get("ED_WARP_SKIP", "45C-463,469-471").split(",") if x]
 ITEM_PER_PAGE = 7  # (마스터 12-01 「디버그창이 7줄이라 아이템목록도 7줄로」 — 종전 여섯 줄) 쪽마다 아이템 일곱 줄 + 「이전 쪽」·「다음 쪽」(마스터 11-28 「아이템/워프 목록도」 — SFC I 처럼 목록을 열어 둔 채 계속 고른다)
 ITEM_N = 99  # 번호 1~99(이름 표 `$D4:CE60` 16B 칸 100 — 번호 0 은 없음)
 ITEM_TAB = 0xD4CE60
+TMPL = 0x7FF81A  # 경험치 증가 — 후보 레벨 임시
 CUR2 = 0x7FF812  # 아이템 목록 쪽 번호
 CUR3 = 0x7FF813  # 아이템 목록 커서
 CUR4, CUR5 = 0x7FF814, 0x7FF815  # 번호 계산 임시 · 고른 번호
 RF = 0x7FF816
 IFL, LRK, IFL2 = 0x7FF817, 0x7FF818, 0x7FF819  # 아이템 목록 열림 표지(5A·A5 쌍) · ←→ 눌림(1=오른쪽 2=왼쪽) — 입력 루프 훅(`lr_stub`)이 쓴다  # 0 = 창을 새로 그린다 · 1 = 이미 떠 있는 창의 줄 글자만 다시 그린다(`$C0:D6EE`) — 마스터 11-29 「디버그창은 뭘 선택하더라도 창 자체가 다시 그려지지 않아야」
-CHARS = [ENTRY_LABEL, PAGE_PREV, PAGE_NEXT] + [t for r in ROWS for t in r[:2]]
+WARP_DEST: list[tuple[int, str]] = [
+    (1, "엘아스타"),
+    (2, "루디아"),
+    (3, "크루즈"),
+    (4, "베르가"),
+    (5, "네리아"),
+    (6, "론도"),
+    (7, "랄파"),
+    (8, "시리카"),
+    (9, "마스쿤"),
+    (10, "리젤"),
+    (11, "요르도"),
+    (12, "세리스"),
+    (13, "낫슈"),
+    (14, "세레"),
+    (15, "스엘"),
+    (16, "암다"),
+    (17, "세달"),
+    (18, "보아드해운"),
+    (19, "루드라"),
+    (20, "카울"),
+    (21, "바즈눈"),
+    (22, "리셸"),
+    (23, "나슬"),
+    (24, "파에토"),
+    (25, "콜크스"),
+    (36, "곶의동굴"),
+    (37, "시련의동굴"),
+    (38, "왕가의묘"),
+    (39, "늑대의입"),
+    (40, "나락의입"),
+]  # (날개 선택기 목적지 번호 `$0130`, 이름) — 선택기 목록 A(`$C1:8B85`)의 순서·지명(정본 지명 표). 번호 26·27(에메·판가스)은 원판 도착 표(`$CA:6895`, 25항목)에 항목이 없어 곶의동굴 기록으로 읽힌다 — 목록에서 뺀다. 1~25 마을·성 + 36~40 동굴 = 30곳
+CHARS = [ENTRY_LABEL, PAGE_PREV, PAGE_NEXT] + [t for r in ROWS for t in r[:2]] + [n for _, n in WARP_DEST]
 
 TRAMP = 0xC0FED0  # `JML dbg_main` (4B) — 뱅크 $C0 빈 자리(전부 $FF, 제품 스텁 `$C0:FD60~FED0` 바로 뒤, `$C0:FF00` 앞)
 TABLE = 0xC0FED4  # 새 RTS 표(워드 6개 = 12B)
@@ -101,9 +129,214 @@ def _release(a, name):
     a.br(0xD0, name)  # bne
 
 
-def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 0)) -> bytes:
+def _list(a, p, ibase, isize, ipages, nitems, warp, wtab=0):
+    """쪽 목록 UI(아이템·워프 이동 공용) — 라벨 접두 p. 고르면 warp 면 그 목적지로 이동, 아니면 빈 소지품 칸에 넣는다."""
+    a.raw(0xE2, 0x30)
+    _lda_i(a, 0)
+    a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 첫 쪽부터
+    a.raw(0x8F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)  # 커서 맨 위
+    a.raw(0x8F, RF & 255, (RF >> 8) & 255, RF >> 16)  # RF = 0 (A = 0) — 첫 쪽은 디버그 창을 닫고 새로 띄운다
+    _lda_i(a, 0x5A)
+    a.raw(0x8F, IFL & 255, (IFL >> 8) & 255, IFL >> 16)
+    _lda_i(a, 0xA5)
+    a.raw(0x8F, IFL2 & 255, (IFL2 >> 8) & 255, IFL2 >> 16)
+    _lda_i(a, 0)
+    a.raw(0x8F, LRK & 255, (LRK >> 8) & 255, LRK >> 16)
+    a.label(p+"ipg")
+    a.raw(0xAF, RF & 255, (RF >> 8) & 255, RF >> 16)
+    a.br(0xD0, p+"ipn")
+    _jsl(a, 0xC08E95)  # 앞 창(디버그 창)을 닫는다 — 쪽을 넘길 때(RF=1)는 닫지 않는다
+    a.label(p+"ipn")
+    a.raw(0xE2, 0x30)
+    a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # lda 쪽
+    a.raw(0xAA)  # tax
+    a.raw(0xC2, 0x20)  # rep #$20
+    a.raw(0xA9, ibase & 255, (ibase >> 8) & 255)  # lda #base
+    a.label(p+"ipl")
+    a.raw(0xE0, 0x00)  # cpx #0
+    a.br(0xF0, p+"ipd")
+    a.raw(0x18, 0x69, isize & 255, (isize >> 8) & 255)  # clc / adc #size
+    a.raw(0xCA)  # dex
+    a.br(0x80, p+"ipl")
+    a.label(p+"ipd")
+    a.raw(0x8D, 0xA3, 0x00)  # sta $00A3 (16비트 = $A3/$A4)
+    a.raw(0xE2, 0x30)
+    _lda_i(a, ibase >> 16)
+    a.raw(0x8D, 0xA5, 0x00)  # sta $00A5
+    _jsl(a, 0xC0D6A7)
+    _lda_i(a, WX)
+    a.raw(0x8F, 0x28, 0xD4, 0x7F)
+    _lda_i(a, WY)
+    a.raw(0x8F, 0x29, 0xD4, 0x7F)
+    a.raw(0xAF, RF & 255, (RF >> 8) & 255, RF >> 16)
+    a.br(0xD0, p+"ipr")
+    _jsl(a, dq.HIDE_FORCE_ADDR[0])
+    _jsl(a, 0xC07BE7)
+    a.br(0x80, p+"iloop")
+    a.label(p+"ipr")
+    _jsl(a, 0xC0D6EE)  # 쪽만 넘길 땐 틀은 그대로 두고 줄 글자만 바꾼다
+    a.label(p+"iloop")
+    _release(a, p+"rel2")
+    _lda_i(a, 0x80)
+    _sta(a, 0x1359)
+    _sta(a, 0x135A)
+    a.raw(0xAF, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)
+    _jsl(a, 0xC1E271)
+    a.raw(0x8F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)
+    a.raw(0xAF, LRK & 255, (LRK >> 8) & 255, LRK >> 16)
+    a.br(0xF0, p+"nolr")
+    a.raw(0xAA)  # tax — 방향(1=오른쪽 2=왼쪽)
+    _lda_i(a, 0)
+    a.raw(0x8F, LRK & 255, (LRK >> 8) & 255, LRK >> 16)
+    a.raw(0xE0, 0x03)  # cpx #3 — 위로 한 줄 스크롤(맨 위 줄에서 ↑)
+    a.br(0xD0, p+"nlu")
+    a.brl(p+"ipscu")
+    a.label(p+"nlu")
+    a.raw(0xE0, 0x04)  # cpx #4 — 아래로 한 줄 스크롤(맨 아래 줄에서 ↓)
+    a.br(0xD0, p+"nld")
+    a.brl(p+"ipscd")
+    a.label(p+"nld")
+    a.raw(0x8A, 0x4A)  # txa / lsr a — 오른쪽이면 C=1
+    a.br(0x90, p+"lrprev")
+    a.brl(p+"ipnext")
+    a.label(p+"lrprev")
+    a.brl(p+"ipprev")
+    a.label(p+"nolr")
+    _lda(a, 0x1359)
+    a.raw(0x89, 0x80)
+    a.br(0xD0, p+"isel")
+    _lda(a, 0x135A)
+    a.raw(0x89, 0x80)
+    a.br(0xF0, p+"isel")
+    _lda_i(a, 0)
+    a.raw(0x8F, IFL & 255, (IFL >> 8) & 255, IFL >> 16)  # 목록 닫힘 — ←→ 훅 끔
+    a.brl("again")  # 취소 — 목록을 닫고 디버그 창으로
+    a.label(p+"isel")
+    a.brl(p+"iget")
+    # 🔴 목록은 **창 스크롤**이다(마스터 11-30 「끝까지 가면 마지막 항목이 맨 끝 줄에 · 위아래 스크롤 · 루프 없음」) — CUR2 = 맨 위 줄의 번호(0 시작), 0 ~ ipages-1.
+    #  ←→ 는 여섯 칸씩 끝에서 멈추고(돌지 않는다), 맨 위 줄 ↑ · 맨 아래 줄 ↓ 는 한 칸 스크롤한다. 움직였을 때만 커서 소리(SE 1, 엔진 커서 이동음)를 낸다.
+    a.label(p+"ipprev")
+    a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 이전 쪽(←) — 여섯 칸 위, 0 에서 멈춤
+    a.br(0xD0, p+"ip_pv")
+    a.brl(p+"ipf")  # 이미 맨 위 — 줄 글자를 다시 올려 커서 깜빡임·글자색을 되살린다(마스터 12-01: 끝에서 ↑ 하면 커서가 멎고 첫 항목이 회색으로 남았다)
+    a.label(p+"ip_pv")
+    a.raw(0x38, 0xE9, ITEM_PER_PAGE)  # sec / sbc #6
+    a.br(0xB0, p+"ip_pvok")  # bcs
+    _lda_i(a, 0)
+    a.label(p+"ip_pvok")
+    a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
+    a.brl(p+"ipsnd")
+    a.label(p+"ipnext")
+    a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 다음 쪽(→) — 여섯 칸 아래, 맨 끝에서 멈춤
+    a.raw(0xC9, ipages - 1)
+    a.br(0x90, p+"ip_nx")  # bcc
+    a.brl(p+"ipf")  # 이미 맨 끝(위와 같은 까닭으로 다시 그린다)
+    a.label(p+"ip_nx")
+    a.raw(0x18, 0x69, ITEM_PER_PAGE)  # clc / adc #6
+    a.raw(0xC9, ipages - 1)
+    a.br(0x90, p+"ip_nxok")  # bcc
+    _lda_i(a, ipages - 1)
+    a.label(p+"ip_nxok")
+    a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
+    a.brl(p+"ipsnd")
+    a.label(p+"ipscu")
+    a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # ↑ 한 줄 스크롤
+    a.br(0xD0, p+"ip_su")
+    a.brl(p+"ipf")  # 맨 위 항목에서 ↑ — 다시 그려 커서를 되살린다
+    a.label(p+"ip_su")
+    a.raw(0x3A)  # dec a
+    a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
+    a.brl(p+"ipsnd")
+    a.label(p+"ipscd")
+    a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # ↓ 한 줄 스크롤
+    a.raw(0xC9, ipages - 1)
+    a.br(0x90, p+"ip_sd")  # bcc
+    a.brl(p+"ipf")  # 맨 끝 항목에서 ↓
+    a.label(p+"ip_sd")
+    a.raw(0x1A)  # inc a
+    a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
+    a.label(p+"ipsnd")
+    _lda_i(a, 1)
+    _jsl(a, 0xC007A1)  # 커서 이동음(엔진이 커서를 옮길 때 내는 SE 1)
+    a.brl(p+"ipf")
+    if warp:
+        a.label(p + "iget")
+        a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 맨 위 줄 번호(0 시작)
+        a.raw(0x18, 0x6F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)  # + 줄
+        a.raw(0x1A)  # + 1 = 번호
+        a.raw(0xC9, nitems + 1)
+        a.br(0x90, p + "iok")  # bcc
+        a.brl(p + "iloop")  # 끝 쪽의 빈 줄
+        a.label(p + "iok")
+        a.raw(0x3A, 0xAA)  # dec a / tax
+        a.raw(0xBF, wtab & 255, (wtab >> 8) & 255, wtab >> 16)  # lda long,x — 목적지 번호(날개 선택기가 `$0130` 에 넣는 값)
+        a.raw(0x8F, CUR5 & 255, (CUR5 >> 8) & 255, CUR5 >> 16)
+        # 도착 핸들러가 `$0174` 비트0(마을 점령 상태)에서 `rtl` 로 빠지는 마을(크루즈 3·마스쿤 9·세리스 12·낫슈 13)은 원판 날개 목록에도 안 나오는 상태다 — 우리 진입은 돌아갈 곳이 없어 폭주(실제 4장 세이브 크루즈 12-02)하므로 거절하고 목록을 유지한다
+        for _n in (3, 9, 12):
+            a.raw(0xC9, _n)
+            a.br(0xF0, p + "gk")
+        a.raw(0xC9, 13)
+        a.br(0xD0, p + "gq")
+        a.label(p + "gk")
+        _lda(a, 0x0174)
+        a.raw(0x29, 0x01)
+        a.br(0xF0, p + "gq")
+        _se(a, 0x2C)
+        a.brl(p + "iloop")
+        a.label(p + "gq")
+        _lda_i(a, 0)
+        a.raw(0x8F, IFL & 255, (IFL >> 8) & 255, IFL >> 16)  # 목록 닫힘 — ←→ 훅 끔
+        # 날개 선택기 직후 이음(`$C1:8429`)으로 들어간다 — 스택에 [고른 번호][`$0022`] 를 쌓는 것이 원판 사용 흐름과 같다(`$C1:8498` 이 번호를 `$0130` 에, `$C1:84E7` 이 `$0022` 를 되돌리고 `$C1:9847` 로 장면 이동). 메뉴 창도 이 길이 지운다
+        # 화면을 먼저 어둡게 — 원판은 선택기(세계 지도)에서 페이드 아웃하며 나온다(밝기 그림자 `$00` 하위 4비트를 NMI 가 INIDISP 로 쓴다 — `$C0:1026`). 안 하면 메뉴 위에 빈 올리브색 바탕이 한 초 넘게 떠 있다가 검게 꺼졌다 다시 켜진다(12-02 마스터 「도착마을에서 화면이 한 번 깜빡」, 연속 프레임 대조). 한 프레임에 한 단계씩 0 까지
+        a.label(p + "fo")
+        _lda(a, 0x0000)
+        a.raw(0x29, 0x0F)  # and #$0F
+        a.br(0xF0, p + "fd")  # beq — 다 어두워짐
+        a.raw(0xC6, 0x00)  # dec $00
+        _lda_i(a, 1)
+        _jsl(a, 0xC196E3)  # 한 프레임 기다림(원판 `jsl $C1:96E3`)
+        a.br(0x80, p + "fo")
+        a.label(p + "fd")
+        _lda(a, 0x0022)
+        a.raw(0x48)  # pha
+        a.raw(0xAF, CUR5 & 255, (CUR5 >> 8) & 255, CUR5 >> 16)
+        a.raw(0x48)  # pha
+        a.raw(0x5C, 0x29, 0x84, 0xC1)  # jml $C1:8429
+    else:
+        a.label(p+"iget")
+        a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 맨 위 줄 번호(0 시작)
+        a.raw(0x18, 0x6F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)  # + 줄
+        a.raw(0x1A)  # + 1 = 번호
+        a.raw(0xC9, ITEM_N + 1)
+        a.br(0x90, p+"iok")  # bcc
+        a.brl(p+"iloop")  # 끝 쪽의 빈 줄
+        a.label(p+"iok")
+        a.raw(0x8F, CUR5 & 255, (CUR5 >> 8) & 255, CUR5 >> 16)  # 번호
+        a.raw(0xA2, 0x00)  # ldx #0
+        a.label(p+"isc")
+        a.raw(0xBD, 0x3D, 0x01)  # lda $013D,x
+        a.br(0xF0, p+"iput")
+        a.raw(0xE8, 0xE0, 0x1C)  # inx / cpx #28 — 소지품은 네 캐릭터 몫 28칸(`$013D~$0158`)이 한 줄로 이어진다. 7칸만 보면 첫 쪽이 차 있는 세이브에서 늘 「가득」으로 끝났다(마스터 11-29 「아이템 클릭해도 소지품에 추가되지 않아」)
+        a.br(0xD0, p+"isc")
+        _se(a, 0x2C)  # 가득 참 — 말없이 목록 유지(소리만)
+        a.brl(p+"iloop")
+        a.label(p+"iput")
+        a.raw(0xAF, CUR5 & 255, (CUR5 >> 8) & 255, CUR5 >> 16)
+        a.raw(0x9D, 0x3D, 0x01)  # sta $013D,x
+        _se(a, 3)
+        a.brl(p+"iloop")  # 목록은 다시 그리지 않는다
+    a.label(p+"ipf")
+    _lda_i(a, 1)
+    a.raw(0x8F, RF & 255, (RF >> 8) & 255, RF >> 16)  # 쪽 넘김 — 창은 그대로
+    a.brl(p+"ipg")
+
+
+def code(
+    blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 0), wpg: tuple[int, int, int, int] = (0, 0, 0, 0)
+) -> bytes:
     """`dbg_main` — 기타 창 선택 분기에서 RTS 로 들어온다. blk/blk_on = 끔·켬 블록 주소."""
     ibase, isize, ipages = ipg
+    wbase, wsize, wpages, wtab = wpg
     a = dp.Asm()
     a.raw(0xE2, 0x30)  # sep #$30
     _jsl(a, 0xC08E95)  # 기타 창을 닫는다(원판 전투설정 갈래도 이렇게 시작한다)
@@ -217,9 +450,27 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             a.raw(0xBD, 0x0E, 0x05)  # lda $050E,x (레벨)
             a.raw(0xC9, 0x63)
             a.br(0xF0, "xn")  # 99 는 그대로
+            # 🔴 누를 때마다 **다음 레벨치**를 더 쌓는다(마스터 12-02 「누를 때마다 다음 레벨 경험치로 · 누적」). `$0517~$0519` = 누적 EP, `$C1:22E2`(A=레벨 L) = 레벨 L+1 에 닿는 누적 EP 문턱 T(L).
+            # L 을 지금 레벨부터 올려 가며 EP < T(L) 인 첫 L 에서 EP 를 T(L) 로 올린다(이미 T(L) 이상이면 L+1). 원판 레벨업 루프(`$C1:2A45~2A6F`)가 한 전투에 여러 레벨을 처리한다. 99 에서 멈춘다.
+            a.label("xc")
+            a.raw(0x8F, TMPL & 255, (TMPL >> 8) & 255, TMPL >> 16)  # sta TMPL (후보 레벨)
             a.raw(0xDA)  # phx
             _jsl(a, 0xC122E2)
             a.raw(0xFA)  # plx
+            a.raw(0xBD, 0x19, 0x05, 0xCD, 0xFC, 0x11)  # lda $0519,x / cmp $11FC
+            a.br(0x90, "xs")  # bcc → EP < T
+            a.br(0xD0, "xh")  # bne → EP > T
+            a.raw(0xBD, 0x18, 0x05, 0xCD, 0xFB, 0x11)
+            a.br(0x90, "xs")
+            a.br(0xD0, "xh")
+            a.raw(0xBD, 0x17, 0x05, 0xCD, 0xFA, 0x11)
+            a.br(0x90, "xs")
+            a.label("xh")  # EP ≥ T(L) — 다음 레벨 후보
+            a.raw(0xAF, TMPL & 255, (TMPL >> 8) & 255, TMPL >> 16)  # lda TMPL
+            a.raw(0x1A, 0xC9, 0x63)  # inc a / cmp #99
+            a.br(0xF0, "xn")  # 99 에 닿으면 더 올릴 게 없다
+            a.br(0x80, "xc")
+            a.label("xs")  # EP = T(L)
             for i, ad in enumerate((0x0517, 0x0518, 0x0519)):
                 _lda(a, 0x11FA + i)
                 a.raw(0x9D, ad & 255, ad >> 8)  # sta $05xx,x
@@ -238,189 +489,11 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             _jsl(a, 0xC0C0D6)  # BB2D 끝에서 인물 칸 뒤에 부르는 갱신(전송) 루틴 — 안 부르면 칸만 그려지고 화면이 안 바뀐다(시험 롬 test-sfc2 에서 확인)
             a.raw(0xE2, 0x30)  # sep #$30
             _se(a, 3)
-        elif (
-            arg == "warp"
-        ):  # 워프 해방 — 원판 매직 코드의 등록 루프(`$C1:E4AB~E4C7`)와 같다: 플래그 `$0441~$0471` 49개를 켠다
-            a.raw(0xC2, 0x10)  # rep #$10
-            a.raw(0xA2, 0x41, 0x04)  # ldx #$0441
-            a.label("wl")
-            # 지하세계 17곳은 서장에서 골라도 화면이 갈색→검정에서 멈춘다(12-01 실화면) — 원판 매직 코드는 49개를 다 켜지만 우리는 WARP_SKIP 범위의 플래그를 건너뛴다
-            for _k, (_lo, _hi) in enumerate(WARP_SKIP):
-                a.raw(0xE0, _lo & 255, _lo >> 8)  # cpx #lo
-                a.br(0x90, f"wk{_k}")  # bcc → 이 범위 아래: 다음 검사
-                a.raw(0xE0, (_hi + 1) & 255, (_hi + 1) >> 8)  # cpx #hi+1
-                a.br(0x90, "wnx")  # bcc → 범위 안: 건너뛴다
-                a.label(f"wk{_k}")
-            a.label("wdo")
-            a.raw(0x8E, 0xB0, 0x11)  # stx $11B0
-            a.raw(0xDA)  # phx
-            _jsl(a, 0xC18BD6)
-            a.raw(0xAE, 0xB2, 0x11)  # ldx $11B2
-            _lda(a, 0x11B4)
-            a.raw(0x1D, 0x67, 0x01)  # ora $0167,x
-            a.raw(0x9D, 0x67, 0x01)  # sta $0167,x
-            a.raw(0xFA)  # plx
-            a.label("wnx")
-            a.raw(0xE8)  # inx
-            a.raw(0xE0, 0x72, 0x04)  # cpx #$0472
-            a.br(0xD0, "wl")
-            a.raw(0xE2, 0x30)  # sep #$30
-            _se(a, 3)  # 원판 문구 「워프로 전 지역에 갈 수 있다」(`$C1:E518`)는 띄우지 않는다 — 그 메시지 창이 오른쪽 HUD 칸까지 덮어 닫은 뒤에도 HUD 둘째~넷째 칸 안쪽이 맵 무늬로 비쳤다(11-29 VRAM 대조: 창 글자 칸 복원이 HUD 칸을 안 되돌림)
+        elif arg == "go":  # 워프 이동 — 쪽 목록에서 고른 목적지로 곧바로(날개 선택기 직후 이음으로 들어간다)
+            _list(a, "w", wbase, wsize, wpages, len(WARP_DEST), True, wtab)
+            continue
         else:  # 아이템 — 쪽 목록(여섯 줄 + 이전·다음 쪽). 고르면 빈 소지품 칸(`$013D~$0143`)에 넣고 목록은 그대로(B 로만 닫힘)
-            a.raw(0xE2, 0x30)
-            _lda_i(a, 0)
-            a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 첫 쪽부터
-            a.raw(0x8F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)  # 커서 맨 위
-            a.raw(0x8F, RF & 255, (RF >> 8) & 255, RF >> 16)  # RF = 0 (A = 0) — 첫 쪽은 디버그 창을 닫고 새로 띄운다
-            _lda_i(a, 0x5A)
-            a.raw(0x8F, IFL & 255, (IFL >> 8) & 255, IFL >> 16)
-            _lda_i(a, 0xA5)
-            a.raw(0x8F, IFL2 & 255, (IFL2 >> 8) & 255, IFL2 >> 16)
-            _lda_i(a, 0)
-            a.raw(0x8F, LRK & 255, (LRK >> 8) & 255, LRK >> 16)
-            a.label("ipg")
-            a.raw(0xAF, RF & 255, (RF >> 8) & 255, RF >> 16)
-            a.br(0xD0, "ipn")
-            _jsl(a, 0xC08E95)  # 앞 창(디버그 창)을 닫는다 — 쪽을 넘길 때(RF=1)는 닫지 않는다
-            a.label("ipn")
-            a.raw(0xE2, 0x30)
-            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # lda 쪽
-            a.raw(0xAA)  # tax
-            a.raw(0xC2, 0x20)  # rep #$20
-            a.raw(0xA9, ibase & 255, (ibase >> 8) & 255)  # lda #base
-            a.label("ipl")
-            a.raw(0xE0, 0x00)  # cpx #0
-            a.br(0xF0, "ipd")
-            a.raw(0x18, 0x69, isize & 255, (isize >> 8) & 255)  # clc / adc #size
-            a.raw(0xCA)  # dex
-            a.br(0x80, "ipl")
-            a.label("ipd")
-            a.raw(0x8D, 0xA3, 0x00)  # sta $00A3 (16비트 = $A3/$A4)
-            a.raw(0xE2, 0x30)
-            _lda_i(a, ipg[0] >> 16)
-            a.raw(0x8D, 0xA5, 0x00)  # sta $00A5
-            _jsl(a, 0xC0D6A7)
-            _lda_i(a, WX)
-            a.raw(0x8F, 0x28, 0xD4, 0x7F)
-            _lda_i(a, WY)
-            a.raw(0x8F, 0x29, 0xD4, 0x7F)
-            a.raw(0xAF, RF & 255, (RF >> 8) & 255, RF >> 16)
-            a.br(0xD0, "ipr")
-            _jsl(a, dq.HIDE_FORCE_ADDR[0])
-            _jsl(a, 0xC07BE7)
-            a.br(0x80, "iloop")
-            a.label("ipr")
-            _jsl(a, 0xC0D6EE)  # 쪽만 넘길 땐 틀은 그대로 두고 줄 글자만 바꾼다
-            a.label("iloop")
-            _release(a, "rel2")
-            _lda_i(a, 0x80)
-            _sta(a, 0x1359)
-            _sta(a, 0x135A)
-            a.raw(0xAF, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)
-            _jsl(a, 0xC1E271)
-            a.raw(0x8F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)
-            a.raw(0xAF, LRK & 255, (LRK >> 8) & 255, LRK >> 16)
-            a.br(0xF0, "nolr")
-            a.raw(0xAA)  # tax — 방향(1=오른쪽 2=왼쪽)
-            _lda_i(a, 0)
-            a.raw(0x8F, LRK & 255, (LRK >> 8) & 255, LRK >> 16)
-            a.raw(0xE0, 0x03)  # cpx #3 — 위로 한 줄 스크롤(맨 위 줄에서 ↑)
-            a.br(0xD0, "nlu")
-            a.brl("ipscu")
-            a.label("nlu")
-            a.raw(0xE0, 0x04)  # cpx #4 — 아래로 한 줄 스크롤(맨 아래 줄에서 ↓)
-            a.br(0xD0, "nld")
-            a.brl("ipscd")
-            a.label("nld")
-            a.raw(0x8A, 0x4A)  # txa / lsr a — 오른쪽이면 C=1
-            a.br(0x90, "lrprev")
-            a.brl("ipnext")
-            a.label("lrprev")
-            a.brl("ipprev")
-            a.label("nolr")
-            _lda(a, 0x1359)
-            a.raw(0x89, 0x80)
-            a.br(0xD0, "isel")
-            _lda(a, 0x135A)
-            a.raw(0x89, 0x80)
-            a.br(0xF0, "isel")
-            _lda_i(a, 0)
-            a.raw(0x8F, IFL & 255, (IFL >> 8) & 255, IFL >> 16)  # 목록 닫힘 — ←→ 훅 끔
-            a.brl("again")  # 취소 — 목록을 닫고 디버그 창으로
-            a.label("isel")
-            a.brl("iget")
-            # 🔴 목록은 **창 스크롤**이다(마스터 11-30 「끝까지 가면 마지막 항목이 맨 끝 줄에 · 위아래 스크롤 · 루프 없음」) — CUR2 = 맨 위 줄의 번호(0 시작), 0 ~ ipages-1(=ITEM_N−6).
-            #  ←→ 는 여섯 칸씩 끝에서 멈추고(돌지 않는다), 맨 위 줄 ↑ · 맨 아래 줄 ↓ 는 한 칸 스크롤한다. 움직였을 때만 커서 소리(SE 1, 엔진 커서 이동음)를 낸다.
-            a.label("ipprev")
-            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 이전 쪽(←) — 여섯 칸 위, 0 에서 멈춤
-            a.br(0xD0, "ip_pv")
-            a.brl("ipf")  # 이미 맨 위 — 줄 글자를 다시 올려 커서 깜빡임·글자색을 되살린다(마스터 12-01: 끝에서 ↑ 하면 커서가 멎고 첫 항목이 회색으로 남았다)
-            a.label("ip_pv")
-            a.raw(0x38, 0xE9, ITEM_PER_PAGE)  # sec / sbc #6
-            a.br(0xB0, "ip_pvok")  # bcs
-            _lda_i(a, 0)
-            a.label("ip_pvok")
-            a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
-            a.brl("ipsnd")
-            a.label("ipnext")
-            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 다음 쪽(→) — 여섯 칸 아래, 맨 끝에서 멈춤
-            a.raw(0xC9, ipages - 1)
-            a.br(0x90, "ip_nx")  # bcc
-            a.brl("ipf")  # 이미 맨 끝(위와 같은 까닭으로 다시 그린다)
-            a.label("ip_nx")
-            a.raw(0x18, 0x69, ITEM_PER_PAGE)  # clc / adc #6
-            a.raw(0xC9, ipages - 1)
-            a.br(0x90, "ip_nxok")  # bcc
-            _lda_i(a, ipages - 1)
-            a.label("ip_nxok")
-            a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
-            a.brl("ipsnd")
-            a.label("ipscu")
-            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # ↑ 한 줄 스크롤
-            a.br(0xD0, "ip_su")
-            a.brl("ipf")  # 맨 위 항목에서 ↑ — 다시 그려 커서를 되살린다
-            a.label("ip_su")
-            a.raw(0x3A)  # dec a
-            a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
-            a.brl("ipsnd")
-            a.label("ipscd")
-            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # ↓ 한 줄 스크롤
-            a.raw(0xC9, ipages - 1)
-            a.br(0x90, "ip_sd")  # bcc
-            a.brl("ipf")  # 맨 끝 항목에서 ↓
-            a.label("ip_sd")
-            a.raw(0x1A)  # inc a
-            a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
-            a.label("ipsnd")
-            _lda_i(a, 1)
-            _jsl(a, 0xC007A1)  # 커서 이동음(엔진이 커서를 옮길 때 내는 SE 1)
-            a.brl("ipf")
-            a.label("iget")
-            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 맨 위 줄 번호(0 시작)
-            a.raw(0x18, 0x6F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)  # + 줄
-            a.raw(0x1A)  # + 1 = 번호
-            a.raw(0xC9, ITEM_N + 1)
-            a.br(0x90, "iok")  # bcc
-            a.brl("iloop")  # 끝 쪽의 빈 줄
-            a.label("iok")
-            a.raw(0x8F, CUR5 & 255, (CUR5 >> 8) & 255, CUR5 >> 16)  # 번호
-            a.raw(0xA2, 0x00)  # ldx #0
-            a.label("isc")
-            a.raw(0xBD, 0x3D, 0x01)  # lda $013D,x
-            a.br(0xF0, "iput")
-            a.raw(0xE8, 0xE0, 0x1C)  # inx / cpx #28 — 소지품은 네 캐릭터 몫 28칸(`$013D~$0158`)이 한 줄로 이어진다. 7칸만 보면 첫 쪽이 차 있는 세이브에서 늘 「가득」으로 끝났다(마스터 11-29 「아이템 클릭해도 소지품에 추가되지 않아」)
-            a.br(0xD0, "isc")
-            _se(a, 0x2C)  # 가득 참 — 말없이 목록 유지(소리만)
-            a.brl("iloop")
-            a.label("iput")
-            a.raw(0xAF, CUR5 & 255, (CUR5 >> 8) & 255, CUR5 >> 16)
-            a.raw(0x9D, 0x3D, 0x01)  # sta $013D,x
-            _se(a, 3)
-            a.brl("iloop")  # 목록은 다시 그리지 않는다
-            a.label("ipf")
-            _lda_i(a, 1)
-            a.raw(0x8F, RF & 255, (RF >> 8) & 255, RF >> 16)  # 쪽 넘김 — 창은 그대로
-            a.brl("ipg")
+            _list(a, "i", ibase, isize, ipages, ITEM_N, False)
             continue
         a.brl("refresh" if kind in ("flag", "wr") else "loop")  # 값이 바뀌는 줄만 줄 글자를 다시 올리고, 값이 없는 실행형 줄(경험치·소지금·워프)은 창을 건드리지 않는다
     return a.done()
@@ -517,7 +590,20 @@ def build(rom, src, writes, far, enc):
     isize = 5 + ITEM_PER_PAGE * istride
     ibase = far.put(bytes(pg))
     assert (ibase & 0xFFFF) + len(pg) <= 0x10000, "아이템 창 블록이 뱅크 경계를 넘는다 — 포인터 계산은 한 뱅크 안이어야 한다"
-    c = far.put(code(a_off, a_on, stride, (ibase, isize, pages)))
+    # 워프 이동 쪽 블록 — 이름은 이 파일의 목록(WARP_DEST)을 그대로 굽고, 목적지 번호 표는 따로 둔다
+    wnames = [enc("<1f>") + enc(nm) for _, nm in WARP_DEST]
+    wstride = max(len(n) for n in wnames) + 1
+    ww = -(-(max(ui.px_width(n) for n in wnames) + 4) // 8)
+    wpages = max(1, len(wnames) - ITEM_PER_PAGE + 1)
+    wpg_ = bytearray()
+    for p in range(wpages):
+        rows_ = [wnames[min(p + j, len(wnames) - 1)] for j in range(ITEM_PER_PAGE)]
+        wpg_ += bytes([WX, WY, ww, len(rows_), wstride]) + b"".join(r + b"\x20" * (wstride - 1 - len(r)) + b"\x00" for r in rows_)
+    wsize = 5 + ITEM_PER_PAGE * wstride
+    wbase = far.put(bytes(wpg_))
+    assert (wbase & 0xFFFF) + len(wpg_) <= 0x10000, "워프 창 블록이 뱅크 경계를 넘는다"
+    wtab = far.put(bytes(n for n, _ in WARP_DEST))
+    c = far.put(code(a_off, a_on, stride, (ibase, isize, pages), (wbase, wsize, wpages, wtab)))
     old = bytes(src[off(TABLE_OLD) : off(TABLE_OLD) + 10])
     tab = old + ((TRAMP - 1) & 0xFFFF).to_bytes(2, "little")
     o = off(TRAMP)
