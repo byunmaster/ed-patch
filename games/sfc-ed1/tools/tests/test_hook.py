@@ -113,6 +113,8 @@ ENTRY = {
     "placecopy_a": (True, False, "far"),  # 지명(HUD) — 여섯째 문
     "placecopy_b": (True, False, "far"),  # 지명(로드 메뉴)
     "placecopy_c": (True, False, "far"),  # 지명(로드 메뉴 슬롯 줄)
+    "placecopy_d": (True, False, "far"),  # 지명(디버그 창 워프 목록 — HUD 복사와 달리 고정을 안 푼다)
+    "placecopy_e": (True, False, "far"),  # 지명(필드 워프의 날개 도착지 목록 — 왼쪽 맞춤 표 e, 11-28)
     "spellcopy": (True, False, "far"),  # 필드 주문 목록(B2)
     "name13": (False, False, "far"),  # 13칸 고정 — 다섯째 문(원본은 MVN). 호출자가 REP #$30
     "name13_v": (False, False, "far"),  # A4 값(목적지 $030F)

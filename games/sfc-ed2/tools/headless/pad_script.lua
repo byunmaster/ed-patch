@@ -112,6 +112,11 @@ emu.addEventCallback(function()
   local k=f-OFF
   if f%250==0 then log("f="..f) end
   if SH[k] then shot(string.format("s%05d",k)) end
+  if os.getenv("SW_DUMPO") and (","..os.getenv("SW_DUMPO")..","):find(","..k..",",1,true) then  -- OAM(544B) + PPU 상태 덤프(SW_DUMPO="프레임,…") — 스프라이트·창 레지스터 대조용
+    local fh=io.open(string.format("%s/oam_%05d.bin",OUT,k),"wb"); for i=0,543 do fh:write(string.char(emu.read(i,emu.memType.snesSpriteRam,false))) end fh:close()
+    local st=emu.getState(); local ft=io.open(string.format("%s/ppu_%05d.txt",OUT,k),"w")
+    for kk,vv in pairs(st) do if tostring(kk):find("ppu") and type(vv)~="table" then ft:write(kk,"=",tostring(vv),"\n") end end ft:close()
+  end
   if os.getenv("SW_DUMPV") and (","..os.getenv("SW_DUMPV")..","):find(","..k..",",1,true) then local fh=io.open(string.format("%s/vram_%05d.bin",OUT,k),"wb"); for i=0,0xFFFF do fh:write(string.char(emu.read(i,emu.memType.snesVideoRam,false))) end fh:close() end  -- VRAM 64KB 덤프(SW_DUMPV="프레임,…")
   if DW[k] then local fh=io.open(string.format("%s/wram_%05d.bin",OUT,k),"wb"); for i=0,tonumber(os.getenv("SW_DUMPWN") or "8191") do fh:write(string.char(rd(i))) end fh:close() end
   if HS[k] then

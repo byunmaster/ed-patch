@@ -142,11 +142,14 @@ PLACE_SITES = [  # (덩이 시작 = `LDA 표,X`, 패딩 루프, 트램펄린, �
     (0x02A5A8, 0x02A5CF, 0x02FE70, "placecopy_c", bytes([0xBF, 0xB1, 0xA8, 0x02])),
     # 필드 주문 목록(B2) — 주문 표 `$03:EEDD` 를 같은 꼴로 `$0305` 에 옮기고 레벨 숫자를 붙여 5칸으로 채운다
     # (2026-09-26 실기, 칸 배열 쓰기 BP). 한글 표는 `dicts.bake_runtime` 이 만든다.
+    # 필드 「워프의 날개」 도착지 목록 — 맵 번호 → 문자열 표 `$02:AA3E`(48) 를 `$0305` 에 옮긴다(원판 가나 이름이 한글 시트로 뭉개져 목록이 깨졌다, 마스터 11-28). 왼쪽 맞춤 표 e
+    (0x02A745, 0x02A766, 0x02FE97, "placecopy_e", bytes([0xBF, 0x3E, 0xAA, 0x02])),
     (0x02AFCC, 0x02AFED, 0x02FE7A, "spellcopy", bytes([0xBF, 0xDD, 0xEE, 0x03])),
     # 상점 주문 목록(오레아 `$0B:FE88` → `JSL $02:8038` 창 0x18) — `$02:A1CD` 는 위와 **글자까지 같은 복사 덩이**다(주문 표 `$03:EEDD` → `$0305`).
     # 이걸 안 고쳐 원판 가나 이름이 한글 시트로 그려져 반폭 조각으로 뭉개졌다(2026-10-21 qa 「에가2·회비1」). 같은 트램펄린·같은 훅을 쓴다.
     (0x02A1CD, 0x02A1EE, 0x02FE7A, "spellcopy", bytes([0xBF, 0xDD, 0xEE, 0x03])),
 ]
+PLACE_D_TRAMP = 0x02FE92  # 뱅크 $02 빈 자리(NL_STUB 뒤 110B) 5B — 다른 트램펄린(FE52~FE88·A4V FE75)과 겹치지 않는다
 CELL_BASE = 0x000305  # `LDY #$0305` — 패치할 때 자리마다 확인한다
 CELLS = 0x000305  # 칸 배열(WRAM 미러) — long 으로 써서 DB 에 안 기댄다
 NMI_CALL = 0x00AA00  # NMI 의 JSR $ACA9 → JSR (우리 스텁)
@@ -475,7 +478,7 @@ def build_payload(
     slots: list[int],
     vram: list[int],
     item_table: int = 0x3E8000,
-    place_tables: tuple[int, int, int] = (0x3E8000, 0x3E8000, 0x3E8000),
+    place_tables: tuple[int, int, int, int] = (0x3E8000, 0x3E8000, 0x3E8000, 0x3E8000),
     spell_table: int = 0x3E8000,
     vwf: bool | None = None,
     xfrom: int | None = None,
@@ -968,6 +971,8 @@ def build_payload(
         ("namecopy", "nc", item_table, CELLS),
         ("placecopy_a", "pa", place_tables[0], CELLS),
         ("placecopy_b", "pb", place_tables[1], CELLS),
+        ("placecopy_e", "pe", place_tables[3], CELLS),
+        ("placecopy_d", "pd", place_tables[2], CELLS),  # 디버그 창 워프 목록 전용 — 표는 c(맵 번호 색인·왼쪽 맞춤 — 마스터 11-28), 고정을 풀지 않고 글자 코드를 링에 남긴다(11-28)
         (
             "placecopy_c",
             "pc",
@@ -1042,7 +1047,7 @@ def build_payload(
             a.lda(imm=0x01)
             a.op("sta", addr=pin, mode="longx")
             a.pla()
-        if vwf and pre in ("nc", "sc"):  # 목록 줄 이름 — 잡은 글자 코드를 링에 남긴다(`vwf_live` 가 지킨다)
+        if vwf and pre in ("nc", "sc", "pd", "pe"):  # 목록 줄 이름(pd = 디버그 창 워프 목록의 지명 줄 — HUD 복사(pb)와 달리 줄마다 고정을 풀지 않고 링으로 지킨다, 11-28) — 잡은 글자 코드를 링에 남긴다(`vwf_live` 가 지킨다)
             a.pha()
             a.op("lda", addr=kv["V_LIDX"], mode="long")
             a.rep(imm=0x20)
@@ -2051,7 +2056,7 @@ def apply(
     rep: list[str | None],
     slots: list[int],
     item_table: int = 0x3E8000,
-    place_tables: tuple[int, int, int] | None = None,
+    place_tables: tuple[int, int, int, int] | None = None,
     spell_table: int = 0x3E8000,
     xfrom: int | None = None,
 ) -> dict:
@@ -2070,7 +2075,7 @@ def apply(
         slots,
         [tiles.vram_word(tile[c]) for c in slots],
         item_table,
-        place_tables or (0x3E8000, 0x3E8000, 0x3E8000),
+        place_tables or (0x3E8000, 0x3E8000, 0x3E8000, 0x3E8000),
         spell_table,
         xfrom=xfrom,
     )
@@ -2199,6 +2204,12 @@ def apply(
             blk[3:5] = bytes([0xE2, 0x30])
             blk[5:8] = bytes([0x4C, join & 0xFF, (join >> 8) & 0xFF])
             out[so : so + n] = bytes(blk)
+    if place_tables is not None:  # 디버그 창 워프 목록용 트램펄린(`JSL placecopy_d ; RTS`) — 디버그 창이 훅보다 먼저 구워져 고정 자리를 거친다
+        pd_ = (HOOK_BANK << 16) | info["labels"]["placecopy_d"]
+        to = common.snes2off(PLACE_D_TRAMP)
+        if bytes(rom[to : to + 5]) != b"\xff" * 5:
+            raise SystemExit(f"지명 트램펄린(d) 자리가 비어 있지 않다 {common.fmt(PLACE_D_TRAMP)}")
+        out[to : to + 5] = bytes([0x22, pd_ & 0xFF, (pd_ >> 8) & 0xFF, HOOK_BANK, 0x60])
     # 4. 고정 칸 문자열(파티 이름 · 타이틀 메뉴): **`MVN` 세 바이트만** JSR 로
     n13 = (HOOK_BANK << 16) | info["labels"]["name13"]
     t4 = common.snes2off(NAME13_TRAMPOLINE)
@@ -2310,6 +2321,7 @@ def patch_ranges() -> list[tuple[int, int]]:
         *[(common.snes2off(s_), common.snes2off(s_) + NAME_BLOCK) for s_, _j in NAME_SITES],
         *[(common.snes2off(s_), common.snes2off(j_)) for s_, j_, _t, _l, _h in PLACE_SITES],
         *[(common.snes2off(t_), common.snes2off(t_) + 5) for _s, _j, t_, _l, _h in PLACE_SITES],
+        (common.snes2off(PLACE_D_TRAMP), common.snes2off(PLACE_D_TRAMP) + 5),
         (common.snes2off(NMI_CALL), common.snes2off(NMI_CALL) + 3),
         (common.snes2off(NMI_STUB), common.snes2off(NMI_STUB) + 8),
         (common.snes2off(OPEN_CALL_SITE), common.snes2off(OPEN_CALL_SITE) + OPEN_PATCH_LEN),

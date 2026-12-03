@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common
+import kr
 import romdump
 import script
 import segs
@@ -28,6 +29,7 @@ def collect(jp: bytes, kb: bytes) -> tuple[int, list[str]]:
     for s, _e in script.all_units(jp):
         starts.add(s + 4 if jp[s : s + 4] == b"\x5c\x0b\x8f\xc1" else s)
     starts |= {s for s, _e in segs.segments(jp)}
+    keep = {int(x.lstrip("$"), 16) for x in kr.load("keep").get("ids", [])}  # 「코드 곁 잡음」 — 포인터 표 따위를 글자로 걸은 자리(keep.json). 한글 롬은 표 항목이 새 주소로 바뀌어 낮은 바이트가 색 코드로 읽혀 배치가 밀릴 때마다 깜박인다
     n, bad = 0, []
     for o in sorted(starts):
         if segs.excluded(o):  # 몬스터 이름 풀·저장 안내 등 — 다른 종류(spans·records)가 번역하고 옮긴 자리라 제자리 읽기가 안 맞는다
@@ -44,13 +46,13 @@ def collect(jp: bytes, kb: bytes) -> tuple[int, list[str]]:
         if not sj and not sk:
             continue
         n += 1
-        if sj != sk and (a & 0xFFFFFF) not in {0xC5521A, 0xD31FC0}:  # D31FC0 = 그래픽 자료를 글자로 걸은 쓰레기 읽기 — 지나서 만나는 옛 사본 지움(0xFF)에서 한글 쪽만 일찍 끝나 갈린다(11-17)
+        if sj != sk and (a & 0xFFFFFF) not in {0xC5521A, 0xD31FC0} | keep:  # D31FC0 = 그래픽 자료를 글자로 걸은 쓰레기 읽기 — 지나서 만나는 옛 사본 지움(0xFF)에서 한글 쪽만 일찍 끝나 갈린다(11-17)
             bad.append(f"${a:06X} 원판 {' '.join(sj)} ≠ 한글 {' '.join(sk)}")
     return n, bad
 
 
 def main() -> None:
-    kp = Path(sys.argv[1]) if len(sys.argv) > 1 else common.BUILD_DIR / "sfc-ed2" / "Dragon Slayer - Eiyuu Densetsu 2 (KR).sfc"
+    kp = Path(sys.argv[1]) if len(sys.argv) > 1 else common.BUILD_DIR / common.BUILD_TAG / "Dragon Slayer - Eiyuu Densetsu 2 (KR).sfc"
     n, bad = collect(common.rom_bytes(), kp.read_bytes())
     for b in bad[:30]:
         print("  " + b)

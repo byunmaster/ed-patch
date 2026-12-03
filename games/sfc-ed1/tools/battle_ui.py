@@ -95,6 +95,8 @@ def halfspace(text: str) -> str:
             out.append(real)
             continue
         if rows_ not in _HS_CACHE:
+            if len(_HS_CACHE) >= 0xF0:
+                raise SystemExit("합성 칸 글리프가 사설 영역 0xE000~0xE0EF 를 넘는다 — 0xE0F0(점 글리프)와 겹친다")
             ch = chr(0xE000 + len(_HS_CACHE))
             _HS_CACHE[rows_] = ch
             hangul_font.GLYPH_OVERRIDES[ch] = lambda r=list(rows_): list(r)

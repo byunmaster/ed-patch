@@ -72,6 +72,35 @@ def _check_setup(rom: bytes) -> None:
             )
 
 
+def item_list_names() -> list[str]:
+    """소지품·장비·상점 목록용 아이템 이름 — 공백을 4px 로 둔 채 8px 칸으로 다시 끊은 합성 칸 문자열(마스터 11-28 「공백 반각」).
+    대사 속 토큰(`{D2:xx}`)은 VWF 가 공백을 이미 4px 로 그리므로 **일반 표(D2)를 그대로** 쓰고, 8px 칸 배열인 메뉴 창만 이 표(D2L)를 읽는다."""
+    import battle_ui
+
+    dm = namesrc.dict_map()
+    n = text.DICT_TABLES[0xD2][1] + EXTRA_N.get(0xD2, 0)
+    return [battle_ui.halfspace((dm.get(f"D2:{i:02X}") or {}).get("kr") or "") for i in range(n)]
+
+
+def _item_list_rows(dm, rep_index, errs) -> list[bytes]:
+    rows = []
+    for i, kr in enumerate(item_list_names()):
+        if not kr:
+            rows.append(b"")
+            continue
+        try:
+            enc = encode.encode(kr, rep_index)
+        except ValueError as ex:
+            errs.append(f"D2L[{i:02X}] {kr!r}: {ex}")
+            rows.append(b"")
+            continue
+        b = b"".join(v[0] if k == "bytes" else v[1] for k, *v in enc.parts)
+        if TERM in b or len(b) > 18:  # 메뉴 칸 배열은 9칸 = 한글 18B
+            errs.append(f"D2L[{i:02X}] {kr!r} {len(b)}B — $FF 가 있거나 9칸을 넘는다")
+        rows.append(b)
+    return rows
+
+
 def encode_all(rep_index: dict[str, int]) -> dict[int, list[bytes]]:
     """`textmap/dict.json` → 사전별 문자열 바이트열. 번역이 없거나 인코딩이 안 되면 **운다**."""
     dm = namesrc.dict_map()
@@ -99,6 +128,7 @@ def encode_all(rep_index: dict[str, int]) -> dict[int, list[bytes]]:
                 errs.append(f"${code:02X}[{i:02X}] {kr!r} 가 {len(b)}B — 버퍼 {MAX_LEN}B 를 넘는다")
             rows.append(b)
         out[code] = rows
+    out["D2L"] = _item_list_rows(dm, rep_index, errs)
     if errs:
         raise SystemExit(f"사전 인코딩 실패 {len(errs)}건:\n  " + "\n  ".join(errs[:12]))
     return out
@@ -138,6 +168,24 @@ def bake(out: bytearray, rom: bytes, rep_index: dict[str, int]) -> dict:
             "table": common.fmt((BANK << 16) | table),
             "bytes": cur - table,
         }
+    # 메뉴 창(8px 칸 배열)이 읽는 아이템 이름 표 — 공백을 반 칸으로 합성한 칸 글리프(D2L, 표 색인은 D2 와 같다)
+    strs = rows["D2L"]
+    table = cur
+    cur += 2 * len(strs)
+    ptr = []
+    for b in strs:
+        ptr.append(cur)
+        blob = b + bytes([TERM])
+        o = common.snes2off((BANK << 16) | cur)
+        out[o : o + len(blob)] = blob
+        cur += len(blob)
+    if cur > 0x10000:
+        raise SystemExit(f"사전 뱅크가 넘친다: {cur:#x}")
+    t = common.snes2off((BANK << 16) | table)
+    for i, p in enumerate(ptr):
+        out[t + 2 * i : t + 2 * i + 2] = p.to_bytes(2, "little")
+    tables["D2L"] = (BANK << 16) | table
+    info["D2L 아이템(메뉴 칸)"] = {"n": len(strs), "table": common.fmt((BANK << 16) | table), "bytes": cur - table}
     info["끝"] = common.fmt((BANK << 16) | cur)
     info["next"] = cur  # 뒤에 오는 것(전투 UI 표)이 이어 쓴다
     info["tables"] = tables

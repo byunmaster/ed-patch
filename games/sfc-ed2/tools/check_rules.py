@@ -171,7 +171,7 @@ def main() -> None:
     for c in sorted(x for x in used if ord(x) > 0x7E):
         full.setdefault(hangul_font.glyph12(c), []).append(c)
     dup += [v for v in full.values() if len(v) > 1]
-    built = common.BUILD_DIR / "sfc-ed2" / "Dragon Slayer - Eiyuu Densetsu 2 (KR).sfc"
+    built = common.BUILD_DIR / common.BUILD_TAG / "Dragon Slayer - Eiyuu Densetsu 2 (KR).sfc"
     if built.exists():  # 반각은 구운 롬의 표에서 읽는다(원본 글꼴 파일이 아니라)
         bb = built.read_bytes()
         half = {}

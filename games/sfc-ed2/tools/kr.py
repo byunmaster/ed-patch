@@ -59,12 +59,18 @@ class Chars(dict):
 DROPPED: list[str] = []  # 빈 색인이 모자라 못 배정한 글자(희귀한 것부터) — 번역 중간 빌드에서만 생긴다. build.py --strict 는 이게 있으면 죽는다
 
 
-def allocate(chars, slots=None, lenient=False) -> dict[str, int]:
+def allocate(chars, slots=None, lenient=False, pinned=None) -> dict[str, int]:
     """글자 → 글리프 색인. slots = 쓸 수 있는 색인 목록(오름차순) — 기본은 일본어와 안 겹치는 빈 자리. 글자는 코드 포인트 순(결정적).
     lenient 면 자리가 모자랄 때 덜 쓰이는 글자를 공백(0)으로 두고 DROPPED 에 적는다(번역이 끝나 일본어 자리가 풀리기 전의 중간 빌드)."""
     freq = chars if isinstance(chars, dict) else {}
-    cs = sorted(set(chars) - {FULLWIDTH_SPACE} - set(ORIG_LATIN))
+    # `pinned` = 세이브에 코드째 남는 글자(파티 인물 이름)의 고정 색인. 빌드마다 색인이 밀리면 옛 세이브의 이름이 엉뚱한 글자로 나온다(11-27 「악틀란스」)
+    pinned = {c: int(v) for c, v in (pinned or {}).items()}
+    assert len(set(pinned.values())) == len(pinned), "고정 색인 중복"
+    cs = sorted(set(chars) - {FULLWIDTH_SPACE} - set(ORIG_LATIN) - set(pinned))
     slots = list(slots) if slots is not None else list(range(FIRST_FREE, LAST_SLOT + 1))
+    bad = sorted(hex(v) for v in pinned.values() if v not in slots)
+    assert not bad, f"고정 색인이 빈 색인이 아니다: {bad}"
+    slots = [i for i in slots if i not in set(pinned.values())]
     # 코드 하위 바이트가 `06` 인 슬롯은 쓰지 않는다 — 목록 창의 이름 출력기(`$C0:D9FB`·`$C0:DD18`)가 `06` 을 끝 토큰으로 읽고 앞 바이트가 `$80` 일 때만 글자의 일부로 본다(「길모아의 무지개」 가 `83 06` 에서 잘렸다)
     slots = [i for i in slots if i & 0xFF != 0x06]
     DROPPED.clear()
@@ -77,6 +83,7 @@ def allocate(chars, slots=None, lenient=False) -> dict[str, int]:
     alloc = {c: slots[i] for i, c in enumerate(cs)}
     for c in DROPPED:
         alloc[c] = 0
+    alloc.update(pinned)
     alloc.update({c: ORIG_LATIN[c] for c in chars if c in ORIG_LATIN})
     alloc[FULLWIDTH_SPACE] = 0  # 원본 글리프 0 = 전각 공백
     return alloc

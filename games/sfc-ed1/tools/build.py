@@ -564,6 +564,18 @@ def menu_bake(out: bytearray, rom: bytes) -> dict:
 
     monster_status.bake(out, rom)
     loose = bake_loose_boxes(out, rom, slot, code_tile)
+    # 시스템 창 5번째 「디버그」 + 디버그 창 — 제품 롬 기본(마스터 11-27). 같은 배정기로 라벨 글리프를 굽는다
+    import sysdebug
+
+    def cell(ch: str) -> tuple[int, int]:
+        if "가" <= ch <= "힣" or "Ａ" <= ch <= "Ｚ" or "\ue000" <= ch <= "\ue0ff":  # 마지막 = 반 칸 공백을 합성한 칸 글리프
+            t = slot(ch)
+        else:
+            t = code_tile[half[ch]]  # 반각(숫자·영문)은 원본 타일을 그대로 가리킨다
+        return t, t + 0x10
+
+    sysdebug.apply(out, rom, slot, cell)
+    done.append(("시스템 창 디버그", sysdebug.LABEL))
     return {
         "glyphs": "".join(slot_of),
         "labels": len(done),
@@ -733,17 +745,13 @@ def mutable_ranges() -> list[tuple[int, int]]:
         o2 = common.snes2off(a + 0x100)
         r.append((o2, o2 + 16))
     r += hook.patch_ranges()
-    import debugkey
-
-    r += debugkey.patch_ranges()
     if common.DEBUG:
         import debugpatch
 
         r += debugpatch.patch_ranges()
-    if common.DEBUG_QA:
-        import qadebug
+    import sysdebug
 
-        r += qadebug.patch_ranges()
+    r += sysdebug.patch_ranges()
     b = common.snes2off(NAME_BOX)  # 파티 이름 상자(구워진 타일맵)
     r.append((b, b + NAME_STRIDE * NAME_COUNT))
     b = common.snes2off(HUD_ATO)  # HUD E 줄 머리 「あと」 타일 두 장
@@ -989,6 +997,7 @@ def kr_items(
     import places
 
     texts += places.glyph_texts()  # 지명(HUD·로드 메뉴) — 표 밖 문안
+    texts += dicts.item_list_names()  # 메뉴 창용 아이템 이름(공백 반 칸 합성) — 표 D2L
     texts.append(
         hook.josa_chars()
     )  # 런타임 조사 16형태 — 훅이 색인으로 집는다(문안에 없어도 필요하다)
@@ -1709,22 +1718,15 @@ def build_kr(
             k["rep"],
             _base + crawl_slots(out, rom, _base),
             xfrom=len(_base),
-            item_table=dk["tables"][0xD2],
-            place_tables=(dk["지명"]["a"], dk["지명"]["b"], dk["지명"]["c"]),
+            item_table=dk["tables"]["D2L"],
+            place_tables=(dk["지명"]["a"], dk["지명"]["b"], dk["지명"]["c"], dk["지명"]["e"]),
             spell_table=dk["런타임 치환"]["주문 표 주소"],
         )
         led.snap(out, "렌더러 훅")
-        import debugkey
-
-        dk["디버그 진입키"] = debugkey.apply(out, rom)  # 제품 롬 — 주메뉴 L+R+Select 1초(마스터 11-07, 종전 필드 L+R 1초 대체)
         if common.DEBUG:  # 🔴 시험 빌드 전용 — 제품 롬(ED_DEBUG 없음)은 이 줄을 안 지난다
             import debugpatch
 
             dk["디버그 진입"] = debugpatch.apply(out, rom)
-        if common.DEBUG_QA:  # 🔴 QA 전용(마스터 11-18) — ED_DEBUG_QA=1 빌드에만
-            import qadebug
-
-            dk["QA 디버그"] = qadebug.apply(out, rom)
 
     if with_hook:
         dicts.verify(out, k["rep"])  # 🔑 **체인이 다 끝난 롬**에서 게임의 포인터를 따라 되읽는다

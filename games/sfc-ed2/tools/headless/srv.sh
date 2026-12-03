@@ -1,9 +1,9 @@
 # 대화형 상주 하네스: srv.sh 를 띄워 두고 play_c.py "대본" "샷" 프레임 으로 명령을 보낸다(srv.lua 머리말 참고)
 #!/bin/sh
-cd /root/work/ed-patch/.claude/worktrees/sfc-ed2
+cd /root/work/ed-patch/.claude/worktrees/sfc
 MAIN=/root/work/ed-patch
-G=/root/work/ed-patch/.claude/worktrees/sfc-ed2/games/sfc-ed2
-ROM=$G/work/build/sfc-ed2/"Dragon Slayer - Eiyuu Densetsu 2 (KR).sfc"
+G=/root/work/ed-patch/.claude/worktrees/sfc/games/sfc-ed2
+ROM=$G/work/build/sfc/"Dragon Slayer - Eiyuu Densetsu 2 (KR).sfc"
 OUT=$MAIN/.local/work/inbox/sfc-ed2/play/srv
 HOMEDIR=$MAIN/.local/work/inbox/sfc-ed2/play/.home2
 rm -rf $OUT; mkdir -p $OUT $HOMEDIR/.config/MesenCE/Saves

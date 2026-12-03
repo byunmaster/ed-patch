@@ -14,7 +14,7 @@ import check_layout
 
 
 def fingerprint() -> dict[str, str]:
-    res = check_layout.typeset_all()
+    res = check_layout.load_memo() or check_layout.typeset_all()  # 5e 가 같은 입력으로 조판해 둔 결과가 있으면 재사용
     hs: dict[str, hashlib._Hash] = {}
     for key in sorted(res):
         # 구간 키 = SNES 주소(`$C2xxxx`) — 뱅크와 그 안 4KB 쪽으로 가른다

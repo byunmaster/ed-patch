@@ -92,6 +92,29 @@ if os.getenv("RP_TRACE") then
     end
   end, emu.eventType.endFrame)
 end
+-- RP_POKE="프레임:주소=값,주소=값;프레임:…"(16진): 그 프레임에 WRAM 에 바로 쓴다 — 가장자리 시험용(좌표를 끝 근처로)
+for fr, list in string.gmatch(os.getenv("RP_POKE") or "", "(%d+):([%x=,]+)") do
+  local F = tonumber(fr)
+  emu.addEventCallback(function()
+    if L.f == F then
+      for a, v in string.gmatch(list, "(%x+)=(%x+)") do L.wr(tonumber(a, 16), tonumber(v, 16)) end
+    end
+  end, emu.eventType.endFrame)
+end
+-- RP_RAMADDRS=<16진,16진…> RP_RAMEVERY=<프레임>: 그 간격마다 WRAM 칸(1바이트씩)을 로그 — 점검(좌표·상태 칸)용
+local RA = os.getenv("RP_RAMADDRS")
+if RA then
+  local addrs = {}
+  for hx in string.gmatch(RA, "%x+") do addrs[#addrs + 1] = tonumber(hx, 16) end
+  local every = tonumber(os.getenv("RP_RAMEVERY") or "30")
+  emu.addEventCallback(function()
+    if L.f % every == 0 then
+      local t = {}
+      for _, a in ipairs(addrs) do t[#t + 1] = string.format("%04X=%02X", a, L.rd(a)) end
+      L.log(string.format("RAM f=%d %s", L.f, table.concat(t, " ")))
+    end
+  end, emu.eventType.endFrame)
+end
 for fr in string.gmatch(os.getenv("RP_WRAMDUMP") or "", "%d+") do
   local F = tonumber(fr)
   emu.addEventCallback(function()

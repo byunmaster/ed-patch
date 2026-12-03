@@ -1,0 +1,460 @@
+"""sfc-ed2 디버그 메뉴 — 필드 주메뉴 「기타」 맨 아래(「전투설정」 아래)에 「디버그」 한 줄 + 그 창(마스터 11-27 「디버그 시스템 메뉴 편입」).
+
+마스터 11-27 정정: 창 항목은 PCE I(P·M·G·E·W·I)를 따르지 않고 **이 게임 원판에 숨어 있던 디버그 명령**(사쿠사쿠=술술 모드 · 오토매핑 · 매직 코드)을 그대로 살려 잇는다.
+새 기능은 만들지 않았다 — 원판이 `$0B57`(비세이브 플래그)·`$137A`(명령 대기)에 쓰는 값을 메뉴가 대신 채울 뿐이다. 옛 키 입구(`debug_patch.py`, L+R+Select 1초)는 새 메뉴가 확실히 동작한 뒤 걷는다.
+
+구조(`$C0:E66F` 기타 창 루프를 따른다 — 조사 11-26 `.local/work/board/sfc-ed2-kita-menu-survey-1126.md`):
+ · 「기타」 창 블록(`$C0:D263`)을 6줄로 늘려(꼬리로 옮김, 즉치 포인터 4곳이 따라간다) 마지막 줄을 「디버그」로 한다.
+ · 선택 분기(`$C0:E6B3`·`E6B8` 의 RTS 표 조회 2곳)를 새 표(뱅크 `$C0` 빈 자리, 워드 6개)로 돌리고, 6번째 칸은 트램펄린으로 확장 뱅크 `dbg_main` 에 닿는다.
+ · `dbg_main` = 기타 창을 닫고(`$C0:8E95`) 디버그 창 블록을 읽어(`$C0:D6A7`) 원판 기타 창과 같은 길(`$C0:7BE7` 창 · `$C1:E271` 입력 루프)로 띄운다. 취소하면 기타 창을 다시 연다(`jmp $C0:E66F`, 커서 = 디버그 줄).
+ · 켬/끔 줄은 블록을 두 벌(끔 · 켬) 두고, 켜진 줄만 읽은 뒤 WRAM 창 사본(`$7F:D428~`)에 덮어 그린다.
+"""
+
+import debug_patch as dp
+import debug_hooks as dq
+
+
+WX, WY = 7, 1  # 창 자리 = 기타 메뉴 오른쪽 · 메뉴와 HUD 사이(마스터 11-27 「아까 메뉴와 HUD 사이가 딱이었다」 — 시스템 창 자리로 옮겼다가 되돌림)
+ENTRY_LABEL = "<1f>디버그"  # 기타 창 6번째 줄
+# 디버그 창 줄 — (끔 꼴, 켬 꼴, 종류, 인자). 종류: `wr` = 세이브 밖 WRAM 한 칸이 MAGIC(`A5`)이면 켬(QA 훅이 읽는다) · `flag` = `$0B57` 마스크 · `act` = 누를 때마다 한 번 하는 동작
+# 워프해방·아이템받기 줄은 마스터 11-27 「목록을 보여 주고 고르는 게 아니면 뺀다」로 뺐다(목록 UI 가 생기면 다시 넣는다 — 코드 갈래 warp·item 은 그대로 남아 있다). 순서: 벽통과 · 전투없음 · 술술모드 · 맵공개 → 경험치 ＵＰ → 소지금 1만 (고속이동은 마스터 11-28 로 뺐다 — 맵 렌더링이 못 따라 어긋남)
+ROWS = [
+    ("<1f>벽통과 ＯＦＦ", "<1f>벽통과 ＯＮ", "wr", dq.WALL),
+    ("<1f>전투없음 ＯＦＦ", "<1f>전투없음 ＯＮ", "wr", dq.ENC),
+    (
+        "<1f>술술모드 ＯＦＦ",
+        "<1f>술술모드 ＯＮ",
+        "flag",
+        0x30,
+    ),  # 원판 사쿠사쿠 1·2 — 얻는 경험치·골드 2배 + 레벨업 성장 값 2배
+    ("<1f>맵공개 ＯＦＦ", "<1f>맵공개 ＯＮ", "flag", 0x40),  # 오토매핑
+    # 켜고 끄는 줄을 위에 모으고 실행형 줄은 그 아래(마스터 11-27 가이드)
+    ("<1f>경험치 ＵＰ", "<1f>경험치 ＵＰ", "act", "exp"),
+    ("<1f>소지금 1만", "<1f>소지금 1만", "act", "money"),
+    ("<1f>워프", "<1f>워프", "act", "warp"),  # 워프 → 아이템 순서(마스터 11-28 「순서 항상 지켜줘」)
+    ("<1f>아이템", "<1f>아이템", "act", "item"),
+]
+PAGE_PREV, PAGE_NEXT = "<1f>이전 쪽", "<1f>다음 쪽"
+ITEM_PER_PAGE = 6  # 쪽마다 아이템 여섯 줄 + 「이전 쪽」·「다음 쪽」(마스터 11-28 「아이템/워프 목록도」 — SFC I 처럼 목록을 열어 둔 채 계속 고른다)
+ITEM_N = 99  # 번호 1~99(이름 표 `$D4:CE60` 16B 칸 100 — 번호 0 은 없음)
+ITEM_TAB = 0xD4CE60
+CUR2 = 0x7FF812  # 아이템 목록 쪽 번호
+CUR3 = 0x7FF813  # 아이템 목록 커서
+CUR4, CUR5 = 0x7FF814, 0x7FF815  # 번호 계산 임시 · 고른 번호
+CHARS = [ENTRY_LABEL, PAGE_PREV, PAGE_NEXT] + [t for r in ROWS for t in r[:2]]
+
+TRAMP = 0xC0FED0  # `JML dbg_main` (4B) — 뱅크 $C0 빈 자리(전부 $FF, 제품 스텁 `$C0:FD60~FED0` 바로 뒤, `$C0:FF00` 앞)
+TABLE = 0xC0FED4  # 새 RTS 표(워드 6개 = 12B)
+TABLE_OLD = 0xC0E6BE  # 원판 표(워드 5개)
+HOOK_HI = (0xC0E6B3, bytes.fromhex("BFBFE6C0"))  # lda $C0:E6BF,x — 상위 바이트
+HOOK_LO = (0xC0E6B8, bytes.fromhex("BFBEE6C0"))  # lda $C0:E6BE,x — 하위 바이트
+CUR = 0x7FF810  # 디버그 창 커서 기억(세이브 밖 WRAM)
+
+
+def _lda_i(a, v):
+    a.raw(0xA9, v)
+
+
+def _sta(a, x):
+    a.raw(0x8D, x & 255, x >> 8)
+
+
+def _lda(a, x):
+    a.raw(0xAD, x & 255, x >> 8)
+
+
+def _se(a, n):
+    _lda_i(a, n)
+    _jsl(a, 0xC007A1)  # 소리
+
+
+def _cond_on(a, kind, arg):
+    """켜짐 판정 — 끝나면 Z=1 이 켜짐."""
+    if kind == "wr":
+        a.raw(0xAF, arg & 255, (arg >> 8) & 255, arg >> 16)  # lda long
+        a.raw(0xC9, dq.MAGIC)
+    else:
+        _lda(a, 0x0B57)
+        a.raw(0x29, arg)
+        a.raw(0x49, arg)  # eor mask → 켜졌으면 0 (Z=1)
+
+
+def _jsl(a, x):
+    a.raw(0x22, x & 255, (x >> 8) & 255, x >> 16)
+
+
+def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 0)) -> bytes:
+    """`dbg_main` — 기타 창 선택 분기에서 RTS 로 들어온다. blk/blk_on = 끔·켬 블록 주소."""
+    ibase, isize, ipages = ipg
+    a = dp.Asm()
+    a.raw(0xE2, 0x30)  # sep #$30
+    _jsl(a, 0xC08E95)  # 기타 창을 닫는다(원판 전투설정 갈래도 이렇게 시작한다)
+    a.br(0x80, "redraw")  # bra
+    a.label(
+        "again"
+    )  # 줄을 고른 뒤 다시 그릴 때 — 먼저 창을 닫아 `$C0:7BE7` 이 저장해 둔 바탕을 되돌린다(안 그러면 다음에 저장되는 「바탕」이 이미 그려진 창이라 닫아도 글자가 남는다)
+    _jsl(a, 0xC08E95)
+    a.label("redraw")
+    for i, b in enumerate((blk & 255, (blk >> 8) & 255, blk >> 16)):
+        _lda_i(a, b)
+        _sta(a, 0xA3 + i)
+    _jsl(a, 0xC0D6A7)  # 블록 → WRAM `$7F:D428~`
+    # 켜진 줄은 켬 꼴로 덮는다
+    for r, (_off, _on, kind, arg) in enumerate(ROWS):
+        if kind == "act":
+            continue
+        _cond_on(a, kind, arg)
+        a.br(0xD0, f"skip{r}")  # bne — 꺼짐
+        a.raw(0xA2, 0x00)  # ldx #0
+        a.label(f"cp{r}")
+        src_ = blk_on + 5 + r * stride
+        dst = 0x7FD428 + 5 + r * stride
+        a.raw(0xBF, src_ & 255, (src_ >> 8) & 255, src_ >> 16)  # lda long,x
+        a.raw(0x9F, dst & 255, (dst >> 8) & 255, dst >> 16)  # sta long,x
+        a.raw(0xE8)  # inx
+        a.raw(0xE0, stride)  # cpx #stride
+        a.br(0xD0, f"cp{r}")  # bne
+        a.label(f"skip{r}")
+    _lda_i(a, WX)
+    a.raw(0x8F, 0x28, 0xD4, 0x7F)  # sta $7F:D428 (x)
+    _lda_i(a, WY)
+    a.raw(0x8F, 0x29, 0xD4, 0x7F)  # sta $7F:D429 (y)
+    _jsl(a, dq.HIDE_FORCE_ADDR[0])  # 열린 동안 몬스터 심볼을 화면 밖으로(창 글자 가림 방지)
+    _jsl(a, 0xC07BE7)  # 창 그리기
+    _lda_i(a, 0x80)
+    _sta(a, 0x1359)
+    _sta(a, 0x135A)
+    a.raw(0xAF, CUR & 255, (CUR >> 8) & 255, CUR >> 16)  # lda CUR
+    _jsl(a, 0xC1E271)  # 입력 루프 — A = 시작 커서, 돌아오면 A = 고른 줄
+    a.raw(0x8F, CUR & 255, (CUR >> 8) & 255, CUR >> 16)  # sta CUR
+    # 취소 판정 — 기타 창 루프(`$C0:E673~E67F`)와 같다: `$1359` 비트7 이 서 있으면 선택, 아니면 `$135A` 비트7 이 꺼져 있으면 선택, 그 밖엔 취소
+    _lda(a, 0x1359)
+    a.raw(0x89, 0x80)  # bit #$80
+    a.br(0xD0, "sel")
+    _lda(a, 0x135A)
+    a.raw(0x89, 0x80)
+    a.br(0xF0, "sel")
+    # 취소 — 창을 닫고 기타 창으로(커서 = 디버그 줄)
+    _jsl(a, 0xC08E95)
+    _lda_i(a, 0x05)
+    _sta(a, 0x0120)
+    a.raw(0x5C, 0x6F, 0xE6, 0xC0)  # jml $C0:E66F
+    a.label("sel")
+    a.raw(0xAF, CUR & 255, (CUR >> 8) & 255, CUR >> 16)
+    for r in range(len(ROWS)):
+        a.raw(0xC9, r)  # cmp #r
+        a.br(0xD0, f"n{r}")  # bne
+        a.brl(f"do{r}")
+        a.label(f"n{r}")
+    a.brl("again")
+    for r, (_off, _on, kind, arg) in enumerate(ROWS):
+        a.label(f"do{r}")
+        if kind == "flag":
+            _lda(a, 0x0B57)
+            a.raw(0x49, arg)  # eor #mask
+            _sta(a, 0x0B57)
+            _se(a, 3)
+        elif kind == "wr":
+            a.raw(0xAF, arg & 255, (arg >> 8) & 255, arg >> 16)  # lda long
+            a.raw(0xC9, dq.MAGIC)
+            a.br(0xF0, f"w{r}")  # beq → 끔
+            _lda_i(a, dq.MAGIC)
+            a.br(0x80, f"ws{r}")
+            a.label(f"w{r}")
+            _lda_i(a, 0)
+            a.label(f"ws{r}")
+            a.raw(0x8F, arg & 255, (arg >> 8) & 255, arg >> 16)  # sta long
+            _se(a, 3)  # 효과음은 A 를 망가뜨리니 켬·끔 판정(위)이 끝난 뒤에 — 앞에 두면 A≠0 이라 끌 때도 켬 속도가 남았다(11-27 「꺼도 안 꺼짐」)
+        elif arg == "money":
+            for ad, v in ((0x11F6, 0x10), (0x11F7, 0x27), (0x11F8, 0x00)):  # +10000 = 0x002710
+                _lda_i(a, v)
+                _sta(a, ad)
+            _jsl(a, 0xC1220A)  # 소지금 += $11F6~F8
+            _jsl(
+                a, 0xC0BA85
+            )  # 화면 오른쪽 아래 소지금(G) 다시 그리기 — 원판 소지금 증가 갈래(`$C0:EFE7`)가 220A 바로 뒤에 부른다
+            _se(a, 3)
+        elif arg == "exp":  # 경험치 UP — 다음 레벨에 필요한 경험치까지 채운다(`$C1:22E2` 가 A=레벨 로 `$11FA~FC` 에 그 값을 만든다 — 상태 창 「남은」 값이 쓰는 같은 표). 레벨업은 원판 시점(다음 전투 승리)에 일어난다
+            a.raw(0xA2, 0x00)
+            a.label("xl")
+            a.raw(0xBD, 0x0B, 0x05)  # lda $050B,x
+            a.raw(0x29, 0x80)
+            a.br(0xD0, "xn")  # 비트7 = 없는 칸
+            a.raw(0xBD, 0x0E, 0x05)  # lda $050E,x (레벨)
+            a.raw(0xC9, 0x63)
+            a.br(0xF0, "xn")  # 99 는 그대로
+            a.raw(0xDA)  # phx
+            _jsl(a, 0xC122E2)
+            a.raw(0xFA)  # plx
+            for i, ad in enumerate((0x0517, 0x0518, 0x0519)):
+                _lda(a, 0x11FA + i)
+                a.raw(0x9D, ad & 255, ad >> 8)  # sta $05xx,x
+            a.label("xn")
+            a.raw(0x8A, 0x18, 0x69, 0x40, 0xAA)  # txa / clc / adc #$40 / tax
+            a.raw(0xE0, 0x00)
+            a.br(0xD0, "xl")
+            # HUD 전체 다시 그리기(`$C0:BB2D`)는 부르지 않는다 — 메뉴가 열린 채 부르면 왼쪽 주메뉴 창·테두리를 지운다(마스터 11-28 실화면).
+            # 그러나 HUD 「남다」(다음 레벨까지 남은 EP)는 파티 칸마다 그려지는 값이라 즉시 갱신해야 한다(마스터 11-28) → `BB2D` 가운데의 인물 칸 그리기(`$C0:B3ED`, `$1195` = 0x40×칸)만 넷 부른다. 앞(`$BCED`)·뒤(`$C0D6`)는 부르지 않는다
+            a.raw(0xC2, 0x30)  # rep #$30
+            a.raw(0x9C, 0x95, 0x11)  # stz $1195 (16비트)
+            for _i in range(4):
+                if _i:
+                    a.raw(0xA9, 0x40, 0x00, 0x18, 0x6D, 0x95, 0x11, 0x8D, 0x95, 0x11)  # lda #$0040 / clc / adc $1195 / sta $1195
+                _jsl(a, 0xC0B3ED)
+            _jsl(a, 0xC0C0D6)  # BB2D 끝에서 인물 칸 뒤에 부르는 갱신(전송) 루틴 — 안 부르면 칸만 그려지고 화면이 안 바뀐다(시험 롬 test-sfc2 에서 확인)
+            a.raw(0xE2, 0x30)  # sep #$30
+            _se(a, 3)
+        elif (
+            arg == "warp"
+        ):  # 워프 해방 — 원판 매직 코드의 등록 루프(`$C1:E4AB~E4C7`)와 같다: 플래그 `$0441~$0471` 49개를 켠다
+            a.raw(0xC2, 0x10)  # rep #$10
+            a.raw(0xA2, 0x41, 0x04)  # ldx #$0441
+            a.label("wl")
+            a.raw(0x8E, 0xB0, 0x11)  # stx $11B0
+            a.raw(0xDA)  # phx
+            _jsl(a, 0xC18BD6)
+            a.raw(0xAE, 0xB2, 0x11)  # ldx $11B2
+            _lda(a, 0x11B4)
+            a.raw(0x1D, 0x67, 0x01)  # ora $0167,x
+            a.raw(0x9D, 0x67, 0x01)  # sta $0167,x
+            a.raw(0xFA, 0xE8)  # plx / inx
+            a.raw(0xE0, 0x72, 0x04)  # cpx #$0472
+            a.br(0xD0, "wl")
+            a.raw(0xE2, 0x30)  # sep #$30
+            _se(a, 3)  # 원판 문구 「워프로 전 지역에 갈 수 있다」(`$C1:E518`)는 띄우지 않는다 — 그 메시지 창이 오른쪽 HUD 칸까지 덮어 닫은 뒤에도 HUD 둘째~넷째 칸 안쪽이 맵 무늬로 비쳤다(11-29 VRAM 대조: 창 글자 칸 복원이 HUD 칸을 안 되돌림)
+        else:  # 아이템 — 쪽 목록(여섯 줄 + 이전·다음 쪽). 고르면 빈 소지품 칸(`$013D~$0143`)에 넣고 목록은 그대로(B 로만 닫힘)
+            a.raw(0xE2, 0x30)
+            _lda_i(a, 0)
+            a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 첫 쪽부터
+            a.raw(0x8F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)  # 커서 맨 위
+            a.label("ipg")
+            _jsl(a, 0xC08E95)  # 앞 창(디버그 창 또는 앞 쪽)을 닫는다
+            a.raw(0xE2, 0x30)
+            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # lda 쪽
+            a.raw(0xAA)  # tax
+            a.raw(0xC2, 0x20)  # rep #$20
+            a.raw(0xA9, ibase & 255, (ibase >> 8) & 255)  # lda #base
+            a.label("ipl")
+            a.raw(0xE0, 0x00)  # cpx #0
+            a.br(0xF0, "ipd")
+            a.raw(0x18, 0x69, isize & 255, (isize >> 8) & 255)  # clc / adc #size
+            a.raw(0xCA)  # dex
+            a.br(0x80, "ipl")
+            a.label("ipd")
+            a.raw(0x8D, 0xA3, 0x00)  # sta $00A3 (16비트 = $A3/$A4)
+            a.raw(0xE2, 0x30)
+            _lda_i(a, ipg[0] >> 16)
+            a.raw(0x8D, 0xA5, 0x00)  # sta $00A5
+            _jsl(a, 0xC0D6A7)
+            _lda_i(a, WX)
+            a.raw(0x8F, 0x28, 0xD4, 0x7F)
+            _lda_i(a, WY)
+            a.raw(0x8F, 0x29, 0xD4, 0x7F)
+            _jsl(a, dq.HIDE_FORCE_ADDR[0])
+            _jsl(a, 0xC07BE7)
+            _lda_i(a, 0x80)
+            _sta(a, 0x1359)
+            _sta(a, 0x135A)
+            a.raw(0xAF, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)
+            _jsl(a, 0xC1E271)
+            a.raw(0x8F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)
+            _lda(a, 0x1359)
+            a.raw(0x89, 0x80)
+            a.br(0xD0, "isel")
+            _lda(a, 0x135A)
+            a.raw(0x89, 0x80)
+            a.br(0xF0, "isel")
+            a.brl("again")  # 취소 — 목록을 닫고 디버그 창으로
+            a.label("isel")
+            a.raw(0xAF, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)
+            a.raw(0xC9, ITEM_PER_PAGE)
+            a.br(0xD0, "in1")
+            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 이전 쪽
+            a.br(0xD0, "ip_dec")
+            _lda_i(a, ipages)
+            a.label("ip_dec")
+            a.raw(0x3A)  # dec a
+            a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
+            _se(a, 3)
+            a.brl("ipg")
+            a.label("in1")
+            a.raw(0xC9, ITEM_PER_PAGE + 1)
+            a.br(0xD0, "iget")
+            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 다음 쪽
+            a.raw(0x1A)  # inc a
+            a.raw(0xC9, ipages)
+            a.br(0x90, "ip_ok")  # bcc
+            _lda_i(a, 0)
+            a.label("ip_ok")
+            a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
+            _se(a, 3)
+            a.brl("ipg")
+            a.label("iget")
+            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
+            a.raw(0x0A)  # 쪽×2
+            a.raw(0x8F, CUR4 & 255, (CUR4 >> 8) & 255, CUR4 >> 16)
+            a.raw(0x0A, 0x18)  # ×4
+            a.raw(0x6F, CUR4 & 255, (CUR4 >> 8) & 255, CUR4 >> 16)  # + ×2 = ×6
+            a.raw(0x18, 0x6F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)  # + 줄
+            a.raw(0x1A)  # + 1 = 번호
+            a.raw(0xC9, ITEM_N + 1)
+            a.br(0x90, "iok")  # bcc
+            a.brl("ipg")  # 끝 쪽의 빈 줄
+            a.label("iok")
+            a.raw(0x8F, CUR5 & 255, (CUR5 >> 8) & 255, CUR5 >> 16)  # 번호
+            a.raw(0xA2, 0x00)  # ldx #0
+            a.label("isc")
+            a.raw(0xBD, 0x3D, 0x01)  # lda $013D,x
+            a.br(0xF0, "iput")
+            a.raw(0xE8, 0xE0, 0x07)  # inx / cpx #7
+            a.br(0xD0, "isc")
+            _se(a, 0x2C)  # 가득 참 — 말없이 목록 유지(소리만)
+            a.brl("ipg")
+            a.label("iput")
+            a.raw(0xAF, CUR5 & 255, (CUR5 >> 8) & 255, CUR5 >> 16)
+            a.raw(0x9D, 0x3D, 0x01)  # sta $013D,x
+            _se(a, 3)
+            a.brl("ipg")
+            continue
+        a.brl("again")
+    return a.done()
+
+
+def _split_val(t: str):
+    """「이름 ＯＮ」 → (이름, ＯＮ). 값이 없는 줄은 (줄, None)."""
+    for v in ("ＯＦＦ", "ＯＮ"):
+        if t.endswith(" " + v):
+            return t[: -len(v) - 1], v
+    return t, None
+
+
+def rows_bytes(enc, rows: list[str]) -> list[bytes]:
+    """켜고 끄는 값(ＯＮ/ＯＦＦ)을 줄 이름 길이와 상관없이 창 오른쪽 같은 열에 맞춘다 — 긴 값(ＯＦＦ) 끝을 창 안쪽 오른쪽에, 짧은 값(ＯＮ)은 같은 시작 x(마스터 11-27 「항상 오른쪽 정렬」→「시작 맞춤」) — 이름과 값 사이를 8px(`$20`)·4px(`$14`) 로 채워 모든 줄을 같은 px 폭에 맞춘다."""
+    import ui
+
+    # 기준 폭 = 두 꼴(끔·켬) 전부에서 이름 + 최소 틈 8px + 가장 긴 값(ＯＦＦ) 중 최대
+    wmax = 0
+    for r in ROWS:
+        for t in r[:2]:
+            n, v = _split_val(t)
+            if v:
+                wmax = max(wmax, ui.px_width(enc(n)) + 8 + ui.px_width(enc("ＯＦＦ")))
+    for r in ROWS:  # 값 없는 줄이 더 넓으면 값 열도 그 폭에 맞춘다(값 끝 = 창 안쪽 오른쪽)
+        for t in r[:2]:
+            if _split_val(t)[1] is None:
+                wmax = max(wmax, ui.px_width(enc(t)))
+    out = []
+    for t in rows:
+        n, v = _split_val(t)
+        if not v:
+            out.append(enc(t))
+            continue
+        nb, vb = enc(n), enc(v)
+        gap = wmax - ui.px_width(nb) - ui.px_width(enc("ＯＦＦ"))  # 값은 긴 값(ＯＦＦ) 기준 같은 시작 x — ＯＮ 은 같은 자리에서 시작(마스터 11-27 「시작 맞춤」)
+        pad = b"\x20" * (gap // 8) + (b"\x14" if gap % 8 else b"")
+        out.append(nb + pad + vb)
+    return out
+
+
+def block(enc, rows: list[str], stride: int, w: int = 0) -> bytes:
+    """창 블록(`ui.py` 머리말 형식, x=7 y=1) — 줄은 stride 에 맞춰 공백으로 채운다."""
+    import ui
+
+    enc_rows = rows_bytes(enc, rows)
+    w1 = max(
+        w, -(-(max(ui.px_width(r) for r in enc_rows) + 4) // 8)
+    )  # 원판 블록보다 한 칸 넓게 — 마지막 글자가 테두리에 안 닿게(11-27 실화면)
+    for r in enc_rows:
+        assert len(r) <= stride - 1, (len(r), stride)
+    return bytes([WX, WY, w1, len(rows), stride]) + b"".join(
+        r + b"\x20" * (stride - 1 - len(r)) + b"\x00" for r in enc_rows
+    )
+
+
+def build(rom, src, writes, far, enc):
+    """`far` = Space, `enc(text) -> bytes`. 기타 창 블록을 늘리는 늘리는 일은 build 의 UI 단계가 한다(`grow`)."""
+    import common
+
+    def off(ad):
+        return common.snes2off(ad)
+
+    stride = max(len(b) for t in (0, 1) for b in rows_bytes(enc, [r[t] for r in ROWS])) + 1
+    offb = block(enc, [r[0] for r in ROWS], stride)
+    onb = block(enc, [r[1] for r in ROWS], stride, offb[2])
+    offb = block(enc, [r[0] for r in ROWS], stride, onb[2])
+    a_off = far.put(offb)
+    a_on = far.put(onb)
+    dq.HIDE_FORCE_ADDR[0] = far.put(dq.hide_sub(True))
+    # 아이템 쪽 블록 — 이름은 빌드가 굽은 새 이름 표(`$D4:CE60`, 16B 칸: 앞 `80 00` 공백 쌍 + 이름 + 끝 토큰)에서 그대로 읽는다
+    import ui
+
+    to = off(ITEM_TAB)
+    names = []
+    for i in range(1, ITEM_N + 1):
+        r = bytes(rom[to + 16 * i : to + 16 * i + 16])
+        k = 0
+        while r[k : k + 2] == b"\x80\x00":
+            k += 2
+        e = k
+        while e < 16 and r[e] not in (0x06, 0x00):
+            e += 1
+        names.append(r[k:e])
+    pages = -(-ITEM_N // ITEM_PER_PAGE)
+    prev_b, next_b = enc(PAGE_PREV), enc(PAGE_NEXT)
+    istride = max(len(n) for n in names + [prev_b, next_b]) + 1
+    ipx = max(ui.px_width(n) for n in names + [prev_b, next_b])
+    iw = -(-(ipx + 4) // 8)
+    pg = bytearray()
+    for p in range(pages):
+        rows_ = [names[p * ITEM_PER_PAGE + j] if p * ITEM_PER_PAGE + j < ITEM_N else b"\x20" for j in range(ITEM_PER_PAGE)] + [prev_b, next_b]
+        pg += bytes([WX, WY, iw, len(rows_), istride]) + b"".join(r + b"\x20" * (istride - 1 - len(r)) + b"\x00" for r in rows_)
+    isize = 5 + (ITEM_PER_PAGE + 2) * istride
+    ibase = far.put(bytes(pg))
+    c = far.put(code(a_off, a_on, stride, (ibase, isize, pages)))
+    old = bytes(src[off(TABLE_OLD) : off(TABLE_OLD) + 10])
+    tab = old + ((TRAMP - 1) & 0xFFFF).to_bytes(2, "little")
+    o = off(TRAMP)
+    n = off(TABLE) + len(tab) - o
+    assert set(src[o : o + n]) == {0xFF}, f"{TRAMP:06X} 가 빈 자리가 아니다"
+    rom[o : o + 4] = bytes([0x5C, c & 255, (c >> 8) & 255, c >> 16])
+    rom[off(TABLE) : off(TABLE) + len(tab)] = tab
+    writes.append((o, o + 4))
+    writes.append((off(TABLE), off(TABLE) + len(tab)))
+    for ad, oldb in (HOOK_HI, HOOK_LO):
+        o = off(ad)
+        assert bytes(rom[o : o + 4]) == oldb, f"{ad:06X} 가 예상과 다르다"
+        base = TABLE + (1 if ad == HOOK_HI[0] else 0)
+        rom[o : o + 4] = bytes([0xBF, base & 255, (base >> 8) & 255, base >> 16])
+        writes.append((o, o + 4))
+    # QA 훅 셋(전투 무시 · 벽 뚫기) — `debug_qa` 의 스텁을 그대로 쓴다(이 창이 WRAM 켬 표지를 쓴다)
+    dq.HIDE_ADDR[0] = far.put(dq.hide_sub())
+    z, wl = far.put(dq.enc_stub()), far.put(dq.wall_stub())
+    z2 = far.put(dq.enc2_stub())
+    zo = far.put(dq.oam_stub())
+
+    def poke(ad, old, new):
+        o = off(ad)
+        assert bytes(rom[o : o + len(old)]) == old, (
+            f"디버그 메뉴 훅 자리 {ad:06X} 가 예상과 다르다: {bytes(rom[o : o + len(old)]).hex()}"
+        )
+        rom[o : o + len(new)] = new
+        writes.append((o, o + len(new)))
+
+    import os
+
+    _off = set(os.environ.get("ED_DBGOFF", "").split(","))  # 🔴 시험 전용(몬스터 이동 이분법, 11-28) — 쉼표로 enc·enc2·wall 중 끌 훅. 제품 빌드는 비어 있다
+    if _off - {""}:
+        assert os.environ.get("ED_BUILD_TAG", "").startswith("test-"), "ED_DBGOFF 는 test-* 꼬리표로만"
+    if "enc" not in _off:
+        poke(
+            dq.ENC_HOOK,
+            dq.ENC_HOOK_OLD,
+            bytes([0x5C, z & 255, (z >> 8) & 255, z >> 16]) + b"\xea\xea\xea",
+        )
+    if "enc2" not in _off:
+        poke(dq.ENC2_HOOK, dq.ENC2_HOOK_OLD, bytes([0x5C, z2 & 255, (z2 >> 8) & 255, z2 >> 16]) + b"\xea\xea\xea")
+    if "oam" not in _off:
+        poke(dq.OAM_HOOK, dq.OAM_HOOK_OLD, dp.jsl(zo))
+    if "wall" not in _off:
+        poke(dq.WALL_HOOK, dq.WALL_HOOK_OLD, dp.jsl(wl) + b"\xea\xea")
+    return {"code": c, "off": a_off, "on": a_on, "stride": stride}
