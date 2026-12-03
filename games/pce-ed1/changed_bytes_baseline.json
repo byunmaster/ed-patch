@@ -1,7 +1,7 @@
 {
  "total": {
-  "sectors": 688,
-  "bytes": 1343354
+  "sectors": 691,
+  "bytes": 1345095
  },
  "regions": {
   "IPL·시스템 카드 앞": {
@@ -10,19 +10,19 @@
   },
   "그 밖 rel 0~": {
    "sectors": 76,
-   "bytes": 126178
+   "bytes": 126187
   },
   "그 밖 rel 1024~": {
    "sectors": 4,
-   "bytes": 5417
+   "bytes": 5416
   },
   "그 밖 rel 512~": {
    "sectors": 28,
-   "bytes": 23193
+   "bytes": 23175
   },
   "그 밖 rel 9728~": {
-   "sectors": 45,
-   "bytes": 93146
+   "sectors": 55,
+   "bytes": 114450
   },
   "본 프로그램 뱅크 0x68": {
    "sectors": 3,
@@ -30,15 +30,15 @@
   },
   "본 프로그램 뱅크 0x69": {
    "sectors": 2,
-   "bytes": 433
+   "bytes": 485
   },
   "본 프로그램 뱅크 0x6A": {
-   "sectors": 2,
-   "bytes": 475
+   "sectors": 3,
+   "bytes": 543
   },
   "본 프로그램 뱅크 0x6B": {
-   "sectors": 1,
-   "bytes": 689
+   "sectors": 2,
+   "bytes": 789
   },
   "본 프로그램 뱅크 0x6C": {
    "sectors": 3,
@@ -46,11 +46,11 @@
   },
   "본 프로그램 뱅크 0x6D": {
    "sectors": 4,
-   "bytes": 4228
+   "bytes": 4191
   },
   "본 프로그램 뱅크 0x6E": {
    "sectors": 1,
-   "bytes": 239
+   "bytes": 417
   },
   "본 프로그램 뱅크 0x6F": {
    "sectors": 3,
@@ -58,7 +58,7 @@
   },
   "본 프로그램 뱅크 0x70": {
    "sectors": 3,
-   "bytes": 3987
+   "bytes": 4122
   },
   "본 프로그램 뱅크 0x73": {
    "sectors": 1,
@@ -66,15 +66,15 @@
   },
   "본 프로그램 뱅크 0x74": {
    "sectors": 3,
-   "bytes": 3174
+   "bytes": 3176
   },
   "본 프로그램 뱅크 0x76": {
    "sectors": 1,
-   "bytes": 354
+   "bytes": 671
   },
   "본 프로그램 뱅크 0x77": {
    "sectors": 2,
-   "bytes": 1552
+   "bytes": 1657
   },
   "본 프로그램 뱅크 0x78": {
    "sectors": 3,
@@ -86,11 +86,11 @@
   },
   "본 프로그램 뱅크 0x7C": {
    "sectors": 4,
-   "bytes": 7943
+   "bytes": 8091
   },
   "본 프로그램 뱅크 0x7D": {
    "sectors": 4,
-   "bytes": 7700
+   "bytes": 7802
   },
   "본 프로그램 뱅크 0x7F": {
    "sectors": 1,
@@ -102,7 +102,7 @@
   },
   "씬 컨테이너 rel 1268": {
    "sectors": 15,
-   "bytes": 34130
+   "bytes": 34119
   },
   "씬 컨테이너 rel 1284": {
    "sectors": 16,
@@ -110,83 +110,79 @@
   },
   "씬 컨테이너 rel 1316": {
    "sectors": 9,
-   "bytes": 20153
+   "bytes": 20254
   },
   "씬 컨테이너 rel 1332": {
    "sectors": 16,
-   "bytes": 35303
+   "bytes": 35284
   },
   "씬 컨테이너 rel 1348": {
    "sectors": 16,
-   "bytes": 36362
+   "bytes": 36367
   },
   "씬 컨테이너 rel 1364": {
    "sectors": 15,
-   "bytes": 33824
+   "bytes": 33807
   },
   "씬 컨테이너 rel 1380": {
    "sectors": 10,
-   "bytes": 22863
+   "bytes": 22866
   },
   "씬 컨테이너 rel 1396": {
    "sectors": 16,
-   "bytes": 36534
+   "bytes": 36554
   },
   "씬 컨테이너 rel 1412": {
    "sectors": 16,
-   "bytes": 35864
-  },
-  "씬 컨테이너 rel 1428": {
-   "sectors": 9,
-   "bytes": 20395
+   "bytes": 35963
   },
   "씬 컨테이너 rel 1444": {
    "sectors": 12,
-   "bytes": 27554
+   "bytes": 27561
   },
   "씬 컨테이너 rel 1460": {
    "sectors": 13,
-   "bytes": 29478
+   "bytes": 29584
   },
   "씬 컨테이너 rel 1476": {
    "sectors": 12,
-   "bytes": 27667
+   "bytes": 27649
   },
   "씬 컨테이너 rel 1492": {
    "sectors": 13,
-   "bytes": 28001
+   "bytes": 27990
   },
   "씬 컨테이너 rel 1508": {
    "sectors": 10,
-   "bytes": 21762
+   "bytes": 21735
   },
   "씬 컨테이너 rel 1524": {
    "sectors": 15,
-   "bytes": 34387
+   "bytes": 34379
   },
   "씬 컨테이너 rel 1540": {
    "sectors": 13,
-   "bytes": 28728
+   "bytes": 28730
   },
   "씬 컨테이너 rel 1556": {
    "sectors": 11,
-   "bytes": 24575
+   "bytes": 24679
   },
   "씬 컨테이너 rel 1572": {
    "sectors": 15,
-   "bytes": 33534
+   "bytes": 33512
   },
   "씬 컨테이너 rel 1588": {
    "sectors": 10,
-   "bytes": 22458
+   "bytes": 22455
   },
   "씬 컨테이너 rel 1620": {
    "sectors": 10,
-   "bytes": 22695
+   "bytes": 22702
   },
   "씬 컨테이너(이사) rel 9780": {
    "sectors": 9,
-   "bytes": 18507
+   "bytes": 18492
   },
   "씬 컨테이너(이사) rel 9796": {
    "sectors": 13,
@@ -194,27 +190,27 @@
   },
   "씬 컨테이너(이사) rel 9812": {
    "sectors": 14,
-   "bytes": 29280
+   "bytes": 29279
   },
   "씬 컨테이너(이사) rel 9828": {
    "sectors": 16,
-   "bytes": 32371
+   "bytes": 32381
   },
   "씬 컨테이너(이사) rel 9844": {
    "sectors": 14,
-   "bytes": 30999
+   "bytes": 31005
   },
   "씬 컨테이너(이사) rel 9860": {
    "sectors": 14,
-   "bytes": 27898
+   "bytes": 27893
   },
   "씬 컨테이너(이사) rel 9876": {
    "sectors": 11,
-   "bytes": 21200
+   "bytes": 21206
   },
   "씬 컨테이너(이사) rel 9892": {
    "sectors": 16,
-   "bytes": 34296
+   "bytes": 34301
   },
   "씬 컨테이너(이사) rel 9908": {
    "sectors": 14,
@@ -222,23 +218,23 @@
   },
   "씬 컨테이너(이사) rel 9924": {
    "sectors": 15,
-   "bytes": 31205
+   "bytes": 31215
   },
   "씬 컨테이너(이사) rel 9940": {
    "sectors": 16,
-   "bytes": 35015
+   "bytes": 34292
   },
   "씬 컨테이너(이사) rel 9956": {
    "sectors": 15,
-   "bytes": 30506
+   "bytes": 29831
   },
   "씬 컨테이너(이사) rel 9972": {
    "sectors": 15,
-   "bytes": 29525
+   "bytes": 31185
   },
   "씬 컨테이너(이사) rel 9988": {
    "sectors": 16,
-   "bytes": 34172
+   "bytes": 33248
   }
  }
 }
