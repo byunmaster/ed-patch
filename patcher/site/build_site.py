@@ -4,7 +4,9 @@
     python3 patcher/site/build_site.py --out <디렉터리>
     python3 patcher/site/build_site.py --out <디렉터리> --fragment   # 인덱스를 머리 없는 조각으로(미리보기용)
 
-산출물은 외부 요청이 없는 정적 파일이다(GitHub Pages 에 그대로 올린다):
+산출물은 정적 파일이다(GitHub Pages 에 그대로 올린다). 패치 자체(원본·결과 파일)는 외부로 아무것도
+보내지 않는다 — 예외는 사용자 통계 하나(`site.json` 의 `analytics.goatcounter` 가 있을 때만 `stats.js` 를 넣는다 ·
+페이지뷰 + 다운로드·웹패치·제보 클릭 이벤트, 마스터 12-03 「외부요청 0 규칙은 한글패치작업에 한해서야」):
 
     index.html          게임 카드 — 진행 칸은 열 때마다 site.json 을 읽는다(못 읽으면 구울 때 박은 사본)
     site.json           진행 상황 정본의 사본 — 이것만 바꿔 올려도 카드가 바뀐다
@@ -202,6 +204,14 @@ def main():
             g["shots"] = [f"covers/{os.path.basename(x)}" for x in shots]
             src_of.update({f"covers/{os.path.basename(x)}": x for x in shots})
     css, bps, slider, theme = read("site.css"), read("bps.js"), read("slider.js"), read("theme.js")
+    # 사용자 통계 — 계정 주소가 있을 때만 넣는다(없으면 외부 요청 0 그대로, stats.js 머리말)
+    gc = (site.get("analytics") or {}).get("goatcounter", "").strip()
+    if gc:
+        if not re.fullmatch(r"https://[a-z0-9-]+\.goatcounter\.com/count", gc):
+            sys.exit(
+                f"analytics.goatcounter 꼴이 아니다(https://<코드>.goatcounter.com/count): {gc}"
+            )
+        theme += "\n" + read("stats.js").replace("@GOATCOUNTER@", gc)
     index_t, game_t, fix_t = read("index.frag.html"), read("game.frag.html"), read("fix.frag.html")
     data = json.dumps(site, ensure_ascii=False).replace("</", "<\\/")
 

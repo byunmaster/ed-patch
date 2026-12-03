@@ -200,6 +200,7 @@ async function run(root) {
     } catch (e) { log("err", `  ✗ ${j.t.rel}: ${e.message}`); }
   }
   if (done) log("", `  ✓ ${done}개 파일 패치 완료 — 원본은 .BAK 으로 남겼습니다.`);
+  if (done && window.edStat) edStat(`fixpatch/${GAME}`); // 사용자 통계(stats.js — 계정 없으면 없음)
 }
 
 const supported = !!window.showDirectoryPicker;
