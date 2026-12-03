@@ -29,7 +29,7 @@ ROWS = [
     ),  # 원판 사쿠사쿠 1·2 — 얻는 경험치·골드 2배 + 레벨업 성장 값 2배
     # 켜고 끄는 줄을 위에 모으고 실행형 줄은 그 아래(마스터 11-27 가이드)
     ("<1f>경험치 ＵＰ", "<1f>경험치 ＵＰ", "act", "exp"),
-    ("<1f>소지금 1만 UP", "<1f>소지금 1만 UP", "act", "money"),
+    ("<1f>소지금 증가", "<1f>소지금 증가", "act", "money"),  # 마스터 11-30 「SFC I 처럼 소지금 증가」(앞서 UP 전각 판정을 대체). 1만 원 단위는 그대로
     ("<1f>워프 개방", "<1f>워프 개방", "act", "warp"),  # 워프 → 아이템 순서(마스터 11-28 「순서 항상 지켜줘」)
     ("<1f>아이템", "<1f>아이템", "act", "item"),
 ]
@@ -309,6 +309,14 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             a.raw(0xAA)  # tax — 방향(1=오른쪽 2=왼쪽)
             _lda_i(a, 0)
             a.raw(0x8F, LRK & 255, (LRK >> 8) & 255, LRK >> 16)
+            a.raw(0xE0, 0x03)  # cpx #3 — 위로 한 줄 스크롤(맨 위 줄에서 ↑)
+            a.br(0xD0, "nlu")
+            a.brl("ipscu")
+            a.label("nlu")
+            a.raw(0xE0, 0x04)  # cpx #4 — 아래로 한 줄 스크롤(맨 아래 줄에서 ↓)
+            a.br(0xD0, "nld")
+            a.brl("ipscd")
+            a.label("nld")
             a.raw(0x8A, 0x4A)  # txa / lsr a — 오른쪽이면 C=1
             a.br(0x90, "lrprev")
             a.brl("ipnext")
@@ -326,31 +334,54 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             a.brl("again")  # 취소 — 목록을 닫고 디버그 창으로
             a.label("isel")
             a.brl("iget")
+            # 🔴 목록은 **창 스크롤**이다(마스터 11-30 「끝까지 가면 마지막 항목이 맨 끝 줄에 · 위아래 스크롤 · 루프 없음」) — CUR2 = 맨 위 줄의 번호(0 시작), 0 ~ ipages-1(=ITEM_N−6).
+            #  ←→ 는 여섯 칸씩 끝에서 멈추고(돌지 않는다), 맨 위 줄 ↑ · 맨 아래 줄 ↓ 는 한 칸 스크롤한다. 움직였을 때만 커서 소리(SE 1, 엔진 커서 이동음)를 낸다.
             a.label("ipprev")
-            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 이전 쪽(←)
-            a.br(0xD0, "ip_dec")
-            _lda_i(a, ipages)
-            a.label("ip_dec")
+            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 이전 쪽(←) — 여섯 칸 위, 0 에서 멈춤
+            a.br(0xD0, "ip_pv")
+            a.brl("iloop")  # 이미 맨 위
+            a.label("ip_pv")
+            a.raw(0x38, 0xE9, ITEM_PER_PAGE)  # sec / sbc #6
+            a.br(0xB0, "ip_pvok")  # bcs
+            _lda_i(a, 0)
+            a.label("ip_pvok")
+            a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
+            a.brl("ipsnd")
+            a.label("ipnext")
+            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 다음 쪽(→) — 여섯 칸 아래, 맨 끝에서 멈춤
+            a.raw(0xC9, ipages - 1)
+            a.br(0x90, "ip_nx")  # bcc
+            a.brl("iloop")  # 이미 맨 끝
+            a.label("ip_nx")
+            a.raw(0x18, 0x69, ITEM_PER_PAGE)  # clc / adc #6
+            a.raw(0xC9, ipages - 1)
+            a.br(0x90, "ip_nxok")  # bcc
+            _lda_i(a, ipages - 1)
+            a.label("ip_nxok")
+            a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
+            a.brl("ipsnd")
+            a.label("ipscu")
+            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # ↑ 한 줄 스크롤
+            a.br(0xD0, "ip_su")
+            a.brl("iloop")
+            a.label("ip_su")
             a.raw(0x3A)  # dec a
             a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
-            _se(a, 3)
-            a.brl("ipf")
-            a.label("ipnext")
-            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 다음 쪽
+            a.brl("ipsnd")
+            a.label("ipscd")
+            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # ↓ 한 줄 스크롤
+            a.raw(0xC9, ipages - 1)
+            a.br(0x90, "ip_sd")  # bcc
+            a.brl("iloop")
+            a.label("ip_sd")
             a.raw(0x1A)  # inc a
-            a.raw(0xC9, ipages)
-            a.br(0x90, "ip_ok")  # bcc
-            _lda_i(a, 0)
-            a.label("ip_ok")
             a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
-            _se(a, 3)
+            a.label("ipsnd")
+            _lda_i(a, 1)
+            _jsl(a, 0xC007A1)  # 커서 이동음(엔진이 커서를 옮길 때 내는 SE 1)
             a.brl("ipf")
             a.label("iget")
-            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
-            a.raw(0x0A)  # 쪽×2
-            a.raw(0x8F, CUR4 & 255, (CUR4 >> 8) & 255, CUR4 >> 16)
-            a.raw(0x0A, 0x18)  # ×4
-            a.raw(0x6F, CUR4 & 255, (CUR4 >> 8) & 255, CUR4 >> 16)  # + ×2 = ×6
+            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 맨 위 줄 번호(0 시작)
             a.raw(0x18, 0x6F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)  # + 줄
             a.raw(0x1A)  # + 1 = 번호
             a.raw(0xC9, ITEM_N + 1)
@@ -459,17 +490,18 @@ def build(rom, src, writes, far, enc):
         while e < 16 and r[e] not in (0x06, 0x00):
             e += 1
         names.append(r[k:e])
-    pages = -(-ITEM_N // ITEM_PER_PAGE)
+    pages = ITEM_N - ITEM_PER_PAGE + 1  # 맨 위 줄 번호 0 ~ ITEM_N−6 — 창마다 블록 하나(마지막 창은 마지막 항목이 맨 끝 줄)
     names = [enc("<1f>") + n for n in names]  # 줄 머리 `<1f>` — 다른 줄과 같이 커서 자리를 비운다(없으면 커서 깜빡임 때 첫 글자가 커서 모양으로 바뀐다, 마스터 11-29 「청동검 첫 글자」)
     istride = max(len(n) for n in names) + 1
     ipx = max(ui.px_width(n) for n in names)
     iw = -(-(ipx + 4) // 8)
     pg = bytearray()
     for p in range(pages):
-        rows_ = [names[p * ITEM_PER_PAGE + j] if p * ITEM_PER_PAGE + j < ITEM_N else b"\x20" for j in range(ITEM_PER_PAGE)]
+        rows_ = [names[p + j] for j in range(ITEM_PER_PAGE)]
         pg += bytes([WX, WY, iw, len(rows_), istride]) + b"".join(r + b"\x20" * (istride - 1 - len(r)) + b"\x00" for r in rows_)
     isize = 5 + ITEM_PER_PAGE * istride
     ibase = far.put(bytes(pg))
+    assert (ibase & 0xFFFF) + len(pg) <= 0x10000, "아이템 창 블록이 뱅크 경계를 넘는다 — 포인터 계산은 한 뱅크 안이어야 한다"
     c = far.put(code(a_off, a_on, stride, (ibase, isize, pages)))
     old = bytes(src[off(TABLE_OLD) : off(TABLE_OLD) + 10])
     tab = old + ((TRAMP - 1) & 0xFFFF).to_bytes(2, "little")
@@ -515,7 +547,17 @@ def build(rom, src, writes, far, enc):
         poke(dq.ENC2_HOOK, dq.ENC2_HOOK_OLD, bytes([0x5C, z2 & 255, (z2 >> 8) & 255, z2 >> 16]) + b"\xea\xea\xea")
     if "wall" not in _off:
         poke(dq.WALL_HOOK, dq.WALL_HOOK_OLD, dp.jsl(wl) + b"\xea\xea")
-    lr = bytes.fromhex("AD071B 890C F004 5C69E3C1 AF17F87F C95A D017 AF19F87F C9A5 D00F AD071B 2903 F008 8F18F87F 5CBDE3C1 5CCFE2C1")
+    # 입력 루프(`$C1:E35F`)의 방향키 처리 앞 — 아이템 목록이 열려 있으면(IFL=5A · IFL2=A5) ←→ 는 LRK=1·2, **맨 위 줄에서 ↑ 는 3 · 맨 아래 줄(줄 5)에서 ↓ 는 4** 로 돌려 목록이 한 칸 스크롤하게 한다
+    # (엔진은 끝에서 커서만 멈춘다). `$1321` = 지금 커서 줄. 그 밖엔 원문 그대로.
+    lr = bytes.fromhex(
+        "AD071B 890C F03E"  # lda $1B07 / bit #$0C / beq LR
+        "AF17F87F C95A D02F AF19F87F C9A5 D027"  # 목록이 안 열려 있으면 원문(normal)
+        "AD071B 8908 F00F AD2113 D01B A903 8F18F87F 5CBDE3C1"  # ↑ — 줄 0 이면 LRK=3
+        "AD2113 C905 D00A A904 8F18F87F 5CBDE3C1"  # ↓ — 줄 5 이면 LRK=4
+        "AD071B 5C69E3C1"  # normal: 원문 방향키 처리 — 🔴 **A 를 `$1B07` 로 되돌리고** 간다(위 비교가 A 에 `$7F:F817` 을 넣어 둔다 — 원문 E369 는 `pha` 로 A 를 쓰므로 A 가 어긋나면 모든 목록 창의 ↑↓ 가 먹통이었다, 마스터 11-30 「삭제 목록 커서 안 됨」)
+        "AF17F87F C95A D017 AF19F87F C9A5 D00F AD071B 2903 F008 8F18F87F 5CBDE3C1 5CCFE2C1"  # LR: ←→ (원래 스텁)
+    )
+    assert len(lr) == 104, len(lr)
     ls = far.put(lr)
     poke(0xC1E364, bytes.fromhex("d0034ccfe2"), bytes([0x5C, ls & 255, (ls >> 8) & 255, ls >> 16, 0xEA]))
     return {"code": c, "off": a_off, "on": a_on, "stride": stride}

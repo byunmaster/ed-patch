@@ -296,6 +296,15 @@ def jump_leads(src: bytes, seg_map: dict, sg: dict, names: dict, e1w: dict) -> d
     return out
 
 
+def _dict_call_width(src: bytes, bank: int, lohi: int, names: dict) -> int:
+    """호출(`$10 lo hi`)의 목표가 사전 이름 토큰 하나(`E0 nn 06` — `$E0` 이름 사전, 번호 nn)이면 그 이름의 폭. 아니면 0.
+    🔴 「그 탓인지 ⟨대도 게일⟩님의 뒤는 절대 잇지…」 처럼 이름이 한 줄에 먼저 나가는데 조판기는 이 폭을 0 으로 쳐서 줄이 넘쳤고, 엔진이 낱말 사이 공백에서 끊어 **다음 줄 첫 칸이 공백**이 됐다(마스터 11-30)."""
+    o = common.snes2off((bank << 16) | lohi)
+    if o + 3 > len(src) or src[o] not in (0xE0, 0xE1) or src[o + 2] != 0x06:
+        return 0
+    return typeset.width(f"<E{src[o] & 1}:{src[o + 1]}>", names)
+
+
 def call_lead(src: bytes, a: int, seg_map: dict, names: dict, tw: dict) -> tuple[int, int] | None:
     """구간 바로 앞이 호출(`$10 lo hi`)이면 부른 조각(이름 「아트라스」·「왕자님」)이 이 줄에 먼저 나간다 — 그 폭만큼 이 구간 첫 줄이 이미 차 있다(안 세면 엔진이 낱말 가운데서 끊는다 — 마스터 10-25 「여행을」 홀로 한 줄)."""
     if a < 3 or src[a - 3] != 0x10:
@@ -304,7 +313,8 @@ def call_lead(src: bytes, a: int, seg_map: dict, names: dict, tw: dict) -> tuple
     tgt = segs.seg_id(common.snes2off((bank << 16) | src[a - 2] | src[a - 1] << 8))
     v = seg_map.get(tgt)
     if not v:
-        return None
+        w = _dict_call_width(src, bank, src[a - 2] | src[a - 1] << 8, names)  # 부른 조각이 대사 구간이 아니라 사전 이름 토큰(`E0 nn 06`)이면 그 이름 폭
+        return (w, 0) if w else None
     st = typeset.end_state(resolve_josa(v["kr"], names), tw)
     return st if st != (0, 0) else None
 

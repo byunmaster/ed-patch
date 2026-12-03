@@ -162,7 +162,16 @@ def enc_stub() -> bytes:
     lda_l(a, ENC)
     a.raw(dp.CMP, MAGIC)
     a.br(dp.BNE, "norm")
+    lda(a, 0x11BF)  # 접촉 비트가 없으면 아무것도 건드리지 않는다(원문과 같다)
+    a.raw(dp.AND, 0x03)
+    a.br(dp.BEQ, "none")
     a.raw(dp.STZ, 0xBF, 0x11)  # stz $11BF
+    # 🔴 접촉 코드(`$C0:45B8`·`45D9`·`460C`·`7A65`·`7AA7`)는 `$11BF` 와 함께 `$0132` 비트1·2 도 세운다 — 원문은 전투 쪽(`$C1:2FF7 stz $0132`)이 지운다.
+    #    전투를 건너뛰면 이 표지가 영원히 남아 필드 스크롤·타일 스트리밍이 어긋났다(마스터 11-30 「전투없음 켜고 몬스터 접촉하면 맵이 깨진다」 — 접촉 뒤 `$0132`=02 가 그대로 남고 타일맵 이음새·제목 HUD 가 섞였다).
+    lda(a, 0x0132)
+    a.raw(dp.AND, 0xF9)
+    sta(a, 0x0132)
+    a.label("none")
     lda_i(a, 0)
     a.raw(0x28, 0x6B)  # plp / rtl
     a.label("norm")
@@ -204,8 +213,14 @@ def enc2_stub() -> bytes:
     a.raw(dp.CMP, MAGIC)
     a.br(dp.BNE, "norm")
     lda(a, 0x11BF)
+    a.raw(dp.AND, 0x03)
+    a.br(dp.BEQ, "norm")  # 접촉이 없으면 건드리지 않는다
+    lda(a, 0x11BF)
     a.raw(dp.AND, 0xFC)
     sta(a, 0x11BF)
+    lda(a, 0x0132)  # 접촉 코드가 함께 세운 `$0132` 비트1·2 — 전투를 건너뛰니 우리가 지운다(위 enc_stub 주석)
+    a.raw(dp.AND, 0xF9)
+    sta(a, 0x0132)
     a.label("norm")
     lda(a, 0x11BF)
     a.raw(dp.AND, 0x03)

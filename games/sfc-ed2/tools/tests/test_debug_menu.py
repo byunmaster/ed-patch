@@ -11,9 +11,10 @@ import debug_patch
 
 class DebugMenu(unittest.TestCase):
     def test_code_assembles_and_is_stable(self):
-        a = debug_menu.code(0xD90000, 0xD90100, 24)
-        self.assertEqual(a, debug_menu.code(0xD90000, 0xD90100, 24))
-        self.assertTrue(100 < len(a) < 1200)
+        ip = (0xD91000, 5 + debug_menu.ITEM_PER_PAGE * 12, debug_menu.ITEM_N - debug_menu.ITEM_PER_PAGE + 1)  # 아이템 창 스크롤: 창 수 = ITEM_N−6+1
+        a = debug_menu.code(0xD90000, 0xD90100, 24, ip)
+        self.assertEqual(a, debug_menu.code(0xD90000, 0xD90100, 24, ip))
+        self.assertTrue(100 < len(a) < 1800)
 
     def test_rows(self):
         self.assertEqual({r[2] for r in debug_menu.ROWS}, {"wr", "flag", "act"})
