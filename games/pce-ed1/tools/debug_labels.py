@@ -18,7 +18,9 @@ LABEL_BANK = 0x6D
 LABEL_OFF = 0x1F20 + hud_half.CODE_LEN + list_strip.CODE_LEN  # 뱅크 0x6D 끝 FF 구역에서 `hud_half`·`list_strip` 바로 뒤 — `freespace.BANK6D_TAIL` 이 이 길이만큼 비켜 준다
 ROWS_LEN = sum(len("".join(chr(ord(c) + 0xFEE0) for c in t).encode("shift_jis")) for t in ROWS) + len(ROWS)  # 전각 SJIS + 00
 ROW_NAMES = False  # 마스터 11-25 「디버그 라벨은 원래대로」(이름 라벨은 OFF 때 창 끝이 깨진다) — 설계만 남김
-CODE_LEN = ROWS_LEN if ROW_NAMES else 0  # freespace 가 비켜 줄 길이
+import debug_speed
+
+CODE_LEN = (ROWS_LEN if ROW_NAMES else 0) + debug_speed.TAIL_LEN  # freespace 가 비켜 줄 길이(이동 속도 줄 표 포함 — 꺼져 있으면 0)
 # [ON, OFF] 쌍은 새로 안 쓴다 — 라벨 구역에 이미 `ＯＮ`($96BD) 바로 뒤 7B 에 `ＯＦＦ`($96C4)가 있다(다른 설정 화면의 둘째 OFF). 기준 $96BD + 7·값 = [ON, OFF]
 LABEL_ADDR = 0x8000 + LABEL_OFF
 PAIR_ADDR = 0x96BD
@@ -82,7 +84,8 @@ def patches(table):
         put("debug label start col", 0x6E, PTR_BAT_LO, bytes([0x88]), bytes([0x87]))
     for nm, off in (("P", PTR_P), ("M", PTR_M)) if FLIP_ONOFF else ():
         put(f"debug {nm} value ptr", 0x6E, off, bytes([0xA9, 0xB6, 0x85, 0xFE, 0xA9, 0x96]), bytes([0xA9, PAIR_ADDR & 0xFF, 0x85, 0xFE, 0xA9, PAIR_ADDR >> 8]))
-    put("debug gold add", GOLD_BANK, GOLD_OFF, GOLD_OLD, GOLD_ADD.to_bytes(4, "little"))
+    if not debug_speed.ENABLED:  # 이동 속도 시험 빌드는 라벨 줄과 함께 이 칸을 다시 배치한다(`debug_speed.patches`)
+        put("debug gold add", GOLD_BANK, GOLD_OFF, GOLD_OLD, GOLD_ADD.to_bytes(4, "little"))
     if VALUE_GAP != VALUE_GAP_OLD:
         # 🔴 값 칸 간격(`ADC #$05`)만 늘리면 행마다 BAT 가 그만큼 더 내려가 줄이 계단이 된다(11-25 실측) — 같은 함수 끝의 `ADC #$7B` 로 합계(0x80)를 지킨다
         put("debug value gap", 0x6E, VALUE_GAP_OFF, bytes([VALUE_GAP_OLD]), bytes([VALUE_GAP]))

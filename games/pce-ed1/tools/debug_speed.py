@@ -21,6 +21,7 @@ ENABLED = (
 )  # 제품 기본 켬(마스터 11-27 「제품판으로 디버그」). 끄려면 ED_DEBUG_SPEED=0
 SPEED = 0x3EA0
 KEY = 0x5A
+FAST_PLAYER_HI = 0x04
 FAST_HI = 0x04  # 0400 = 4px/틱 → 2틱/칸(기본 01AB 은 5틱/칸 — 약 2.5배)
 
 SITE_BANK, SITE_OFF = 0x6B, 0x02EA
@@ -87,6 +88,9 @@ def stub() -> bytes:
     op = a.op
     op("LDA", "abs", 0xCF39)  # 스크립트 걷기면 원판 그대로(색인 1)
     op("BNE", "rel", "scr")
+    op("LDA", "abs", SPEED)
+    op("CMP", "imm", KEY)
+    op("BEQ", "rel", "fast")
     op("LDA", "abs", 0xC050)
     op("ASL")
     op("TAY")
@@ -96,18 +100,13 @@ def stub() -> bytes:
     op("LDA", "absy", "tbl1")
     op("STA", "zp", 0x7D)
     op("STA", "zp", PLAYER_HI)
-    op("LDA", "abs", 0xCF39)
-    op("BNE", "rel", "done")
-    op("LDA", "abs", SPEED)
-    op("CMP", "imm", KEY)
-    op("BNE", "rel", "done")
-    op("LDA", "zp", 0x7D)
-    op("ASL")
+    op("RTS")
+    a.label("fast")  # S 켬 — 표 색인 0(0200)으로 고정 + 주인공 상위 4(0400): 새 게임 직후 색인 1(01AB)이면 하위 AB 때문에 주인공이 4.67px/틱으로 가서 배경 스크롤(4)과 0.67px/틱씩 어긋나 좌우로 흔들렸다(마스터 12-03). 로드 세이브는 원래 색인 0
+    op("STZ", "zp", 0x7C)
+    op("LDA", "imm", 2)
+    op("STA", "zp", 0x7D)
+    op("LDA", "imm", FAST_PLAYER_HI)
     op("STA", "zp", PLAYER_HI)
-    op("LDA", "zp", 0x7C)
-    op("BEQ", "rel", "done")
-    op("INC", "zp", PLAYER_HI)
-    a.label("done")
     op("RTS")
     a.label("scr")
     op("LDY", "imm", 2)
@@ -115,9 +114,7 @@ def stub() -> bytes:
     a.label("tbl")
     a.data(bytes.fromhex("00"))
     a.label("tbl1")
-    a.data(
-        bytes.fromhex("02ab010001")
-    )  # 표 [0200, 01AB, 0100] — `tbl`·`tbl1` 은 같은 표의 하위·상위 바이트 자리(`tbl,Y` · `tbl+1,Y`)
+    a.data(bytes.fromhex("02ab010001"))  # 표 [0200, 01AB, 0100] — `tbl`·`tbl1` 은 같은 표의 하위·상위 바이트 자리(`tbl,Y` · `tbl+1,Y`)
     return a.bytes()
 
 

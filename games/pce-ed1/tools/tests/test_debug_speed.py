@@ -20,11 +20,12 @@ class DebugSpeed(unittest.TestCase):
         self.assertEqual(s[:3], bytes([0xAD, 0x39, 0xCF]))  # LDA $CF39
         tgt = 5 + s[4]  # BNE scr → `LDY #2`(A0 02)
         self.assertEqual(s[tgt : tgt + 2], bytes([0xA0, 0x02]))
-        # `$7C/$7D` 는 늘 표 값(STA $7C · STA $7D · STA $D5), S 켬일 때만 `$D5` 를 두 배(ASL · STA $D5)
+        # `$7C/$7D` 는 늘 표 값(STA $7C · STA $7D · STA $D5), S 켬일 때만 `$D5` 를 고정 4(LDA #4 · STA $D5 — 색인과 무관해 매 틱 정수 4px)
         self.assertIn(bytes([0x85, 0x7C]), s)
         self.assertIn(bytes([0x85, 0x7D, 0x85, d.PLAYER_HI]), s)
-        self.assertIn(bytes([0x0A, 0x85, d.PLAYER_HI]), s)
-        self.assertNotIn(bytes([0x64, 0x7C]), s)  # 옛 STZ $7C(전역 0400) 없음
+        self.assertIn(bytes([0xA9, d.FAST_PLAYER_HI, 0x85, d.PLAYER_HI]), s)
+        # S 켬 갈래: 표 색인 0(0200)으로 `$7C=0 · $7D=2` + `$D5`=4 — 하위가 0 이라 주인공이 정확히 4px/틱(새 게임 직후 색인 1 의 하위 AB 가 만드는 4.67px/틱 어긋남 제거)
+        self.assertIn(bytes([0x64, 0x7C, 0xA9, 0x02, 0x85, 0x7D, 0xA9, d.FAST_PLAYER_HI, 0x85, d.PLAYER_HI]), s)
         # 표는 원판 `[0200, 01AB, 0100]`
         self.assertEqual(s[-6:], bytes.fromhex("0002ab010001"))
 
