@@ -95,13 +95,33 @@ def assign(free=None):
     return dict(zip(syl, free[: len(syl)], strict=True))
 
 
-def load():
-    """정본 배정을 읽는다. 없으면 무엇을 해야 하는지 알려 준다."""
+def load_raw():
+    """정본 배정 전체(2,350자) — **책 칸이 가린 음절 포함.** 세이브 호환 검사·정본 갱신용. 문안 인코딩엔 `load()`."""
     if not os.path.exists(MAP_PATH):
         raise SystemExit(f"배정 정본이 없다: {MAP_PATH}\n  먼저: hangul_map.py --freeze")
     with open(MAP_PATH, encoding="utf-8") as f:
         doc = json.load(f)
     return {ch: i for ch, i in zip(doc["syllables"], doc["slots"], strict=True)}
+
+
+def book_slots():
+    """책 전용 글리프가 앉은 칸 집합(`book_map.json`). 파일이 없으면 빈 집합."""
+    if not os.path.exists(BOOK_PATH):
+        return set()
+    with open(BOOK_PATH, encoding="utf-8") as f:
+        return set(json.load(f)["slots"])
+
+
+def load():
+    """문안 인코딩용 본 배정 — **책 전용 글리프가 앉은 칸의 음절은 뺀다.**
+
+    🔴 12-03(마스터 「책 슬롯은 본 배정 미사용 칸에서」): 책 글리프 692 칸은 본 배정(2,350) 중 **어떤 문안에도 안 나오는 음절의 칸**을 제자리에서 쓴다.
+    그 음절이 나중에 문안에 나오면 칸이 책 글리프로 덮여 **조용히 딴 글자**가 된다 — 그래서 여기서 빼서 **「배정에 없는 음절」로 빌드가 멈추게** 한다
+    (`encode_kr`). 쓰는 음절의 칸 번호는 그대로라 세이브 호환은 그대로다(`load_raw`).
+    """
+    table = load_raw()
+    shadow = book_slots()
+    return {ch: i for ch, i in table.items() if i not in shadow} if shadow else table
 
 
 def lowered_chars():
@@ -138,6 +158,16 @@ def lowered_chars():
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
         out.update(banner.chars(v for v in doc.values() if isinstance(v, str)))
+    #   🔴 디버그 메뉴 라벨(`patch_debug_menu` — 켜고 끄는 줄 · 실행 줄 · 워프 지명)도 내린 판으로 나간다 — **빠지면 그 글자만 본 글리프(1px 높음)**: 「벽통과」의 「벽」(마스터 12-02).
+    import patch_debug_menu as PDM
+
+    for off, on in PDM.LABELS:
+        take(off)
+        take(on)
+    for t in PDM.EXEC_LABELS:
+        take(t)
+    for t in PDM._place_names():
+        take(t)
     return sorted(out)
 
 
@@ -175,29 +205,65 @@ def load_book():
     return table
 
 
-def freeze_book(free):
-    """책 전용 배정을 박는다 — 본 배정·내려앉은 배정이 쓰고 **남은** 빈 슬롯에서."""
+def source_syllables():
+    """한글판 소스 어디에든 나오는 한글 음절 — 대본(`script/**`) · 도구(`tools/*.py` — 훅·디버그 라벨·표) · 디스크 문안 표.
+
+    ⚠ **넓게 잡는다**(주석에 든 글자도 센다) — 「안 쓰는 칸」 판정이 틀리면 칸이 덮여 글자가 조용히 바뀐다. 안 쓰는 쪽은 넉넉해서 넓게 잡아도 책 칸(692)은 남는다.
+    """
+    import glob
+    import re
+
+    pat = re.compile("[가-힣]")
+    out = set()
+    for g in ("script/**/*", "tools/*.py", "*.json"):
+        for p in glob.glob(os.path.join(C.GAME_DIR, g), recursive=True):
+            if os.path.basename(p).endswith("_map.json"):
+                continue  # 배정 정본 자신(전 음절이 든다)
+            if os.path.isfile(p) and p.endswith((".json", ".py", ".txt", ".tsv")):
+                with open(p, encoding="utf-8", errors="ignore") as f:
+                    out |= set(pat.findall(f.read()))
+    return out
+
+
+def unused_main_slots():
+    """본 배정(2,350) 중 **한글판 어디에도 안 나오는 음절의 칸** — 작은 칸 번호 순. 책 전용 글리프 자리(12-03 마스터 판정)."""
+    raw = load_raw()
+    used = source_syllables()
+    return sorted(i for ch, i in raw.items() if ch not in used)
+
+
+def freeze_book(free=None):
+    """책 전용 배정을 박는다 — 본 배정 중 **안 나오는 음절의 칸**에서 책 음절 전부를 가나다순으로.
+
+    🔴 새 칸을 넓히지 않는다 — 제자리 재사용이다(`load` 가 가린 음절은 문안에 나오면 빌드가 멈춘다). 이미 박혀 있으면 **그대로 둔다**(append-only: 같은 음절은 같은 칸).
+    """
     chars = book_chars()
-    taken = set(load().values()) | set(load_low().values())
-    taken |= set(load_liga().values())
-    rest = [i for i in sorted(free) if i not in taken]
-    if len(rest) < len(chars):
-        raise SystemExit(f"빈 슬롯이 모자란다: {len(rest)} < {len(chars)}")
-    table = dict(zip(chars, rest[: len(chars)], strict=True))
+    have = {}
+    if os.path.exists(BOOK_PATH):
+        with open(BOOK_PATH, encoding="utf-8") as f:
+            doc = json.load(f)
+        have = dict(zip(doc["chars"], doc["slots"], strict=True))
+    others = set(load_low().values()) | set(load_liga().values()) | set(load_cred().values())
+    pool = [i for i in unused_main_slots() if i not in others and i not in set(have.values())]
+    need = [c for c in chars if c not in have]
+    if len(pool) < len(need):
+        raise SystemExit(f"책 칸이 모자란다: 안 쓰는 본 칸 {len(pool)} < 새 음절 {len(need)}")
+    have.update(zip(need, pool[: len(need)], strict=True))
+    keys = sorted(have)
     with open(BOOK_PATH, "w", encoding="utf-8") as f:
         json.dump(
             {
-                "_doc": "책 화면 전용 글리프 배정(작고 성근 글꼴). "
-                "🔴 파생물이 아니라 정본이다 — 자세한 건 tools/hangul_map.py 의 BOOK_PATH 주석",
-                "chars": chars,
-                "slots": [table[c] for c in chars],
+                "_doc": "책 화면 전용 글리프 배정. 🔴 파생물이 아니라 정본이다 — 칸은 본 배정(`hangul_map.json`) 중 한글판 어디에도 안 나오는 음절의 칸(제자리 재사용, 12-03). "
+                "자세한 건 tools/hangul_map.py 의 BOOK_PATH · load 주석",
+                "chars": keys,
+                "slots": [have[c] for c in keys],
             },
             f,
             ensure_ascii=False,
             indent=1,
         )
-    print(f"✅ 책 전용 배정 {len(chars)}자 → {BOOK_PATH}")
-    print(f"   남은 빈 슬롯 {len(rest) - len(chars):,}")
+    print(f"✅ 책 전용 배정 {len(keys)}자(새로 {len(need)}) → {BOOK_PATH}")
+    print(f"   안 쓰는 본 칸 남음 {len(pool) - len(need):,}")
 
 
 #   부호도 **전각 칸 글리프**로 둔다 — 엔진 반각은 전진량이 4px(글자 폭 10 의 1/4 올림 내림)인데 글리프는 6px 라
@@ -400,7 +466,7 @@ def main():
     if a.freeze_low:
         return freeze_low(free)
     if a.freeze_book:
-        return freeze_book(free)
+        return freeze_book()
     if a.freeze_cred:
         return freeze_cred(free)
     if a.freeze_liga:
@@ -416,7 +482,7 @@ def main():
         )
     if not a.freeze:
         if os.path.exists(MAP_PATH):
-            same = load() == table
+            same = load_raw() == table
             print(f"\n정본과 {'같다' if same else '❌ 다르다 — 소재가 바뀌었다'}")
         else:
             print(f"\n정본이 없다 — `--freeze` 로 박는다 ({MAP_PATH})")
@@ -424,8 +490,8 @@ def main():
     #   🔴 **세이브에 이 코드가 그대로 적힌다**(2026-09-06 실측 — 백업 RAM 에서 파티 이름과
     #     지명이 우리 배정으로 디코드됐다). 자리가 밀리면 **옛 세이브의 이름이 깨지고 옛
     #     빌드의 문안이 전부 딴 글자**가 된다. 그래서 이미 있는 정본을 바꾸려면 명시해야 한다.
-    if os.path.exists(MAP_PATH) and load() != table and not a.force:
-        moved = sum(1 for ch, i in load().items() if table.get(ch) != i)
+    if os.path.exists(MAP_PATH) and load_raw() != table and not a.force:
+        moved = sum(1 for ch, i in load_raw().items() if table.get(ch) != i)
         raise SystemExit(
             f"❌ 정본을 바꾸려 한다 — {moved:,}자가 딴 칸으로 간다.\n"
             "   세이브에 이 코드가 적히므로 **옛 세이브의 이름이 깨지고 옛 빌드의 문안이**\n"

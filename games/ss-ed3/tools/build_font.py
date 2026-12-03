@@ -96,7 +96,7 @@ def pad_ascii(asc, pad=None):
 #     통째로 날아간다(2026-08-27 에 그래서 내려 앉힌 것이다).
 #   ⚠ **ASCII 는 원판 크기·자리 그대로다**(마스터 10-06). 숫자 도안으로 키우고 `ASCII_DY` 를 2 로 내려 봤더니 스탯 창은 맞았지만 장비·저장 목록·상점
 #     (소지금·PRICE)이 다 어긋나 **되돌렸다**(`20f40247` 에 시험본이 남아 있다). 알파벳(`Pia`·`Goa`)이 원본 크기라 숫자만 키우면 창마다 기준선이 갈린다.
-ASCII_DY = 1
+ASCII_DY = 0  # 12-03 마스터 「영문·숫자 가운데 정렬 되돌려보자」(시안2): 반각 영문·숫자를 원판 자리(행 1~9 = 한글 1~11행의 한가운데)에 둔다 — HUD·스탯·목록이 원판 +0
 
 #   🔴 **숫자는 반각으로 써도 전각 글리프로 그려진다**(실측 2026-09-01). 대사창에 반각
 #     `1`(0x31)을 넣었는데 화면엔 `KANJI12` 의 전각 `１`(SJIS 0x8250)이 12px 칸을 먹고 나왔다
@@ -239,28 +239,108 @@ def bake_low(out):
     return n
 
 
-#   🔴 **책 화면 전용 한 벌** — 읽을거리는 12 열을 8 열로 **더해서** 그린다. 칸을 꽉 채우는
-#     글꼴은 획 사이 틈이 먼저 사라져 뭉갠다(실측: 원판 가나 잉크 폭 9 는 살고 한자 11 은
-#     원문에서도 뭉갠다. 우리 Galmuri11 은 10 이라 한자 쪽이다).
-#     ⇒ 같은 몸집의 **Galmuri9**(폭 9)를 책 문안에만 쓴다. 배정이 없으면 아무것도 안 한다.
+#   🔴 **책 화면 전용 한 벌** — 읽을거리는 12 열을 8 열로 **더해서** 그린다(`/BOOKPRG.BIN` 0x060E30E8: 입력 3열 묶음 (c0,c1,c2) → 출력 두 화소 (2·c0+c1, c1+2·c2),
+#     0=종이 1=787058 2=504830 3=000000). 그래서 **세로획이 묶음 가운데 열(c1)에 앉으면 두 화소로 번져 뭉개고**, 묶음 가장자리(c0·c2)에 앉으면 진한 회색 한 화소로 또렷하다
+#     (원판 가나의 가장 흔한 화소쌍이 (0,2)·(2,0) 인 까닭). 가로로 이어진 두 화소(c0c1 또는 c1c2 둘 다)만 검정(3)이 된다.
+#     ⇒ Galmuri9 글리프를 ① 가로로 −1~+2px 밀어 **가운데 열 잉크가 가장 적은 자리**를 고르고(잘리면 그 자리는 제외)
+#       ② 가운데 열의 **가로로 혼자인 화소**(세로획 조각)를 옆 열로 옮긴다 — 옮길 곳과 그 바깥 이웃이 비어 있을 때만(이미 있는 획을 덮지 않는다, 받침 겹침 우선순위),
+#       가로 이웃이 있는 화소(가로획 안)·획 끝 점은 그대로 둔다(검정 가로획 유지).
+#     마스터 12-03 「북6이 더 깔끔하네」 로 확정(시험 `test-book6`, 원판 가나 먹 분포에 가장 가까움). 배정이 없으면 아무것도 안 한다.
 BOOK_FONT, BOOK_DY, BOOK_DX = "Galmuri9", DY + 1, DX + 1
+BALANCE = 3  # 좌우 여백 차 1열당 벌점(가운데 열 잉크 1px = 1)
+
+
+TUNE_PATH = os.path.join(C.GAME_DIR, "book_glyph_tune.json")
+#   한 묶음 두 화소 (a, b) → 입력 3열 (c0 c1 c2) — 책 엔진 더하기 규칙(2·c0+c1, c1+2·c2)의 역. 이 여덟 쌍만 그릴 수 있다.
+_PAIR_TO_CELL = {(0, 0): (0, 0, 0), (2, 0): (1, 0, 0), (0, 2): (0, 0, 1), (1, 1): (0, 1, 0), (3, 1): (1, 1, 0), (1, 3): (0, 1, 1), (2, 2): (1, 0, 1), (3, 3): (1, 1, 1)}
+
+
+def tuned_cells():
+    """`book_glyph_tune.json`(손질본 정본) → `{글자: (12, 12) 0/1 격자}`. 없으면 빈 표. 그릴 수 없는 쌍이 있으면 멈춘다."""
+    import numpy as np
+
+    if not os.path.exists(TUNE_PATH):
+        return {}
+    with open(TUNE_PATH, encoding="utf-8") as f:
+        doc = json.load(f)
+    out = {}
+    for ch, rows in doc["glyphs"].items():
+        assert len(rows) == F.ROWS and all(len(r) == 8 for r in rows), ch
+        cell = np.zeros((F.ROWS, F.CELL), np.uint8)
+        for r, row in enumerate(rows):
+            for g in range(4):
+                pair = (int(row[2 * g]), int(row[2 * g + 1]))
+                if pair not in _PAIR_TO_CELL:
+                    raise AssertionError(f"책 손질본 「{ch}」 {r}행 {g}묶음: 그릴 수 없는 화소쌍 {pair}")
+                cell[r, 3 * g : 3 * g + 3] = _PAIR_TO_CELL[pair]
+        out[ch] = cell
+    return out
+
+
+def book_cell(bdf, ch, tuned=None):
+    """책 글자 하나 → `(12, 12)` 0/1 격자 — 손질본이 있으면 그것, 없으면 자동 도안(`auto_cell`)."""
+    t = tuned_cells() if tuned is None else tuned
+    return t[ch] if ch in t else auto_cell(bdf, ch)
+
+
+def auto_cell(bdf, ch):
+    """책 글자 하나 → `(12, 12)` 0/1 격자(위 규칙, 자동)."""
+    import numpy as np
+
+    bits = bdf.bits(ch, dy=BOOK_DY, rows=F.ROWS, width=F.CELL).astype(int)
+    base = np.zeros((F.ROWS, F.CELL), int)
+    base[:, BOOK_DX:] = bits[:, : F.CELL - BOOK_DX]
+    best = None
+    for sh in (-1, 0, 1, 2):
+        if sh < 0 and base[:, :-sh].any():
+            continue
+        if sh > 0 and base[:, F.CELL - sh :].any():
+            continue
+        g = np.zeros_like(base)
+        for c in range(F.CELL):
+            if 0 <= c + sh < F.CELL:
+                g[:, c + sh] = base[:, c]
+        mid = int(sum(g[:, c].sum() for c in range(1, F.CELL, 3)))
+        #   🔴 12-03(마스터 「글자 사이 벌어짐」): 가운데 열 잉크만 보면 글리프가 칸 안에서 제각각 치우쳐(회 1/3 · 색 3/0 …) 이웃 글자 사이가 들쭉날쭉하다.
+        #   좌우 여백 차에 벌점(BALANCE)을 더해 치우침을 줄인다 — 가운데 열 잉크 1px 보다 치우침 1열이 더 비싸다.
+        cols = [i for i in range(F.CELL) if g[:, i].any()]
+        imbalance = abs(cols[0] - (F.CELL - 1 - cols[-1])) if cols else 0
+        cost = mid + BALANCE * imbalance
+        if best is None or cost < best[0] or (cost == best[0] and abs(sh) < abs(best[1])):
+            best = (cost, sh, g)
+    g = best[2]
+    for c in range(1, F.CELL, 3):
+        for r in range(F.ROWS):
+            if not g[r, c]:
+                continue
+            left = g[r, c - 1] if c - 1 >= 0 else 0
+            right = g[r, c + 1] if c + 1 < F.CELL else 0
+            if left or right:
+                continue
+            up = g[r - 1, c] if r > 0 else 0
+            dn = g[r + 1, c] if r + 1 < F.ROWS else 0
+            if not (up or dn):
+                continue  # 점(획 끝)은 그대로
+            for tt, outer in ((c - 1, c - 2), (c + 1, c + 2)):
+                o = g[r, outer] if 0 <= outer < F.CELL else 0
+                if not g[r, tt] and not o:
+                    g[r, tt] = 1
+                    g[r, c] = 0
+                    break
+    return g.astype(np.uint8)
 
 
 def bake_book(out):
     """책 화면 전용 글리프를 굽는다 — `(구운 칸 수)`."""
     if not os.path.exists(H.BOOK_PATH):
         return 0
-    import numpy as np
-
     with open(H.BOOK_PATH, encoding="utf-8") as f:
         doc = json.load(f)
     bdf = fonts.galmuri(BOOK_FONT)
+    tuned = tuned_cells()
     n = 0
     for ch, idx in zip(doc["chars"], doc["slots"], strict=True):
-        bits = bdf.bits(ch, dy=BOOK_DY, rows=F.ROWS, width=F.CELL)
-        cell = np.zeros((F.ROWS, F.CELL), np.uint8)
-        cell[:, BOOK_DX:] = bits[:, : F.CELL - BOOK_DX]
-        g = fonts.pack18(cell, rows=F.ROWS)
+        g = fonts.pack18(book_cell(bdf, ch, tuned), rows=F.ROWS)
         assert len(g) == F.STRIDE, (ch, len(g))
         out[idx * F.STRIDE : (idx + 1) * F.STRIDE] = g
         n += 1
@@ -338,6 +418,14 @@ def build(disc=1):
     bake_cred(out)
     bake_label_strips(out, base)
     bake_ellipsis(out)
+    #   🔴 전각 숫자 `０`~`９`(KANJI12 — 장 제목·서책·음성 자막)는 원판 0~9행 → **한 행 내린 1~10행**(반각 영문·숫자가 원판 자리이고 한글이 1~11행이라 한가운데). 마스터 12-03 시안2.
+    import numpy as np
+
+    for i in digit_slots():
+        g = F.unpack(bytes(out), i)
+        sh = np.zeros_like(g)
+        sh[1:] = g[:-1]
+        out[i * F.STRIDE : (i + 1) * F.STRIDE] = F.pack18(sh)
     bake_liga(out, build_ascii(disc)[0])
     assert len(out) == len(base), (len(out), len(base))
     return bytes(out), missing
@@ -395,6 +483,12 @@ def bake_punct(asc, kanji):
     for r in dot:
         g[r][2] = 1
     new["."] = g
+    #   🔴 12-03 마스터 「원판과 숫자와 마침표가 다른것 같은데」 — 세이브 목록 번호 뒤 「1.」 은 원판의 2×2 마침표(왼쪽 두 열 · 행 9~10)다. 우리 「.」 는 1×2 점이라 쉼표처럼 보였다.
+    #   ⇒ 목록 번호 줄의 점만 이 칸(0x7F — 원판에서 비어 있다)으로 바꿔 부른다(`patch_savelist`). 행은 반각 내림(+1)을 먹은 값(10~11)이라 목록 올림(−1)을 거치면 원판과 같다.
+    g = [[0] * 6 for _ in range(F.ASCII_ROWS)]
+    for r in (9, 10):  # 실측: (10, 11) 로 두면 화면에서 원판보다 1행 아래에 앉는다
+        g[r][2] = g[r][3] = 1  # 마스터 12-03 아침: 번호·점 배치는 종전(before) 그대로 두고 크기만 원판 2×2 로 — 점 왼쪽 열은 종전 1×2 점과 같다(열 2)
+    new["\x7f"] = g
     g = [[0] * 6 for _ in range(F.ASCII_ROWS)]
     for r in (dot[0] - 1, dot[0]):  # 쉼표 머리 1×2 — 꼬리를 둘 행이 칸 밑에 없어 한 행 올린다
         g[r][2] = 1

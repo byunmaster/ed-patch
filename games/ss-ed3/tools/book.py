@@ -58,7 +58,8 @@ FULLWIDTH = {
     **{chr(0x61 + i): chr(0xFF41 + i) for i in range(26)},  # ａ-ｚ
 }
 # 전각 부호 뒤(앞)의 공백은 뺀다 — 부호에 여백이 붙어 있어 한글 조판에서도 안 넣는 자리다.
-_SP_AFTER = set("．，！？』）〟”〜−…。、")
+#   🔴 12-04(qa RC ⑦): 물음표·느낌표·말줄임표 뒤 공백은 **지우지 않는다** — 「걸까?넬바에서는」「마녀인가…슬럼의」처럼 붙어 읽혔다(마침표·쉼표 뒤만 붙인다)
+_SP_AFTER = set("．，』）〟”〜−。、")
 _SP_BEFORE = set("『（“〝")
 
 
@@ -104,6 +105,14 @@ def paragraphs(lines):
     for i, s in enumerate(lines):
         t = s["text"]
         head = t.startswith((INDENT, "＜"))
+        #   🔴 12-03: **전각 공백뿐인 줄(스페이서)은 따로 문단이다** — 전각 공백으로 시작한다고 문단 머리로 보면 뒤따르는 본문(들여쓰기 없는 줄)이 그 빈 줄에 딸려
+        #     한 문단이 되고, 번역 첫 줄이 **원판이 비워 둔 칸**에 들어가 본문이 한 줄 앞당겨진다(책13: 「바다가」가 제목쪽 아래로 올라왔다 · 책27 「【ギドナ国】」 앞).
+        if t.strip(INDENT) == "":
+            if cur:
+                out.append((start, cur))
+                cur = []
+            out.append((i, [t]))
+            continue
         if head and cur:
             out.append((start, cur))
             cur, start = [], i
