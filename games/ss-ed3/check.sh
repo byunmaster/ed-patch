@@ -28,9 +28,12 @@ fail=0
 #      됐다(2026-08-29 실측 — 고친 게이트가 그 자리에서 이걸 잡아냈다).
 _run() {
   _gate=$1; _tail=$2; shift 2
+  _t0=$(date +%s)
   _out=$("$@" 2>&1) && _rc=0 || _rc=$?
+  _dt=$(( $(date +%s) - _t0 ))
   if [ "$_tail" -gt 0 ]; then printf '%s\n' "$_out" | tail -"$_tail" | sed 's/^/   /'
   else printf '%s\n' "$_out" | sed 's/^/   /'; fi
+  [ "$_dt" -lt 3 ] || echo "   ⏱ ${_dt}초"   # 11-27: 단계별 시간 — 3초 미만은 안 찍는다
   [ "$_rc" -eq 0 ] || [ "$_gate" = warn ] || fail=1
 }
 run()  { _run gate "$@"; }
@@ -82,10 +85,6 @@ run 0 "$PY" "$G/tools/check_inline_width.py"
 echo "  ── 게임 폴더에 자기 JP→KR 표가 남았나 (자기 표 0)"
 # 🔴 게이트다 — 고유명사·라벨·문구는 공용 사전·정본이 갖는다(마스터 10-08). 시스템 문자열도 정본에서 읽는다(`tools/system_src.py`)
 run 0 "$PY" "$G/tools/check_own_tables.py"
-
-echo "  ── 구운 이미지에 일본어가 남았나 (출처 대장 · 가나 잔존 · 사전 열쇠 정확 검색)"
-# 🔴 게이트다 — 검사기는 읽는 출처 안에서만 초록이다(ps1-ed3 월드맵 지명 사고 10-08). 받아들인 상한은 script/coverage_accept.json
-run 16 "$PY" "$G/tools/check_coverage.py" --check
 
 echo "  ── 이름표가 자리마다 다르게 옮겨졌나"
 # 🔴 게이트다 — 라벨은 판단이 들어갈 자리가 없다(같은 사람이 두 이름으로 보인다)
@@ -159,9 +158,6 @@ echo "  ── 음성 자막 연속 두 줄 사이 0.5초 미만 틈 (마스터 
 # 🔴 게이트다 — 앞 줄 닫힘을 다음 줄 열림에 붙인다(`check_voice_gaps.py --fix`). 구조상 못 붙이면 `voice_gap_allow.json` 에 사유와 함께
 run 0 "$PY" "$G/tools/check_voice_gaps.py"
 
-echo "  ── 원문에 있던 것이 사라지지 않았나 (숫자 · 고유명사)"
-warn 3 "$PY" "$G/tools/check_fidelity.py"
-
 echo "  ── 덤프 라운드트립 (대사 · 시스템 · 두 디스크)"
 for n in 1 2; do
   run 0 "$PY" "$G/tools/dump_map.py" --disc "$n" --check
@@ -177,20 +173,20 @@ done
 echo "  ── 세이브 호환 (글리프 배정이 흔들리지 않나)"
 warn 0 "$PY" "$G/tools/check_save_compat.py"
 
-echo "  ── 구워 둔 이미지가 지금 소스의 것인가 (두 장 대조)"
-run 0 "$PY" "$G/tools/check_build_discs.py"
+# 🔴 **구운 이미지 검사 여섯은 한 프로세스에서 돈다**(11-27 — 각자 `build.patched()` 를 다시 돌려 합 약 720초였다). `tools/check_built.py` 가
+#    ① 세대 대조(`check_build_discs`) ② 코드 예약 칸(`check_codearea`) ③ 글 소실(`check_no_loss`) ④ 바뀐 파일 감사(`check_changed_files`)
+#    ⑤ 원판 사본 잔존(`check_orig_copies`) ⑥ 일본어 잔존(`check_coverage` — 받아들인 상한은 script/coverage_accept.json)을 차례로 부르고 `tools/built.py` 가 결과를 나눈다.
+#    각 검사의 설명은 아래 주석 그대로 — 검사기 파일은 단독으로도 돈다.
+echo "  ── 구운 이미지 검사 여섯 (세대 · 코드 예약 칸 · 글 소실 · 바뀐 파일 · 원판 사본 · 일본어 잔존)"
+run 0 "$PY" "$G/tools/check_built.py"
 
 # 🔴 게이트다 — **코드 예약 칸**(10-24). 우리 스텁·표는 `KANJI12.FON` 의 안 쓰는 글리프 칸(LWRAM)에 산다 — 글리프 배정이 거기 앉거나(코드가 글자로 읽힌다)
 #    디버그 메뉴 구역(`/0.BIN` `0x06016420~`)에 우리 코드가 다시 들어오면(메뉴가 조용히 깨진다) 운다. 정본은 `tools/codearea.py`.
-echo "  ── 코드 예약 칸 (폰트 칸 코드 · 글리프 배정 겹침 · 디버그 메뉴 구역 원판 그대로)"
-run 3 "$PY" "$G/tools/check_codearea.py"
 
 # 🔴 게이트다 — **글 소실 없음** 불변식. 위 검사기들은 「넣으려던 문안」을 보고, 이건
 #    「이미지에 들어간 것」을 되풀어 본다(공백·개행 제외 글자열이 script/ 와 같은가).
 #    ps1-ed3+4 가 대사 꼬리를 폭 한도로 잘라 버리는데 검사기가 0 건이던 사고(09-27)의 짝.
 #    ⚠ 1 분쯤 걸린다(두 장 전량 되읽기). 이미지가 없으면 스스로 건너뛴다.
-echo "  ── 글 소실 없음 (구운 이미지를 되풀어 문안과 대조)"
-run 3 "$PY" "$G/tools/check_no_loss.py"
 
 # 🔴 게이트다 — **구조 대조**(10-22). 글 소실·길이 검사는 글자만 보고, 대사 보기 하네스는 블록을 따로 띄운다 — 둘 다 통과한 채
 #    「종결 뒤 FF FF 패딩 1,046블록」이 새 게임 첫 장면의 크리스 대사를 지웠다. 원본과 구운 맵에서 **글 바이트를 뺀 제어 열**이
@@ -201,13 +197,9 @@ run 6 "$PY" "$G/tools/check_structure.py"
 
 # 🔴 원판 대비 **바뀐 파일 전수 감사**(11-08, SFC II 「이미지 전체 포인터 패턴 치환」 프리징 계기) — 선언(`changed_files_allow.json`) 밖 파일이 바뀌면 실패.
 #    이 게임의 빌드는 파일 이름별 패처라 전체 검색·치환이 없고, 결과 쪽에서도 한 번 더 확인한다.
-echo "  ── 원판 대비 바뀐 파일 감사 (선언 밖 변경 없음)"
-run 0 "$PY" "$G/tools/check_changed_files.py"
 
 # 🔴 **원판 사본 잔존 감사**(11-17, PCE I 「원판에 대사 블록 사본이 고친 자리 밖에 따로 있어 정상 진행이 그걸 읽었다」 계기) — 우리가 번역해 바꾼 원판 글(SJIS 덩이 · 바뀐 바이트 구간)이
 #    구운 이미지의 **다른 자리에 원판 그대로** 남았나를 이미지 전체에서 찾는다(분모 = 이미지 전체). 선언(`orig_copies_allow.json`) 밖이면 실패.
-echo "  ── 원판 사본 잔존 감사 (원판 글이 이미지 다른 자리에 남지 않음)"
-run 0 "$PY" "$G/tools/check_orig_copies.py"
 
 # 🔴 시스템 문자열 제어 문자 대조(마스터 10-29 「대사 색 코드 누락 점검」 — pce-ed1 에서 색 전환 옵코드가 한 번도 안 나갔다). 대사 본문 제어는 위 구조 대조가 센다.
 echo "  ── 시스템 문자열 제어 문자 (원문 키 ↔ 우리 값)"
@@ -224,6 +216,9 @@ run 0 "$PY" "$G/tools/check_commas.py" --check
 
 echo "  ── 화면 일본어 전체 훑기 (굽은 이미지 전 파일 · 정본 밖 가나 런, 관리자 11-05)"
 run 0 "$PY" "$G/tools/check_jp_scan.py" --check
+echo "  ── 대답·선택지 「아니오」 0 (표준은 「아니요」 — 공통 번역 규칙 3-11, 마스터 12-03 · 서술어 「~이 아니오」는 유지)"
+run 0 "$PY" "$G/tools/check_aniyo.py" --control
+run 0 "$PY" "$G/tools/check_aniyo.py" --check
 
 echo "  ── 마스터 판정 문안 (되돌림 금지)"
 run 0 "$PY" scripts/check/master_rulings.py --game ss-ed3

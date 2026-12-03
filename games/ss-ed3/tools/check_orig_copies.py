@@ -21,8 +21,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build
+import built
 import common as C
-import relocate as RL
 
 ALLOW = os.path.join(
     C.GAME_DIR, "orig_copies_allow.json"
@@ -107,11 +107,12 @@ def audit(disc):
     img = build.out_paths(disc)[0]
     if not os.path.exists(img):
         return None
-    lay = RL.Layout(disc)
+    patched = built.patched(disc)
+    lay = built.layout(disc)
     segs = {}
     with C.open_disc(disc) as d:
         orig = {n: (lba, size) for n, lba, size in d.files()}
-        for name, _lba, _size, _old, new, _cnt in build.patched(disc, lay):
+        for name, _lba, _size, _old, new, _cnt in patched:
             if (
                 _old is None or name not in orig or name.startswith("/CPK/")
             ):  # 무비 CPK 는 영상(자막을 영상에 구운 것)이라 글 덩이가 아니다 —  # 폰트는 통째 갈이 · 옮긴 파일의 「원본」은 빈 섹터라 원판에서 직접 읽는다

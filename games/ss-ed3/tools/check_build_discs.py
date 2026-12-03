@@ -31,6 +31,7 @@ sys.path.insert(
     0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 )
 import build
+import built
 import common as C
 
 from shared.disc.iso9660 import SECTOR, USER_SIZE
@@ -56,7 +57,7 @@ def survey(disc):
     if not os.path.exists(path):
         return None, None
     got = {}
-    for name, lba, size, _old, new, _cnt in build.patched(disc):
+    for name, lba, size, _old, new, _cnt in built.patched(disc):
         #   ⓘ 음성 자막이 붙은 맵은 `size` 가 원본보다 길다(섹터 여백에 꼬리) — 그 길이로 읽는다
         got[name] = (sha(new), sha(read_extent(path, lba, size)))
     return path, got
