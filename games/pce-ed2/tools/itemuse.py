@@ -16,9 +16,7 @@ from PIL import Image
 
 
 def open_debug_item(e):
-    e.hold("select")
-    e.run(70)  # 진입키는 1초(60프레임) 이어서
-    e.hold(None)
+    e.open_debug()  # 기타 > 디버그(11-25)
     e.run(30)
     e.press("down", 5, 15)
     e.press("down", 5, 15)

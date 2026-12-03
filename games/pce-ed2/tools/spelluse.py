@@ -14,9 +14,7 @@ from PIL import Image
 
 
 def setup(e, levels: int, magic_pages: int) -> None:
-    e.hold("select")
-    e.run(70)  # 진입키는 1초(60프레임) 이어서
-    e.hold(None)
+    e.open_debug()  # 기타 > 디버그(11-25)
     e.run(30)
     e.press("down", 5, 15)  # LVL
     for _ in range(levels):

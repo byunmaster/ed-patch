@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared"))
 import canon
 import compose
+import debugsw
 import font
 import dis6280
 import jptext
@@ -449,6 +450,9 @@ def plan(prog: layout.Prog, tab, report: dict | None = None) -> None:
                     newb = alt
                 else:
                     newb = b"\x0d".join(rendered)
+        if raw[:6] == debugsw.KITA_HEAD:  # 필드 메뉴 「기타」 창 — 다섯째 줄 「디버그」를 더한다(마스터 11-25 「기본메뉴에 넣고 셀렉트 길게는 빼자」)
+            newb = debugsw.kita_with_debug(newb, tab.enc)
+            stat["kita_debug"] = stat.get("kita_debug", 0) + 1
         if (bank, off) in LEAD_SPACE:
             newb = tab.enc(" ", space=SPACE) + newb
         tail = tails.get((bank, off))
@@ -479,6 +483,7 @@ def plan(prog: layout.Prog, tab, report: dict | None = None) -> None:
             inplace.setdefault(bank, []).append((off, raw, newb, sites))
         else:
             pending.setdefault(bank, []).append((off, raw, newb, sites))
+    assert stat.get("kita_debug") == 1, f"「기타」 창 문자열에 디버그 줄을 못 더했다({stat.get('kita_debug')})"  # 조용히 건너뛰면 항목이 없는 채로 나간다(11-26 머리 인자 오기로 한 번 겪음)
     _place_pending(prog, pending, inplace, stat)
     _chapter_table(prog, tab)
     if report is not None:

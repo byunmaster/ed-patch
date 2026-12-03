@@ -253,7 +253,17 @@ EXP_ST_ORIG = bytes.fromhex("202d49")
 def lvl_handler() -> bytes:
     """「경험치 증가」(마스터 12-02 — 전 기종 누적 방식): `JSR 쌓기` 뒤 곧바로 디버그 창으로 돌아간다(`JMP $73FE`). **레벨업 작업은 부르지 않는다** — 게임 원래 경로가 다음 전투 끝에 처리."""
     main = 0x6000 + LVL_MAIN_OFF
-    return bytes([0x20, main & 0xFF, main >> 8, 0x4C, 0xFE, 0x73])
+    tail = 0x6000 + EXP_TAIL_OFF
+    return bytes([0x20, main & 0xFF, main >> 8, 0x4C, tail & 0xFF, tail >> 8])
+
+
+EXP_TAIL_OFF = EXP_ST_OFF + 16  # 저장 서브루틴 바로 뒤(옛 MAGIC 핸들러 꼬리, 0x167F~0x1695 죽은 코드 23B) — HUD 다시 그리기 + 창으로 복귀
+
+
+def exp_tail_code() -> bytes:
+    """EXP 를 쓴 뒤 파티원마다(Y 0~3) HUD 줄 다시 그리기 — 먼 호출 `$4806` + `BIT $6575`(뱅크 0x6A, 전투 끝·레벨업에서 `LDY 멤버` 뒤 부르는 멤버 HUD 갱신) 뒤 `JMP $73FE`.
+    (마스터 12-02 「경험치 증가 해도 경험치가 안 올라가는 것 같아」: RAM 값은 올랐지만 HUD 의 EP 칸이 안 갱신돼 그대로였다.)"""
+    return bytes([0xC2, 0x5A, 0x20, 0x06, 0x48, 0x2C, 0x75, 0x65, 0x7A, 0xC8, 0xC0, 0x04, 0x90, 0xF3, 0x4C, 0xFE, 0x73])
 
 
 def exp_store_code() -> bytes:
@@ -450,6 +460,7 @@ def install(prog: layout.Prog, enc) -> None:
     prog.put(0x69, LVL_MAIN_OFF, xs, "디버그 「경험치 증가」 — EXP 를 레벨 몫으로 쌓는 루프(성장표 `$693D` 반복 호출)")
     assert prog.o(0x69, EXP_ST_OFF, 3) == EXP_ST_ORIG, "MAGIC 핸들러 자리가 기대와 다르다"
     prog.put(0x69, EXP_ST_OFF, exp_store_code(), "디버그 「경험치 증가」 — EXP 저장 서브루틴(옛 MAGIC 핸들러 자리)")
+    prog.put(0x69, EXP_TAIL_OFF, exp_tail_code(), "디버그 「경험치 증가」 — HUD 다시 그리기 + 창 복귀")
     assert prog.o(0x69, GOLD_OFF, len(GOLD_ORIG)) == GOLD_ORIG, "GOLD! 핸들러가 기대와 다르다"
     prog.put(0x69, GOLD_OFF, gold_new(), "디버그 GOLD! — 증가량 +10000(마스터 11-27 전 기종 규칙)")
     assert prog.o(SPEED_HELD[0], SPEED_HELD[1], 6) == SPEED_HELD_ORIG, "고속 이동 I 쥠 검사가 기대와 다르다"

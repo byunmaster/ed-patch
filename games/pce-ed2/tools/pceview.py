@@ -60,10 +60,10 @@ def set_msg_stop(e: "pcehl.Emu") -> None:
 
 def warp_arrival(e: "pcehl.Emu", state_path: str) -> None:
     """디버그 메뉴 WARP → 엘아스타. 도착 대사가 시작되기 직전(몇 프레임)에 저장한다."""
-    e.hold("select")
-    e.run(70)  # 진입키는 1초(60프레임) 이어서 — 짧게 누르면 안 열린다
-    e.hold(None)
+    e.open_debug()  # 기타 > 디버그(11-25)
     e.run(30)
+    for _ in range(5):  # 기본 7줄 창(11-30 (라)) — 워프는 여섯째 줄(고속이동 · 벽통과 · 전투없음 · 레벨 · 소지금 · 워프). 옛 창은 첫 줄이었다
+        e.press("down", 5, 12)
     e.press("i", 5, 30)
     e.press("down", 5, 20)
     e.hold("i")
