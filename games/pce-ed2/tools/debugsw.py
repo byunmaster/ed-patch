@@ -110,7 +110,6 @@ DEAD_CODE = (
     (0x1467, 39, "a90880"),  # ATRB A·B·C 핸들러 + VISUAL 토글
     (0x1492, 8, "a90280"),  # ENTRY · MASK 토글
     (0x14A1, 327, "458685"),  # 원판 ON/OFF 그리기 루프 · ATRB 글자 · ON/OFF 출력(`$74F0`) · 좌표 표시 루틴·문구 · 원판 창 문자열 · 토글 표 둘 · ON/OFF 문구(`$75B8`) · SPOT 토글 — `$14A1~$15E8` 한 덩이(ON/OFF 는 새 전각 문자열이 대신한다)
-    (0x166F, 39, "202d49"),  # MAGIC(주문서) 목록 핸들러
 )
 CODE = (0x69, 0x1DB4)  # 뱅크 0x69 FF 패딩 588B 의 앞 — 코드 → 표 → 기본 창 문자열 → 제목
 CODE_ROOM = 0x78
@@ -246,13 +245,61 @@ def quiet_stub() -> bytes:
     return code
 
 
+LVL_MAIN_OFF = LVL_OFF + 6  # 핸들러(6B) 바로 뒤 — 옛 핸들러 꼬리 + `$7628` 루프 자리(0x1618~0x164C, 53B)
+EXP_ST_OFF = 0x166F  # 옛 MAGIC(주문서) 목록 핸들러 자리(디버그 창에서 빠져 죽은 코드) — 저장 서브루틴 16B
+EXP_ST_ORIG = bytes.fromhex("202d49")
+
+
 def lvl_handler() -> bytes:
-    """`INC 표지`(창 닫기 대신) · `BSR $7628` · 레벨업 작업 호출 · 끝나길 기다림 · 정리로 JMP — 길이 22B 그대로."""
-    done = QUIET_ADDR + 12
-    return bytes(
-        [0xEE, QUIET & 0xFF, QUIET >> 8, 0x44, 0x11, 0x20, 0x24, 0x48, 0x2C, 0x88, 0x70,
-         0x20, 0x1E, 0x57, 0xBD, 0xD4, 0x2A, 0xF0, 0xF8, 0x4C, done & 0xFF, done >> 8]
-    )
+    """「경험치 증가」(마스터 12-02 — 전 기종 누적 방식): `JSR 쌓기` 뒤 곧바로 디버그 창으로 돌아간다(`JMP $73FE`). **레벨업 작업은 부르지 않는다** — 게임 원래 경로가 다음 전투 끝에 처리."""
+    main = 0x6000 + LVL_MAIN_OFF
+    return bytes([0x20, main & 0xFF, main >> 8, 0x4C, 0xFE, 0x73])
+
+
+def exp_store_code() -> bytes:
+    """EXP(`$E806/$E80E/$E816,Y`) = `$00~$02`(성장표 결과) 쓰고 돌아간다."""
+    return bytes([0xA5, 0x00, 0x99, 0x06, 0xE8, 0xA5, 0x01, 0x99, 0x0E, 0xE8, 0xA5, 0x02, 0x99, 0x16, 0xE8, 0x60])
+
+
+def exp_stack_code() -> bytes:
+    """멤버(Y 0~3)마다: V = 저장 레벨에서 시작해 **현재 EXP ≥ need(V) 인 동안 V+1**(상한 99), 처음 EXP < need(V) 인 V 의 need(V)(= V+1 레벨에 닿는 경험치)를 EXP 에 쓴다 —
+    누르는 횟수만큼 레벨이 쌓인다(5번 = 5레벨 몫). need(V) = 뱅크 0x6A `$693D`(원판 성장표) 먼 호출 → `$00~$02`. 레벨업은 게임이 다음 전투 끝에 같은 작업(`$7088`)으로 처리
+    (`$70A1` 에서 같은 멤버를 EXP 로 다시 판정하며 반복 = 다중 레벨업). 53B 안에 들어야 한다(`$164D` ITEM 핸들러 앞)."""
+    st = 0x6000 + EXP_ST_OFF
+    c = bytearray()
+    lab = {}
+    fix = []
+
+    def L(n):
+        lab[n] = len(c)
+
+    def br(op, target):
+        c.append(op)
+        fix.append((len(c), target))
+        c.append(0)
+
+    c += bytes([0xC2])  # CLY
+    L("m")
+    c += bytes([0xB9, 0xBE, 0xE7])  # LDA $E7BE,Y (저장 레벨 = V 시작)
+    L("v")
+    c += bytes([0x48, 0x5A, 0x20, 0x06, 0x48, 0x2C, 0x3D, 0x69, 0x7A])  # PHA / PHY / JSR $4806 / BIT $693D / PLY
+    c += bytes([0x38, 0xB9, 0x06, 0xE8, 0xE5, 0x00, 0xB9, 0x0E, 0xE8, 0xE5, 0x01, 0xB9, 0x16, 0xE8, 0xE5, 0x02])  # SEC / EXP-need(3B)
+    br(0x90, "store")  # BCC store
+    c += bytes([0x68, 0x1A, 0xC9, 0x63])  # PLA / INC / CMP #$63
+    br(0x90, "v")  # BCC v
+    br(0x80, "next")  # BRA next (V 가 상한이면 그대로)
+    L("store")
+    c += bytes([0x68, 0x20, st & 0xFF, st >> 8])  # PLA / JSR 저장
+    L("next")
+    c += bytes([0xC8, 0xC0, 0x04])  # INY / CPY #4
+    br(0x90, "m")  # BCC m
+    c += bytes([0x60])  # RTS
+    for pos, t in fix:
+        d = lab[t] - (pos + 1)
+        assert -128 <= d <= 127, (t, d)
+        c[pos] = d & 0xFF
+    assert len(c) <= 0x164D - LVL_MAIN_OFF, len(c)
+    return bytes(c)
 
 
 GOLD_OFF = 0x15E8  # 뱅크 0x69 `$75E8` GOLD! 핸들러 앞부분(27B) — 원판은 `$E9A0~` 3B 를 3번 오른쪽 시프트(= 1000)해 `$332C~$332E` 에 둔다
@@ -396,11 +443,13 @@ def install(prog: layout.Prog, enc) -> None:
     assert set(prog.o(0x68, QUIET_STUB_OFF, QUIET_STUB_LEN)) == {0}, "메시지 건너뛰기 본체 자리가 영 칸이 아니다"
     prog.put(0x68, QUIET_STUB_OFF, quiet_stub(), "메시지 출력 건너뛰기 본체(LVL 중에만) + 레벨업 끝 정리")
     prog.put(0x68, MSG_GATE_SITE, bytes([0x4C, QUIET_ADDR & 0xFF, QUIET_ADDR >> 8]), "디버그 메시지 출력 진입 후킹 → 건너뛰기 검사(JMP)")
-    for off, old_, nm in ((0x10C7, "20fa48", "$48FA"), (0x10D5, "20e449", "$49E4"), (0x10BA, "202d49", "$492D")):
-        assert prog.o(0x6F, off, 3) == bytes.fromhex(old_), f"레벨업 작업 {nm} 호출이 기대와 다르다"
-        prog.put(0x6F, off, b"\xea\xea\xea", f"디버그 LVL! — 레벨업 작업의 {nm} 호출 제거")
     assert prog.o(0x69, LVL_OFF, 22) == LVL_ORIG, "LVL! 핸들러가 기대와 다르다"
-    prog.put(0x69, LVL_OFF, lvl_handler(), "디버그 LVL! — 창을 닫지 않고, 메시지 건너뛰기 표지를 켜고 끈다")
+    lh = lvl_handler()
+    xs = exp_stack_code()
+    prog.put(0x69, LVL_OFF, lh, "디버그 「경험치 증가」 — 쌓기 호출 뒤 창으로(레벨업 작업 호출 없음 — 마스터 12-02 누적 방식)")
+    prog.put(0x69, LVL_MAIN_OFF, xs, "디버그 「경험치 증가」 — EXP 를 레벨 몫으로 쌓는 루프(성장표 `$693D` 반복 호출)")
+    assert prog.o(0x69, EXP_ST_OFF, 3) == EXP_ST_ORIG, "MAGIC 핸들러 자리가 기대와 다르다"
+    prog.put(0x69, EXP_ST_OFF, exp_store_code(), "디버그 「경험치 증가」 — EXP 저장 서브루틴(옛 MAGIC 핸들러 자리)")
     assert prog.o(0x69, GOLD_OFF, len(GOLD_ORIG)) == GOLD_ORIG, "GOLD! 핸들러가 기대와 다르다"
     prog.put(0x69, GOLD_OFF, gold_new(), "디버그 GOLD! — 증가량 +10000(마스터 11-27 전 기종 규칙)")
     assert prog.o(SPEED_HELD[0], SPEED_HELD[1], 6) == SPEED_HELD_ORIG, "고속 이동 I 쥠 검사가 기대와 다르다"

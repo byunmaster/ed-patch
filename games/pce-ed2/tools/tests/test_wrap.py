@@ -156,13 +156,19 @@ class AsciiTest(unittest.TestCase):
         self.assertEqual(run_space(text, 39)[:2], (-1, 1))  # 43 ≥ 43
 
     def test_trailing_punct_is_one_unit(self):
-        """어절 끝의 `. , ! ?` 는 4px(1 단위) — 엔진 글자 앞 검사(`hangpunct`)와 같은 판정(11-27: 시작 x 164 에서 어절째 꺾이던 것)."""
-        text = MK + G(1) + b"\x60" + G(2) + b"?" + b"\x00"  # 어절 = 6 + 1
+        """어절 끝의 `. ,`(`hangset.HANG`) 는 4px(1 단위) — 엔진 글자 앞 검사(`hangpunct`)와 같은 판정(11-27: 시작 x 164 에서 어절째 꺾이던 것)."""
+        text = MK + G(1) + b"\x60" + G(2) + b"." + b"\x00"  # 어절 = 6 + 1
         self.assertEqual(run_space(text, 35)[:2], (wrap.SPACE_ORIG, 0))  # 35+7 = 42 < 43
         self.assertEqual(run_space(text, 36)[:2], (-1, 1))  # 43 ≥ 43
 
+    def test_trailing_question_mark_is_two_units(self):
+        """끝의 `?` 는 도안이 8px 가득이라 매달지 않는다 — 2 단위로 세어 한 어절 앞에서 꺾인다(마스터 12-02)."""
+        text = MK + G(1) + b"\x60" + G(2) + b"?" + b"\x00"  # 어절 = 6 + 2
+        self.assertEqual(run_space(text, 34)[:2], (wrap.SPACE_ORIG, 0))  # 34+8 = 42 < 43
+        self.assertEqual(run_space(text, 35)[:2], (-1, 1))  # 43 ≥ 43
+
     def test_inner_punct_is_two_units(self):
-        """글자가 이어지는 부호(속 부호)는 8px 로 그려지므로 2 단위, 끝의 `?` 는 1 단위."""
-        text = MK + G(1) + b"\x60" + b"A,A?" + b"\x00"  # 2 + 2 + 2 + 1 = 7
+        """글자가 이어지는 부호(속 부호)는 8px 로 그려지므로 2 단위, 끝의 `.` 는 1 단위."""
+        text = MK + G(1) + b"\x60" + b"A,A." + b"\x00"  # 2 + 2 + 2 + 1 = 7
         self.assertEqual(run_space(text, 35)[:2], (wrap.SPACE_ORIG, 0))
         self.assertEqual(run_space(text, 36)[:2], (-1, 1))

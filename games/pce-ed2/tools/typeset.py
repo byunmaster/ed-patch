@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared"))
 from text import krwrap
 
 import font
+import hangset
 import linemetrics
 
 WIDTH = 14.0001
@@ -66,7 +67,7 @@ def spaced(text: str) -> str:
 LIMIT_PX = 14 * 12
 
 
-HANG = "., !?".replace(" ", "")  # 줄 끝 매다는 부호 — 엔진 꺾음 판정에서 폭 4px 로만 센다(마스터 11-22 「마침표는 판정에서 빼고 오른쪽을 살짝 침범하는 건 허용」, PCE I 과 같은 집합). `tools/hangpunct.py`
+HANG = hangset.HANG  # 줄 끝 매다는 부호 — 엔진 꺾음 판정에서 폭 4px 로만 센다(마스터 11-22 「마침표는 판정에서 빼고 오른쪽을 살짝 침범하는 건 허용」, PCE I 과 같은 집합). `tools/hangpunct.py`
 HANG_PX = 4
 
 

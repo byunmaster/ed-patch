@@ -53,6 +53,7 @@ import package
 import quickmenu
 import cursorfix
 import cursorw
+import clippunct
 import hangpunct
 import narrowhan
 import repack
@@ -465,6 +466,7 @@ def plan_program(
     lzring.reserve(prog)
     narrow.reserve(prog)
     hangpunct.reserve(prog)
+    clippunct.reserve(prog)
     kagi.reserve(prog)
     debugsw.reserve(prog)
     debugsw.rows_new(tab.enc)  # 디버그 창 한글 이름의 글자를 수집 단계에서 모은다(마스터 11-30)
@@ -493,6 +495,8 @@ def plan_program(
         lzring.install(prog)  # 642 전용 512B 링 복호 변형(표식 덩이만 — 나머지는 원판 경로)
         narrow.install(prog)
         hangpunct.install(prog)  # 줄 끝 매다는 부호(. , ! ?)는 엔진 꺾음에서 4px 로 센다(마스터 11-22)
+        if not os.environ.get("ED_NO_CLIP"):
+            clippunct.install(prog)  # 줄 끝 `.` `,` 는 칸 오른쪽 4px 를 안 칠한다(틀 유지, 마스터 12-02)
         kagi.install(prog, kagi.codes_for(chars))
         debugsw.install(
             prog, tab.enc

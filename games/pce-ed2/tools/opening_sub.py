@@ -204,17 +204,17 @@ def line_cells(text, center=False, left=False, x0=None):
     return x0 - pad, cells
 
 
-def line_tiles(text):
+def line_tiles(text, dx=0):
     """한 줄 → 타일 열 목록 [(위 타일, 아래 타일)] — 타일 = 8×8 BG 타일 32B(평면 0·1 한 행씩 끼워 8행 → 평면 2·3 은 0) 또는 None(빈 타일)."""
     import numpy as np
 
     m, edge = render_line(text)
     assert not m[:, 0].any(), text  # 왼쪽 한 열은 글 잉크가 없다(테두리만) — 떼어 내 글 잉크를 8px 격자에 맞춘다
     h, w = m.shape
-    cols = (w - 1 + 7) // 8
+    cols = (w - 1 + dx + 7) // 8
     blk = np.zeros((2, 16, cols * 8), dtype=np.uint8)  # [평면][행][열]
-    blk[0, BG_SHIFT_Y : BG_SHIFT_Y + h, : w - 1] = m[:, 1:]
-    blk[1, BG_SHIFT_Y : BG_SHIFT_Y + h, : w - 1] = edge[:, 1:]
+    blk[0, BG_SHIFT_Y : BG_SHIFT_Y + h, dx : dx + w - 1] = m[:, 1:]  # dx = 줄 가운데 맞춤(8px 격자)에서 어긋난 줄을 px 단위로 오른쪽으로 민다(마스터 12-02)
+    blk[1, BG_SHIFT_Y : BG_SHIFT_Y + h, dx : dx + w - 1] = edge[:, 1:]
     out = []
     for c in range(cols):
         pair = []
@@ -232,7 +232,10 @@ def line_tiles(text):
     return out
 
 
-def bg_page(lines, t0, t1, grp, st, gap=0):
+def bg_page(lines, t0, t1, grp, st, gap=0, dx=0):
+    """`dx` = 줄마다 오른쪽으로 미는 px(정수 하나면 모든 줄 · 목록이면 줄별). 음수는 8px 한 칸을 앞당기고 그만큼 더 민다."""
+    dxs = list(dx) if isinstance(dx, (list, tuple)) else [dx] * len(lines)
+    assert len(dxs) == len(lines), (lines, dxs)
     """별하늘 한 호흡(쪽) → 쪽 dict. `st` = 그룹 상태 {row, pages, n, tiles} — 이미 올린 타일은 다시 안 올리고(번호 재사용), BAT 줄은 새 줄만 쓴다."""
     import struct
 
@@ -240,9 +243,12 @@ def bg_page(lines, t0, t1, grp, st, gap=0):
         st["row"] += gap
     first = st["n"]
     new, rows = [], []
-    for line in lines:
-        cols = line_tiles(line)
-        col0 = min(32 - len(cols), max(0, round((256 - center_w(line)) / 2 / 8)))  # 줄마다 화면 가운데(8px 격자) — 마스터 10-15
+    for line, ldx in zip(lines, dxs):
+        col0 = max(0, round((256 - center_w(line)) / 2 / 8))  # 줄마다 화면 가운데(8px 격자) — 마스터 10-15
+        if ldx < 0:
+            col0, ldx = col0 - 1, ldx + 8
+        cols = line_tiles(line, ldx)  # dx(px) = 8px 격자 가운데 맞춤에서 어긋난 줄을 px 단위로 민다(마스터 12-02)
+        col0 = min(32 - len(cols), col0)
         assert col0 + len(cols) <= 32, (line, len(cols))
         for half in (0, 1):
             ent = [BG_BLANK] * 32
@@ -305,7 +311,11 @@ def build_pages(script=None):
             t = starts[k] if cuts else t
             if sub.get("lay") == "top":  # 별하늘 — BG 타일 자막(스프라이트 아님)
                 assert grp is not None, "별하늘 쪽은 group 이 있어야 한다(한 화면에 이어 붙인다)"
-                pages.append(bg_page(p, t, t + dur, grp, bgst, sub.get("gap", 0) if p is pgs[0] else 0))
+                _dx = sub.get("dx", 0)
+                if isinstance(_dx, list):
+                    _o = sum(len(q) for q in pgs[:k])
+                    _dx = _dx[_o : _o + len(p)]
+                pages.append(bg_page(p, t, t + dur, grp, bgst, sub.get("gap", 0) if p is pgs[0] else 0, _dx))
                 t += dur
                 continue
             for line in p:

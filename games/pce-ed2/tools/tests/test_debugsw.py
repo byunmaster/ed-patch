@@ -27,6 +27,7 @@ def fake_prog() -> layout.Prog:
         (debugsw.TOG_SITE[:2], debugsw.TOG_ORIG),
         (debugsw.ITEM_CANCEL_SITE, bytes.fromhex("3674")),
         (debugsw.ITEM_CB_SITE, debugsw.ITEM_CB_ORIG),
+        ((0x69, debugsw.EXP_ST_OFF), debugsw.EXP_ST_ORIG),
         ((0x68, debugsw.ITEM_CB_OFF), b"\x00" * debugsw.ITEM_CB_LEN),
         *(((0x69, o), bytes.fromhex(h)) for o, _n, h in debugsw.DEAD_CODE),
         (debugsw.SEL_SITE[:2], debugsw.SEL_ORIG),

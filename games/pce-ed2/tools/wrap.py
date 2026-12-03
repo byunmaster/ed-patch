@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asm
+import hangset
 import layout
 
 BANK = 0x71
@@ -131,14 +132,9 @@ def _routine() -> asm.Asm:
     a.label("s_end")
     a.op("RTS")
     a.label("s_asc")  # ASCII 한 바이트(반각 부호 · 숫자) = 8px = 2 단위
-    a.op("CMP", "imm", 0x2E)  # 줄 끝 매다는 부호(`. , ! ?`)는 어절 끝에 오면 4px = 1 단위로만 센다 — 엔진 글자 앞 검사(`hangpunct.py`)와 같은 판정(11-27: 앞 검사만 4px 이고 이 선판정이 8px 로 세어 시작 x 164 에서 어절째 꺾였다)
-    a.op("BEQ", "rel", "s_p")
-    a.op("CMP", "imm", 0x2C)
-    a.op("BEQ", "rel", "s_p")
-    a.op("CMP", "imm", 0x21)
-    a.op("BEQ", "rel", "s_p")
-    a.op("CMP", "imm", 0x3F)
-    a.op("BEQ", "rel", "s_p")
+    for ch in hangset.HANG:  # 줄 끝 매다는 부호(`. , ! ?`)는 어절 끝에 오면 4px = 1 단위로만 센다 — 엔진 글자 앞 검사(`hangpunct.py`)와 같은 판정(11-27: 앞 검사만 4px 이고 이 선판정이 8px 로 세어 시작 x 164 에서 어절째 꺾였다)
+        a.op("CMP", "imm", ord(ch))
+        a.op("BEQ", "rel", "s_p")
     a.op("LDA", "imm", 2)
     a.op("BRA", "rel", "s_add")
     a.label("s_p")
