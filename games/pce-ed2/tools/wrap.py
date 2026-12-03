@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asm
+import hangset
 import layout
 
 BANK = 0x71
@@ -82,6 +83,7 @@ def _routine() -> asm.Asm:
     a.label("scan")
     a.label("s_next")
     a.op("JSR", "abs", READ)
+    a.label("s_disp")  # A = 막 읽은 바이트
     a.op("CMP", "imm", 0x00)
     a.op("BEQ", "rel", "s_end")
     a.op("CMP", "imm", 0x60)
@@ -99,13 +101,11 @@ def _routine() -> asm.Asm:
     a.label("s_one")
     a.op("LDA", "imm", 3)
     a.op("BRA", "rel", "s_add")
-    a.label("s_asc")  # ASCII 한 바이트(반각 부호 · 숫자) = 8px = 2 단위
-    a.op("LDA", "imm", 2)
     a.label("s_add")
     a.op("CLC")
     a.op("ADC", "zp", WID)
     a.op("STA", "zp", WID)
-    a.op("BRA", "rel", "s_next")
+    a.op("JMP", "abs", "s_next")
     a.label("s_ctrl")
     a.op("CMP", "imm", 0x0D)
     a.op("BEQ", "rel", "s_end")
@@ -128,9 +128,33 @@ def _routine() -> asm.Asm:
     a.op("BRA", "rel", "s_add")
     a.label("s_15")
     a.op("JSR", "abs", READ)  # 15 nn — 인자 하나
-    a.op("BRA", "rel", "s_next")
+    a.op("JMP", "abs", "s_next")
     a.label("s_end")
     a.op("RTS")
+    a.label("s_asc")  # ASCII 한 바이트(반각 부호 · 숫자) = 8px = 2 단위
+    for ch in hangset.HANG:  # 줄 끝 매다는 부호(`. , ! ?`)는 어절 끝에 오면 4px = 1 단위로만 센다 — 엔진 글자 앞 검사(`hangpunct.py`)와 같은 판정(11-27: 앞 검사만 4px 이고 이 선판정이 8px 로 세어 시작 x 164 에서 어절째 꺾였다)
+        a.op("CMP", "imm", ord(ch))
+        a.op("BEQ", "rel", "s_p")
+    a.op("LDA", "imm", 2)
+    a.op("BRA", "rel", "s_add")
+    a.label("s_p")
+    a.op("JSR", "abs", READ)  # 다음 바이트 — 어절 끝(`00`·`60`·`0D`·제어)이면 이 부호는 1 단위, 글자가 이어지면 2 단위(속에 낀 부호는 8px 로 그려진다)
+    a.op("TAX")
+    a.op("BEQ", "rel", "s_p1")
+    a.op("CMP", "imm", 0x60)
+    a.op("BEQ", "rel", "s_p1")
+    a.op("CMP", "imm", 0x20)
+    a.op("BCC", "rel", "s_p1")
+    a.op("LDA", "imm", 2)
+    a.op("BRA", "rel", "s_p2")
+    a.label("s_p1")
+    a.op("LDA", "imm", 1)
+    a.label("s_p2")
+    a.op("CLC")
+    a.op("ADC", "zp", WID)
+    a.op("STA", "zp", WID)
+    a.op("TXA")
+    a.op("JMP", "abs", "s_disp")  # 읽은 다음 바이트를 이어서 처리
 
     # --- 넘치나: A = 한계 → C=1 이면 `x + 폭 ≥ 한계`
     a.label("fit")

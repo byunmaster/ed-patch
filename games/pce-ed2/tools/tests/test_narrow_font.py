@@ -32,11 +32,10 @@ class Table(unittest.TestCase):
     def test_install_writes(self):
         prog = layout.Prog()
         codes = list(prog.o(nf.BANK, nf.CODES_OFF, nf.N_CODES))
-        upper = sum(chr(c) in nf.UPPER for c in codes)
-        self.assertEqual(nf.install(prog), len(nf.REPLACE) + upper + 2 * len(nf.NEW))
+        self.assertEqual(nf.install(prog), len(nf.REPLACE) + 2 * len(nf.NEW))  # 11-28: 원판 대문자는 올리지 않는다(한글이 내려온다)
 
     def test_baseline_matches_hangul(self):
-        """한글(갈무리) 잉크 행 0~10 — 전높이 도안(숫자·`!`·`?`·대문자)은 같은 행에 놓인다."""
+        """한글(갈무리 + FLAG_DOWN 으로 한 행 내려 그림, 11-28)은 행 1~11 — 전높이 도안(숫자·`!`·`?`)과 원판 대문자(안 올림)도 같은 행 1~11."""
         import font
 
         def band(rows):
@@ -44,12 +43,13 @@ class Table(unittest.TestCase):
             return ys[0], ys[-1]
 
         hangul = band([font.glyph("가")[2 * i] << 8 | font.glyph("가")[2 * i + 1] for i in range(12)])
-        for ch in nf.RAISE:
-            self.assertEqual(band([int(r.replace(".", "0").replace("#", "1"), 2) for r in nf.GLYPHS[ch]]), (0, 10), ch)
-        self.assertEqual(hangul, (0, 10))
+        self.assertEqual(hangul, (0, 10))  # 저장 꼴 — 훅이 한 행 내려 그린다(flags 의 FLAG_DOWN) → 화면 1~11
+        self.assertTrue(font.flags("가") & font.FLAG_DOWN)
+        for ch in "0123456789!?":
+            self.assertEqual(band([int(r.replace(".", "0").replace("#", "1"), 2) for r in nf.GLYPHS[ch]]), (1, 11), ch)
         prog = layout.Prog()
         codes = list(prog.o(nf.BANK, nf.CODES_OFF, nf.N_CODES))
-        for i, c in enumerate(codes):  # 원판 대문자는 1~11 → 설치가 0~10 으로
+        for i, c in enumerate(codes):  # 원판 대문자는 1~11 그대로
             if chr(c) in nf.UPPER:
                 self.assertEqual(band(prog.o(nf.BANK, nf.GLYPH_OFF + 12 * i, 12)), (1, 11), chr(c))
 

@@ -280,6 +280,13 @@ def _quote(ch: str) -> bytes:
 
 
 def glyph(ch: str) -> bytes:
+    """한 글자 → 24B — 🔴 마스터 11-28 「한글을 전체적으로 1px 아래로」: `_glyph0`(한글 행 0~10 기준)을 **한 행 내려** 원판 BIOS 글자(행 1~11)와 바닥선을 맞춘다.
+    행 11 에 잉크가 있는 글리프(`y` 의 꼬리 따위)는 내리면 잘리니 그대로 둔다. `_bios` 가 한글에 맞춰 올려 둔 원판 도안은 이 내림으로 원판 자리(1~11)로 돌아온다."""
+    g = _glyph0(ch)
+    return g if g[22:24] != b"\0\0" else b"\0\0" + g[:22]
+
+
+def _glyph0(ch: str) -> bytes:
     """한 글자 → 24B. 세로는 **베이스라인에 맞추고**(BDF `yo`) 가로는 왼쪽 정렬. 문장부호·숫자·영문은 원판 BIOS 도안(`bios_glyphs`)."""
     if ch in KAGI_ROWS:  # 「」『』 — 마스터 도안(8×12, 8px 전진). 11-06 에 BIOS 도안으로 갔다가(분기가 사라져 표가 죽은 자료였다) 11-25 되살렸다
         return _kagi(ch)
@@ -295,7 +302,7 @@ def glyph(ch: str) -> bytes:
         return _ellipsis_floor()
     lig = next((k for k, v in LIGATURES.items() if v == ch), None)
     if lig is not None:
-        a, b = (glyph(c) for c in lig)
+        a, b = (_glyph0(c) for c in lig)
         rows = [
             int.from_bytes(a[i : i + 2], "big")
             | (int.from_bytes(b[i : i + 2], "big") >> LIGATURE_STEP)

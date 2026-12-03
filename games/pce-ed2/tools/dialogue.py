@@ -19,7 +19,9 @@ import common
 import dialog
 import jptext
 import package
+import pagesplit
 import typeset
+import voicetime
 
 MAP = common.GAME_DIR / "data" / "align_map.json"
 PS1 = common.ROOT / "games" / "ps1-ed1+2" / "script"
@@ -68,7 +70,7 @@ def own() -> dict:
                 if not ln.strip() or ln.startswith("#"):
                     continue
                 cols = ln.split("\t")
-                _own[cols[0]] = (cols[1].replace("¶", "\f"), cols[2] if len(cols) > 2 and cols[2] else None)
+                _own[cols[0]] = (cols[1].replace("¶", "\f").replace("\\n", "\v"), cols[2] if len(cols) > 2 and cols[2] else None)
     return _own
 
 
@@ -222,6 +224,9 @@ def split_to_windows(txt: str, headed: bool, target: int | None) -> str:
 
 
 ALIGN_LOG: dict[str, int] = {}  # 사유별 못 맞춘 수(점검용)
+PAGESPLIT = True  # 창 경계를 원판 창 내용에 맞춘다 — `pagesplit`(마스터 11-29)
+_AKEY = ""
+PAGE_LOG: dict[str, tuple[str, str, str]] = {}  # 열쇠 → (등급, 옛 문안, 새 문안) — 바뀐 줄 점검·애매함 표용
 
 
 def _fail(why: str, txt: str) -> str:
@@ -268,12 +273,45 @@ def _align_by_ratio(txt: str, K: list[str], W: list[str], offs: list[int], full:
     return "\f".join(parts)
 
 
+PIN_FILE = OWN_DIR / "zz_pagesplit_pin.tsv"  # 쪽 나눔을 세션이 줄마다 읽고 고정한 줄(마스터 11-29 2-17 후속) — 여기 든 열쇠는 `pagesplit.propose` 가 다시 가르지 않는다
+_pins: set | None = None
+
+
+def pinned() -> set:
+    global _pins
+    if _pins is None:
+        _pins = set()
+        if PIN_FILE.exists():
+            for ln in PIN_FILE.read_text(encoding="utf-8").splitlines():
+                if ln.strip() and not ln.startswith("#"):
+                    _pins.add(ln.split("\t")[0])
+    return _pins
+
+
 def align_windows(txt: str, jp: str) -> str:
     """번역 규칙 2-17(마스터 10-31 「대사 여러 칸은 최대한 칸 안의 원문을 유지하되 마지막 칸 고아 어절만 방지」) — 한글 문안의 창(`\\f`)이 원판 창보다 적으면 **원판 창 경계**에 맞춰 `\\f` 를 더한다.
     원판 창 경계가 문장 끝이면 한글 문장 수를 세어 같은 자리에 넣고, 문장 중간(쉼표 등)이면 그 문장 안의 쉼표 가운데 원판 위치 비율에 가장 가까운 곳에 넣는다.
     문장 수가 안 맞거나 기존 `\\f` 가 원판 경계와 다르거나 쉼표가 없으면 문안을 그대로 둔다(그 행은 창이 합쳐진 채 남는다 — check_layout 이 사유를 센다)."""
     W = _jp_plain(jp)
     K = txt.split("\f")
+    if _AKEY in pinned():
+        return txt  # 세션이 읽고 고정한 줄 — 경계를 그대로 둔다
+    if PAGESPLIT and len(W) >= 2:
+        r = pagesplit.propose(txt, jp)
+        if r is not None and any(
+            len(typeset.pages(part, headed=(i == 0 and "{16}" in jp), target=1)) > 1 for i, part in enumerate(r[0].split("\f"))
+        ):
+            PAGE_LOG[_AKEY] = ("overflow", txt, r[0])  # 원판 창 내용대로 가르니 한 창이 쪽 하나에 안 든다 — 종전 가름을 둔다
+            r = None
+        if r is not None:
+            new, grade = r
+            # 창 경계는 원판 창이 담은 내용 쪽으로(규칙 2-17, 마스터 11-29). 애매(weak)한 제안은 원래 창 수가 모자랄 때만 쓴다
+            if grade != "weak" or len(K) < len(W):
+                if new != txt:
+                    PAGE_LOG[_AKEY] = (grade, txt, new)
+                return new
+            if new != txt:
+                PAGE_LOG[_AKEY] = ("keep-" + grade, txt, new)
     if len(K) >= len(W):
         return txt
     full = "".join(W)
@@ -354,6 +392,7 @@ def align_windows(txt: str, jp: str) -> str:
 
 def candidates(rel: int, chunk: int, decoded: bytes):
     """이 덩이에서 번역할 수 있는 줄 → [(줄 번호, 원문 파싱, 화자 한국어|None, 문안)]."""
+    global _AKEY
     _, mp = _load()
     out = []
     lines = decoded.split(b"\x00")
@@ -380,6 +419,7 @@ def candidates(rel: int, chunk: int, decoded: bytes):
                 UNFIT[f"{rel}:{chunk}:{li}"] = f"구간 수 불일치(원문 {sum(1 for it in seg.items if it[0] == 't')})"
                 continue
             if ALIGN:
+                _AKEY = f"{rel}:{chunk}:{li}"
                 pieces = txt.split("§")
                 its = [it for it in seg.items if it[0] == "t"]
                 txt = "§".join(align_windows(pc, it[3]) for pc, it in zip(pieces, its, strict=True))
@@ -406,6 +446,7 @@ def candidates(rel: int, chunk: int, decoded: bytes):
         if spk and p.speaker is not None and txt.startswith(spk) and txt[len(spk) : len(spk) + 1] in "은는이가을를의도와과":  # `{16}항목 이름{14}는…` — 머리 상자가 이름을 이미 그린다. PS1 문안은 이름을 글에 또 담아 「{16}격파의 검{14}격파의 검은…」 이 된다(10-20 qa 1538:14:23) — 글 머리의 이름을 걷고 조사만 남긴다
             txt = txt[len(spk) :]
         if ALIGN:
+            _AKEY = f"{rel}:{chunk}:{li}"
             txt = align_windows(txt, jptext.decode(lines[li]))
         out.append((li, p, spk, txt))
     return _shop_verbs(out)
@@ -608,7 +649,7 @@ def edit_chunk(rel: int, chunk: int, decoded: bytes, tab, allowed: set[str] | No
             body += b"\x60"
         if p.speaker is not None:
             head += b"\x16" + tab.enc(spk) + b"\x14" + p.post
-        lines[li] = head + body + p.tail
+        lines[li] = voicetime.fit(f"{rel}:{chunk}:{li}", lines[li], head + body + p.tail)  # 음성 자동 진행 창 — 원문 창 길이에 맞춘다(표에 있는 줄만, 11-27)
     return b"\x00".join(lines)
 
 

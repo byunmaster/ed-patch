@@ -24,6 +24,7 @@ def machine(text: bytes, x: int, width_tiles: int = wrap.LOG_WIN[2], name: bytes
     b71[wrap.CODE_OFF : wrap.CODE_OFF + len(c)] = c
     ram = bytearray(8192)
     sim = sim6280.Sim({0x68: b68, 0x71: b71, 0x87: bytearray(8192)}, [0xFF, 0xF8, 0x68, 0x71, 0x75, 0x76, 0x77, 0x87], ram)
+    sim.inside = (wrap.ORG, wrap.ORG + len(c))
     ram[0x73] = x
     ram[0x77], ram[0x78], ram[0x79], ram[0x7A] = wrap.LOG_WIN[0], wrap.LOG_WIN[1], width_tiles, wrap.LOG_WIN[3]
     ram[wrap.LINE_START - 0x2000] = start
@@ -150,6 +151,24 @@ class NameTest(unittest.TestCase):
 
 class AsciiTest(unittest.TestCase):
     def test_ascii_is_two_units(self):
-        text = MK + G(1) + b"\x60" + b"A.?" + b"\x00"  # 어절 = 2*3 = 6
-        self.assertEqual(run_space(text, 36)[:2], (wrap.SPACE_ORIG, 0))  # 36+6 = 42 < 43
-        self.assertEqual(run_space(text, 37)[:2], (-1, 1))  # 43 ≥ 43
+        text = MK + G(1) + b"\x60" + b"AB" + b"\x00"  # 어절 = 2*2 = 4
+        self.assertEqual(run_space(text, 38)[:2], (wrap.SPACE_ORIG, 0))  # 38+4 = 42 < 43
+        self.assertEqual(run_space(text, 39)[:2], (-1, 1))  # 43 ≥ 43
+
+    def test_trailing_punct_is_one_unit(self):
+        """어절 끝의 `. ,`(`hangset.HANG`) 는 4px(1 단위) — 엔진 글자 앞 검사(`hangpunct`)와 같은 판정(11-27: 시작 x 164 에서 어절째 꺾이던 것)."""
+        text = MK + G(1) + b"\x60" + G(2) + b"." + b"\x00"  # 어절 = 6 + 1
+        self.assertEqual(run_space(text, 35)[:2], (wrap.SPACE_ORIG, 0))  # 35+7 = 42 < 43
+        self.assertEqual(run_space(text, 36)[:2], (-1, 1))  # 43 ≥ 43
+
+    def test_trailing_question_mark_is_two_units(self):
+        """끝의 `?` 는 도안이 8px 가득이라 매달지 않는다 — 2 단위로 세어 한 어절 앞에서 꺾인다(마스터 12-02)."""
+        text = MK + G(1) + b"\x60" + G(2) + b"?" + b"\x00"  # 어절 = 6 + 2
+        self.assertEqual(run_space(text, 34)[:2], (wrap.SPACE_ORIG, 0))  # 34+8 = 42 < 43
+        self.assertEqual(run_space(text, 35)[:2], (-1, 1))  # 43 ≥ 43
+
+    def test_inner_punct_is_two_units(self):
+        """글자가 이어지는 부호(속 부호)는 8px 로 그려지므로 2 단위, 끝의 `.` 는 1 단위."""
+        text = MK + G(1) + b"\x60" + b"A,A." + b"\x00"  # 2 + 2 + 2 + 1 = 7
+        self.assertEqual(run_space(text, 35)[:2], (wrap.SPACE_ORIG, 0))
+        self.assertEqual(run_space(text, 36)[:2], (-1, 1))

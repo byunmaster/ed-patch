@@ -64,9 +64,7 @@ def has_text_box(img) -> bool:
 
 def to_etc_town(e) -> None:
     """서장 필드 → 디버그 메뉴 → WARP → 디버그 마을."""
-    e.hold("select")
-    e.run(70)  # 진입키는 1초(60프레임) 이어서 — 짧게 누르면 안 열린다
-    e.hold(None)
+    e.open_debug()  # 기타 > 디버그(11-25)
     e.run(30)
     e.press("i", 4, 40)
     e.press("i", 4, 200)
@@ -75,9 +73,7 @@ def to_etc_town(e) -> None:
 
 def level_up(e, presses: int) -> None:
     """디버그 메뉴 LVL 항목을 I 로 연타한다(레벨 +1 / 약 10번)."""
-    e.hold("select")
-    e.run(70)
-    e.hold(None)
+    e.open_debug()  # 기타 > 디버그(11-25)
     e.run(30)
     e.press("down", 3, 12)
     for _ in range(presses):

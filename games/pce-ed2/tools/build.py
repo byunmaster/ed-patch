@@ -53,6 +53,7 @@ import package
 import quickmenu
 import cursorfix
 import cursorw
+import clippunct
 import hangpunct
 import narrowhan
 import repack
@@ -208,6 +209,7 @@ def _plan_one(rel, raw, tab: font.GlyphTable, dialogue_allowed: set[str] | None,
     dialogue.reset_marks()
     S = len(tab.map) if tab.map is not None else 0
     tab.local = {ch: S + k for k, ch in enumerate(local)}
+    assert S + len(local) <= font.TITLE_LEADS * font.PER_LEAD, (S, len(local))  # 지역 글리프 코드가 제목 띠 코드(리드 +TITLE_LEADS)와 안 겹친다
     pkg = bytes(common.track_data(rel, PKG_SECTORS))
     ch = [(a, b) for a, b in package.chunks(pkg) if pkg[a : a + 8] != package.SENTINEL]
     decoded = {a: package.decode_chunk(pkg, a, b)[0] for a, b in ch}
@@ -215,7 +217,7 @@ def _plan_one(rel, raw, tab: font.GlyphTable, dialogue_allowed: set[str] | None,
     for a, d in orig_decoded.items():
         if chapter.is_chapter_chunk(d):  # 장 제목 띠(장 카드)
             decoded[a] = chapter.blank(d) if rel in chapter.BLANK_RELS else chapter.edit(d, tab)  # 디버그·배틀 테스트 마을은 띠에 마을 제목 줄이 뜬다 — 장 제목 줄은 빈 칸으로(11-10)
-        elif systext.is_menu_chunk(d):  # 상점·예/아니오 메뉴 덩이
+        elif systext.is_menu_chunk(d):  # 상점·예/아니요 메뉴 덩이
             decoded[a] = systext.edit_menu_chunk(d, tab, MISSING_LABELS)
         else:  # 지명 라벨(패널 지명 · 왕국·도시 목록) — 정본에 없는 문구는 MISSING_LABELS 에 모은다
             decoded[a] = labels.edit_chunk(d, tab, MISSING_LABELS)
@@ -302,9 +304,10 @@ def _pkg_caps(raw, tab: font.GlyphTable) -> dict[int, int]:
     """패키지마다 **전부 번역했을 때** 꼬리에 남는 자리로 담을 수 있는 지역 글리프 수 — 정적 풀을 누구에게 먼저 줄지 정하는 눈금이다."""
     allc = set().union(*dialogue.package_chars().values()) if dialogue.package_chars() else set()
     tmp = font.GlyphTable()
+    tmp.first = set(tab.first)
     tmp.map = {
-        c: i for i, c in enumerate(sorted(set(tab.chars) | allc))
-    }  # 길이만 맞으면 되는 가짜 번호 — 압축률이 조금 다를 수 있다
+        c: i for i, c in enumerate(font.order(tmp.first) + sorted((set(tab.chars) | allc) - tmp.first))
+    }  # 길이만 맞으면 되는 가짜 번호 — 압축률이 조금 다를 수 있다(제목 글자는 앞쪽 번호)
     caps = {}
     dialogue.KEEP_MARKS = (
         False  # 용량 눈금은 타이밍 제어 없이 잰다(타이밍은 패키지별로 나중에 살릴 수 있을 만큼만)
@@ -336,7 +339,7 @@ def _missing_chars(rel, static: set[str]):
         d = package.decode_chunk(pkg, a, b)[0]
         for _li, _p, spk, txt in dialogue.candidates(rel, a, d):
             cnt.update(
-                set(c for c in "".join(txt + (spk or "")) if c not in " \u3000\n\f§") - static
+                set(c for c in "".join(txt + (spk or "")) if c not in " \u3000\n\f\v§") - static
             )
     for c in (
         codestr.chars_by_pkg().get(rel, set()) - static
@@ -463,8 +466,10 @@ def plan_program(
     lzring.reserve(prog)
     narrow.reserve(prog)
     hangpunct.reserve(prog)
+    clippunct.reserve(prog)
     kagi.reserve(prog)
     debugsw.reserve(prog)
+    debugsw.rows_new(tab.enc)  # 디버그 창 한글 이름의 글자를 수집 단계에서 모은다(마스터 11-30)
     narrow_font.install(
         prog
     )  # 반각 글꼴 표 — 문장부호·숫자를 원판 BIOS 모양으로(마스터 11-06 (다)안)
@@ -490,10 +495,12 @@ def plan_program(
         lzring.install(prog)  # 642 전용 512B 링 복호 변형(표식 덩이만 — 나머지는 원판 경로)
         narrow.install(prog)
         hangpunct.install(prog)  # 줄 끝 매다는 부호(. , ! ?)는 엔진 꺾음에서 4px 로 센다(마스터 11-22)
+        if not os.environ.get("ED_NO_CLIP"):
+            clippunct.install(prog)  # 줄 끝 `.` `,` 는 칸 오른쪽 4px 를 안 칠한다(틀 유지, 마스터 12-02)
         kagi.install(prog, kagi.codes_for(chars))
         debugsw.install(
-            prog
-        )  # 디버그 메뉴 숨김 제스처(필드에서 SELECT 1초) — 제품 롬에 들어간다(마스터 10-21 판정 19 A)
+            prog, tab.enc
+        )  # 디버그 메뉴 「기타 > 디버그」 항목 — 제품 롬에 들어간다(마스터 10-21 판정 19 A)
         if debugqa.enabled():  # QA 전용 보강(ED_DEBUG_QA=1 + qa-debug/test-* 꼬리표) — 제품 롬 불변
             debugqa.install(prog)
     return prog
@@ -664,7 +671,7 @@ def build(edits_path: Path | None, trim: bool, dialogue_on: bool = True) -> Path
     work_dir.mkdir(parents=True, exist_ok=True)
     iso = work_dir / f"{common.ROM_STEM}.iso"
     cue = work_dir / f"{common.ROM_STEM}.cue"
-    for p in (iso, cue, Path(str(iso) + ".src"), work_dir / f"{common.ROM_STEM}.iso.failed"):
+    for p in (iso, cue, Path(str(iso) + ".src"), Path(str(iso) + ".key"), work_dir / f"{common.ROM_STEM}.iso.failed"):
         if p.exists():
             p.unlink()
     try:
@@ -678,6 +685,9 @@ def build(edits_path: Path | None, trim: bool, dialogue_on: bool = True) -> Path
     src = Path(str(iso) + ".src")
     if src.exists():
         os.replace(src, Path(str(final) + ".src"))
+    key = Path(str(iso) + ".key")
+    if key.exists():
+        os.replace(key, Path(str(final) + ".key"))
     os.replace(iso, final)
     for leftover in work_dir.iterdir():
         leftover.unlink()
@@ -721,8 +731,12 @@ def _build(edits_path, iso: Path, cue: Path, trim: bool, dialogue_on: bool = Tru
         check_full_layout(iso, cue)
     raw = load_edits(edits_path) if edits_path else []
 
-    def attempt(margin: int):
-        """한 번의 계획 — 정적 풀 여유 `margin` 으로 글자를 고르고 끝까지 계획한다. 풀이 넘치면 `hook.PoolOverflow`."""
+    caps_memo: dict = {}
+
+    def attempt(margin: int, probe: bool = False):
+        """한 번의 계획 — 정적 풀 여유 `margin` 으로 글자를 고르고 끝까지 계획한다. 풀이 넘치면 `hook.PoolOverflow`.
+        `probe` = 여유 탐색용 — 풀이 넘치는지만 본다(번호 확정 직후 본 프로그램 계획을 먼저 돌려 `PoolOverflow` 를 낸다). 3차 계획(패키지 지역 글리프 이분 탐색, 한 번에 ~280초)은
+        본 프로그램 계획에 영향이 없어(실측: 같은 +N 초과) 건너뛴다 — 여유가 정해진 뒤 한 번만 끝까지 돈다(11-27 중복 제거: 34분 → 약 10분, 결과 바이트 불변)."""
         tab = font.GlyphTable()
         plan_packages(raw, tab)  # ① 수집 — 글자를 모은다(패키지 · 시스템 문구)
         battlecode.collect(tab)  # 본편 밖(배틀 테스트 씬) 코드 문장의 글자도 정적 풀로
@@ -732,7 +746,10 @@ def _build(edits_path, iso: Path, cue: Path, trim: bool, dialogue_on: bool = Tru
             dialogue_on
         ):  # 대사 — 글리프 풀 예산 안에서 쓸 글자를 정하고, 그 글자만 쓰는 줄을 번역한다
             cap = hook.pool_capacity(prog0) - margin
-            caps = _pkg_caps(raw, tab)
+            ck = tuple(tab.chars)  # 수집 뒤 글자 목록이 같으면 눈금도 같다 — 여유 탐색 시도마다 25초씩 다시 재던 것을 한 번만
+            if ck not in caps_memo:
+                caps_memo[ck] = _pkg_caps(raw, tab)
+            caps = dict(caps_memo[ck])
             allowed = dialogue.choose(set(tab.chars), cap - len(tab.chars), caps)
             plan_packages(raw, tab, allowed)
         dialogue.STATS.clear()
@@ -740,6 +757,9 @@ def _build(edits_path, iso: Path, cue: Path, trim: bool, dialogue_on: bool = Tru
         MARKS_PARTIAL.clear()
         chars = tab.freeze()  # ② 번호 확정(코드포인트순, 결정적)
         glyph24 = [font.pool_glyph(ch) for ch in chars]
+        if probe:
+            plan_program(tab, glyph24, chars)
+            return None
         plan = plan_packages(
             raw, tab, set(tab.map), local=dialogue_on
         )  # ③ 같은 계획을 진짜 코드로 다시(+ 패키지별 지역 글리프)
@@ -749,7 +769,7 @@ def _build(edits_path, iso: Path, cue: Path, trim: bool, dialogue_on: bool = Tru
     margin = POOL_MARGIN
     while True:  # 정적 풀이 넘치면(수집 뒤 늘어난 글자) 여유를 그만큼 늘려 처음부터 다시 — 상수 여유가 모자라도 빌드가 안 깨진다
         try:
-            tab, plan, prog, glyph24, chars = attempt(margin)
+            attempt(margin, probe=dialogue_on)
             break
         except hook.PoolOverflow as e:
             if not dialogue_on:
@@ -760,11 +780,12 @@ def _build(edits_path, iso: Path, cue: Path, trim: bool, dialogue_on: bool = Tru
         for step in (8, 4, 2, 1):
             while margin - step >= POOL_MARGIN - 16:
                 try:
-                    tab2, plan2, prog2, glyph242, chars2 = attempt(margin - step)
+                    attempt(margin - step, probe=True)
                 except hook.PoolOverflow:
                     break
                 margin -= step
-                tab, plan, prog, glyph24, chars = tab2, plan2, prog2, glyph242, chars2
+    tab, plan, prog, glyph24, chars = attempt(margin)  # 정해진 여유로 끝까지 한 번
+    if dialogue_on:
         print(f"  글리프 풀 여유 {margin} · 정적 글리프 {len(chars)}자")
     if dialogue_on:
         print(
@@ -829,6 +850,9 @@ def _build(edits_path, iso: Path, cue: Path, trim: bool, dialogue_on: bool = Tru
     import romtag
 
     romtag.stamp(str(iso))
+    import buildkey
+
+    buildkey.stamp(str(iso), trim, dialogue_on, edits_path)
     print(f"빌드 OK: {iso}  sha1 {common.sha1_of(iso)}")
 
 

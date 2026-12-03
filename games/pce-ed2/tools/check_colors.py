@@ -31,13 +31,13 @@ def colors(s: str) -> list[str]:
 
 
 def _kanma_colors(m: bytes) -> list[tuple]:
-    """章間 평문 메시지의 색 제어 — 이 스크립트는 `17 …이름… 18` 이 이름 상자라 글 쪽 규칙(`17`=`15 04`)과 달라 그대로 열로 센다."""
+    """章間 평문 메시지의 색 제어(속도 `15 pp` 는 뺀다) — 이 스크립트는 `17 …이름… 18` 이 이름 상자라 글 쪽 규칙(`17`=`15 04`)과 달라 그대로 열로 센다."""
     out, i = [], 0
     while i < len(m):
         a = m[i]
         if a < 0x20:
             n = 1 + (1 if a in (0x0C, 0x15, kanma.NARROW_CODE) else 0)  # `NARROW_CODE`(8px 전진 부호·숫자) 뒤 한 바이트는 도안 색인
-            if a in (0x14, 0x15, 0x17, 0x18):
+            if a in (0x14, 0x17, 0x18):  # 0x15 는 막간에서 글자 속도(`15 pp`, `kanma_speed` 가 원판 찍는 시간에 맞춰 일부러 바꾼다) — 색이 아니다(12-01)
                 out.append(tuple(m[i : i + n]))
             i += n
         else:

@@ -8,6 +8,7 @@
 
 import glob
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -40,6 +41,11 @@ def main() -> int:
             for src, v in cp:
                 if pat in v:
                     bad.append((r["id"], f"{src} 에 「{pat}」 — {r['판정'][:50]}"))
+        for pat in r.get("forbid_re", []):
+            nf += 1
+            for src, v in cp:
+                if re.search(pat, v):
+                    bad.append((r["id"], f"{src} 에 /{pat}/ — {r['판정'][:50]}"))
         for q in r.get("require", []):
             nr += 1
             v = by.get(q["block"])

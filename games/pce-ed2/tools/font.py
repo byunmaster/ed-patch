@@ -23,6 +23,7 @@ PER_LEAD = 220
 LEAD0 = 0xF0
 TRAIL0 = 0x24
 MAX_LEADS = 9  # F0~F8 (F9 는 뒤에 동적 조사용으로 비운다 — ED1 규약)
+TITLE_LEADS = 5  # 제목 띠 글자는 같은 글리프를 리드 +5 코드(번호 +1100)로 쓴다 — 훅이 한 행 안 내리고 그린다. 정적 글리프는 리드 F0~F3 만 쓰므로(716자) 지역 글리프(S+k)와도 안 겹친다
 BASELINE_ROW = 11  # BDF 의 y=0(베이스라인)이 셀 11행
 
 _cache: dict[int, tuple[int, int, int, int, list[str]]] | None = None
@@ -246,16 +247,17 @@ def mark_josa(text: str) -> str:
 
 def flags(ch: str) -> int:
     """글자의 훅용 플래그 — 받침 있는 한글이면 FLAG_BATCHIM."""
-    if ch in "」』" and any(pool_glyph(ch)[22:24]):  # 옛 도안(D판)은 가로줄이 행 11 이라 한 행 내려 그린다 — 마스터 11-25 도안은 행 0~10 안이라 플래그 없이 그대로
-        return FLAG_DOWN
-    return FLAG_BATCHIM if "가" <= ch <= "힣" and (ord(ch) - 0xAC00) % 28 else 0
+    # 🔴 마스터 11-28 「한글을 전체적으로 1px 아래로」 — 글리프 풀의 모든 글자에 FLAG_DOWN(훅이 한 행 낮게 그린다). 한글 잉크는 행 0~10 → 1~11,
+    #   원판 BIOS 라틴·숫자(행 1~11)와 바닥선이 같다(`pack` 이 행 11 을 쓰는 옛 도안은 미리 한 행 올려 두어 순이동 0).
+    base = FLAG_DOWN
+    return base | (FLAG_BATCHIM if "가" <= ch <= "힣" and (ord(ch) - 0xAC00) % 28 else 0)
 
 
 def pack(g24: bytes, flag: int = 0) -> bytes:
     """24B(행당 2B, 아래 4비트 0) → 16B. 글리프는 11×11(행 11·열 11 은 늘 빈다 — 11px 원천 글꼴) —
     앞 11B = 행 0~10 의 위 8비트(열 0~7), 뒤 5B = 행 0~10 의 아래 3비트(열 8~10)를 행 순서대로 이은 33비트 + 0 채움."""
-    if flag & FLAG_DOWN:
-        assert not any(g24[:2]), "FLAG_DOWN 글리프는 행 0 이 비어야 한다"
+    if flag & FLAG_DOWN and any(g24[22:24]):  # 행 11 까지 쓰는 글리프(옛 도안 D판 」 — 가로줄이 행 11)는 한 행 올려 저장 → 훅이 내려 그려 제자리(순이동 0)
+        assert not any(g24[:2]), "행 11 을 쓰는 FLAG_DOWN 글리프는 행 0 이 비어야 한다"
         g24 = g24[2:] + b"\0\0"
     rows = [int.from_bytes(g24[2 * r : 2 * r + 2], "big") >> 4 for r in range(12)]  # 행당 12비트(열 0 = 최상위)
     assert rows[11] == 0, "행 11 은 비어야 한다(11×11 묶음)"
@@ -313,15 +315,16 @@ class GlyphTable:
 
     def __init__(self):
         self.chars: set[str] = set()
+        self.first: set[str] = set()  # 제목 띠 글자 — 번호를 맨 앞(0~)에 몰아 줘야 +TITLE_LEADS 리드 코드가 코드 공간 안에 든다
         self.map: dict[str, int] | None = None
         self.local: dict[str, int] = {}  # 패키지 지역 글리프(글자 → 코드 번호 S+k) — 패키지마다 갈아 끼운다
 
     def freeze(self) -> list[str]:
-        order_ = order(self.chars)
+        order_ = order(self.first) + order(self.chars - self.first)
         self.map = {ch: i for i, ch in enumerate(order_)}
         return order_
 
-    def enc(self, text: str, space: int = 0x60) -> bytes:
+    def enc(self, text: str, space: int = 0x60, title: bool = False) -> bytes:
         text = mark_josa(text)  # 「!!」 도 반각 `!` 두 글자(마스터 11-14 규칙 1-1 개정 — 합자 글리프 폐지)
         out = bytearray()
         for ch in text:
@@ -342,9 +345,13 @@ class GlyphTable:
                 out += b"\x13\x0d"  # 쪽 넘김(`13` 뒤 줄바꿈)
             elif self.map is None:
                 self.chars.add(ch)
+                if title:
+                    self.first.add(ch)
                 out += code(0)
             elif ch in self.map:
-                out += code(self.map[ch])
+                if title:
+                    assert self.map[ch] < len(self.first), (ch, self.map[ch])  # 제목 글자는 앞쪽 번호
+                out += code(self.map[ch] + (TITLE_LEADS * PER_LEAD if title else 0))
             else:
                 out += code(self.local[ch])
         return bytes(out)

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hangset
 import layout
 
 BANK = 0x6C
@@ -17,9 +18,22 @@ SEAM_OLD = bytes.fromhex("a5790a3ac575")
 STUB_OFF = 0x1FE0
 STUB_ORG = 0x6000 + STUB_OFF
 RET = 0x67D7
-STUB = bytes.fromhex(
-    "a5f9 c92e f00c c92c f008 c921 f004 c93f d005 a573 1a 8575 a579 0a 3a c575"
-) + bytes([0x4C, RET & 0xFF, RET >> 8])
+
+
+def _stub() -> bytes:
+    """`LDA $F9` 뒤 부호마다 `CMP`/`BEQ`(맞으면 매달림 블록), 마지막은 `BNE`(아니면 원래 검사) — 집합은 `hangset.HANG`."""
+    chars = [ord(c) for c in hangset.HANG]
+    n = len(chars)
+    out = bytearray([0xA5, 0xF9])
+    for i, c in enumerate(chars):
+        out += bytes([0xC9, c]) + (
+            bytes([0xF0, 4 * (n - 1 - i)]) if i < n - 1 else bytes([0xD0, 0x05])
+        )
+    out += bytes.fromhex("a573 1a 8575 a579 0a 3a c575")
+    return bytes(out) + bytes([0x4C, RET & 0xFF, RET >> 8])
+
+
+STUB = _stub()
 
 
 def reserve(prog: layout.Prog) -> int:
@@ -31,4 +45,9 @@ def install(prog: layout.Prog) -> None:
     assert prog.o(BANK, SEAM, 6) == SEAM_OLD, "줄 끝 검사 원본 바이트가 다르다"
     assert prog.o(BANK, STUB_OFF, len(STUB)) == b"\xff" * len(STUB), "꼬리 칸이 비어 있지 않다"
     prog.put(BANK, STUB_OFF, STUB, "hangpunct stub")
-    prog.put(BANK, SEAM, bytes([0x4C]) + STUB_ORG.to_bytes(2, "little") + b"\xea\xea\xea", "hangpunct seam $67D1")
+    prog.put(
+        BANK,
+        SEAM,
+        bytes([0x4C]) + STUB_ORG.to_bytes(2, "little") + b"\xea\xea\xea",
+        "hangpunct seam $67D1",
+    )

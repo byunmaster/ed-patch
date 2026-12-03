@@ -143,6 +143,8 @@ def center_findings(o: str, k: str) -> dict[str, int]:
         t = m.group(2)
         tail = len(t) - len(t.rstrip(".,…"))
         lp, rp = padpx(m.group(1)), padpx(m.group(3)) + (typeset.px(t[len(t) - tail :]) if tail else 0)
+        if CHAPTER.match(t):  # 장 제목 띠 왼쪽 여백의 ASCII 공백은 `20`(8px 그려 지움 — `chapter._pad_left`, 12-02 줄 맨 앞 `60` 제거) — 오른쪽 여백의 `60`(4px)과 다르다
+            lp = sum(12 if c == "\u3000" else 8 for c in m.group(1))
         tpx = typeset.px(t) + (4 * t.count(" ") if CHAPTER.match(t) else 0)  # 장 제목 띠의 낱말 사이는 ASCII 공백 `20`(8px 그려서 지움 — 모델의 공백은 4px 라 4px 씩 더한다, 11-10)
         if lp + tpx + rp == chapter.BAND_PX and True:  # 장 제목 띠(14칸=168px): 화면 띠 안쪽이 8px 더 넓다 — 그만큼을 뺀 값으로 잰다
             lp -= chapter.BAND_SLACK_PX

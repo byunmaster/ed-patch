@@ -51,8 +51,14 @@ def _pad(px: int) -> bytes:
 
 
 def _pad_left(px: int) -> bytes:
-    """왼쪽 여백 — 4px 짜투리 `60`(안 그려진다)은 띠 맨 왼쪽 끝 8px 안에만 둔다(어느 제목도 그 칸엔 잉크가 없어 앞 제목 잔상이 안 남는다), 나머지는 그려서 지우는 `a0`."""
+    """왼쪽 여백 — **그리지 않는 공백 `60`(4px)을 줄 맨 앞에 두지 않는다**(12-02 마스터 QA: 네리아 입장 때 장 제목 글이 띠 안에서 4px 왼쪽으로 밀린 캡처 —
+    밀림 양 실측 3.85px = `60` 한 칸. 띠 가로 스크롤(BXR)은 래스터 구간마다 상수 0 으로 써서 원인이 못 된다(뱅크 0x68 `$52B0~` 실측). 줄 맨 앞 4px 가 안 그려지는 칸이면
+    엔진의 펜 시작 위상에 따라 달라질 수 있어, 4px 짜투리는 그려서 지우는 ASCII 공백(`20`, 8px) 둘 = 16px = `a0`(12px) 하나 + 4px 로 채운다(폭 동일, 미재현 방어)."""
     n12, rest = divmod(px, CELL_PX)
+    if rest == 4 and n12 >= 1:
+        return bytes([PAD]) * (n12 - 1) + bytes([ASCII_SP]) * 2
+    if rest == 8:
+        return bytes([PAD]) * n12 + bytes([ASCII_SP])
     return bytes([SPACE]) * (rest // SPACE_PX) + bytes([PAD]) * n12
 
 
@@ -96,9 +102,9 @@ def lines(orig: bytes, tab, cells: bool = False) -> list[bytes]:
         words = title.split(" ")
         out.append(
             _pad_left(left)
-            + tab.enc(num, space=PAD)
+            + tab.enc(num, space=PAD, title=True)
             + bytes([PAD])
-            + b"".join(tab.enc(w, space=SPACE) + (bytes([ASCII_SP]) if k < len(words) - 1 else b"") for k, w in enumerate(words))
+            + b"".join(tab.enc(w, space=SPACE, title=True) + (bytes([ASCII_SP]) if k < len(words) - 1 else b"") for k, w in enumerate(words))
             + _pad_right(extra - left)
         )
     return out

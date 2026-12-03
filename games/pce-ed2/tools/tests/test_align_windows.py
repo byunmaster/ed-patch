@@ -30,9 +30,11 @@ class Align(unittest.TestCase):
         out = dialogue.align_windows("하나 둘 셋. 넷 다섯 여섯.", "あ。い。{13}\nう。え。")
         self.assertEqual(out, "하나 둘 셋.\f넷 다섯 여섯.")  # 문장 수가 다르고 쪽 가름이 없는 한 덩이는 원판 비율에 가까운 문장 끝에 가른다
 
-    def test_count_mismatch_with_marks_left_alone(self):
+    def test_count_mismatch_with_marks_realigned_by_content(self):
         txt = "하나.\f둘. 셋. 넷."
-        self.assertEqual(dialogue.align_windows(txt, "あ。{13}\nい。{13}\nう。"), txt)  # 한글 문장 수와 원판 문장 수가 다르고 쪽 가름이 이미 있으면 안 건드린다
+        # 마스터 11-29: 기존 쪽 가름 위치를 지키지 않고 원판 창 내용(길이 짝)대로 다시 가른다 — 창 수는 원판 그대로(3)
+        out = dialogue.align_windows(txt, "あ。{13}\nい。{13}\nう。")
+        self.assertEqual(out.count("\f"), 2)
 
     def test_enough_windows_unchanged(self):
         txt = "가나.\f다라."

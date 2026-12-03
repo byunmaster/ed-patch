@@ -23,7 +23,8 @@ class Kagi(unittest.TestCase):
         for ch, rows in DOT.items():
             g = font.unpack(font.pack(font.glyph(ch)))
             got = ["".join("#" if int.from_bytes(g[2 * r : 2 * r + 2], "big") & (0x8000 >> c) else "." for c in range(8)) for r in range(12)]
-            self.assertEqual(got, rows, ch)
+            want = rows if any(rows[-1]) and "#" in rows[-1] else ["." * 8] + rows[:-1]  # 11-28: 행 11 이 비면 글리프 전체가 한 행 아래
+            self.assertEqual(got, want, ch)
             self.assertTrue(all(not int.from_bytes(g[2 * r : 2 * r + 2], "big") & 0x00FF for r in range(12)), "8열 밖 잉크")
 
     def test_fixed_slots_are_outside_the_dynamic_copy_and_the_debug_code(self):
@@ -51,10 +52,10 @@ class Kagi(unittest.TestCase):
         g = font.glyph("‼")
         got = ["".join("#" if int.from_bytes(g[2 * r : 2 * r + 2], "big") & (0x8000 >> c) else "." for c in range(12)) for r in range(12)]
         self.assertEqual(got[0], "." * 12)
-        self.assertEqual(got[1], "##...##.....")
-        self.assertEqual(got[8], "." * 12)
-        self.assertEqual(got[11], "." * 12)
-        self.assertEqual(got[9], got[1])
+        self.assertEqual(got[1], "." * 12)  # 11-28: 한 행 아래
+        self.assertEqual(got[2], "##...##.....")
+        self.assertEqual(got[9], "." * 12)
+        self.assertEqual(got[10], got[2])
         self.assertEqual(sum(r.count("#") for r in got), 9 * 4)
 
     def test_advance_is_8px(self):

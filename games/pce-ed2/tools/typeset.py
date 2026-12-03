@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared"))
 from text import krwrap
 
 import font
+import hangset
 import linemetrics
 
 WIDTH = 14.0001
@@ -36,7 +37,7 @@ def px(line: str) -> int:
 
 
 def ink(s: str) -> str:
-    return "".join(c for c in s if c not in " \u3000\n\f§")
+    return "".join(c for c in s if c not in " \u3000\n\f\v§")
 
 
 def spaced(text: str) -> str:
@@ -66,7 +67,7 @@ def spaced(text: str) -> str:
 LIMIT_PX = 14 * 12
 
 
-HANG = "., !?".replace(" ", "")  # 줄 끝 매다는 부호 — 엔진 꺾음 판정에서 폭 4px 로만 센다(마스터 11-22 「마침표는 판정에서 빼고 오른쪽을 살짝 침범하는 건 허용」, PCE I 과 같은 집합). `tools/hangpunct.py`
+HANG = hangset.HANG  # 줄 끝 매다는 부호 — 엔진 꺾음 판정에서 폭 4px 로만 센다(마스터 11-22 「마침표는 판정에서 빼고 오른쪽을 살짝 침범하는 건 허용」, PCE I 과 같은 집합). `tools/hangpunct.py`
 HANG_PX = 4
 
 
@@ -109,6 +110,18 @@ def _lay(chunk: str, w: float, lines: int = LINES) -> list[list[str]]:
         linemetrics.PAGE_LINES = old
 
 
+def _uses_hang(mine: list[list[str]], base: list[list[str]], w: float) -> bool:
+    """`mine` 에서 줄어든 줄 중에 **끝 부호를 8px 로 세면 한 줄 폭을 넘는** 줄이 있나 — 줄 끝 매다는 부호 허용(`hangpunct`)이 있어야 한 줄이 되는 짜임."""
+    for pm, pb in zip(mine, base, strict=True):
+        if (
+            len(pm) < len(pb)
+            and any(px(ln) > w * 12 >= fit_px(ln) for ln in pm)
+            and not any(re.search(r"[.?!…] ", ln) for ln in pm)  # 한 줄에 문장 둘을 잇는 쪽은 뺀다(규칙 2-16 f — 문장 끝 경계가 줄 끝에서 사라진다)
+        ):
+            return True
+    return False
+
+
 def _lay_n(chunk: str, w: float, lines: int) -> list[list[str]]:
     """krwrap 조판을 기본으로 하고, 규칙 2-16 지표(`linemetrics`)에 걸리는 구간만 규칙을 아는 자체 흐름(`linemetrics.flow`)으로 다시 짠다 —
     지표가 줄고 쪽 수가 안 늘 때만 채택한다. 공용 krwrap 은 손대지 않는다(동결)."""
@@ -126,7 +139,18 @@ def _lay_n(chunk: str, w: float, lines: int) -> list[list[str]]:
         and len(mine) <= len(base)
         and (linemetrics.window_stats(base)[0] or not linemetrics.window_stats(mine)[0])  # 마지막 창에 한 어절만 남는 새 꼴은 만들지 않는다
         and not linemetrics.regress(base, mine)  # f 퇴행 금지 — 새로 생긴 끊김이 덩어리를 가르거나 한 줄 문장을 가르면 이 고침은 버린다
-        and linemetrics.count(linemetrics.chunk_metrics(mine)) < linemetrics.count(linemetrics.chunk_metrics(base))
+        and (
+            linemetrics.count(linemetrics.chunk_metrics(mine)) < linemetrics.count(linemetrics.chunk_metrics(base))
+            # 줄 끝 매다는 부호를 허용하면(마스터 11-26 「마침표가 좀 침범하더라도 한 줄에」 — 「온리크 공국, 라누라 왕국, / 솔디스 왕국, 모레스톤 공화국.」) 줄이 줄어드는 짜임이 생긴다 —
+            # 지표가 같아도 줄 수가 줄면 채택한다(이름이 줄에서 안 갈린다)
+            or (
+                linemetrics.count(linemetrics.chunk_metrics(mine)) <= linemetrics.count(linemetrics.chunk_metrics(base))
+                and len(mine) == len(base)
+                and all(pm == pb or len(pm) < len(pb) for pm, pb in zip(mine, base, strict=True))  # 줄이 준 쪽만 바뀐다(다른 쪽은 그대로)
+                and any(len(pm) < len(pb) for pm, pb in zip(mine, base, strict=True))
+                and _uses_hang(mine, base, w)  # 줄 끝 부호 허용이 있어야 닿는 짜임만 — 그 밖의 줄 줄임(문장 둘을 한 줄에 잇기 등)은 이번에 건드리지 않는다(규칙 2-16 f 퇴행)
+            )
+        )
     ):
         cand = mine
     cand = linemetrics.fix_tail_orphans(cand, fit)  # 쪽 끝 한 어절 줄(a)은 앞 줄 끝 어절을 내려 두 어절로
@@ -205,6 +229,12 @@ def _pages(text: str, headed: bool) -> list[list[str]]:
     out: list[list[str]] = []
     for ci, chunk in enumerate(text.split("\f")):
         hd = headed and ci == 0  # 쪽 가름(`\f`) 뒤 쪽은 화자 머리가 없다
+        if "\v" in chunk:  # 하드 개행(`\v`, 나열 창 — 원판이 항목마다 한 줄, 마스터 11-27): 줄이 다 들어가면 그대로 두고, 안 들어가면 공백으로 흘려 짠다
+            hard = [ln.strip() for ln in chunk.split("\v")]
+            if all(hard) and len(hard) <= (LINES if hd else LINES_HEADLESS) and all(fit_px(ln) <= WIDTH * 12 and not engine_wraps(ln) for ln in hard):
+                out.append(hard)
+                continue
+            chunk = " ".join(hard)
         first = _lay_kinds(chunk, WIDTH, hd)
         pgs = first
         for w in (WIDTH - 1 / 3, WIDTH - 2 / 3, WIDTH - 1):

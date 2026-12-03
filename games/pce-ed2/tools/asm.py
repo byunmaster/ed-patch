@@ -42,6 +42,7 @@ OPS = {
     ("AND", "zp"): 0x25,
     ("ORA", "imm"): 0x09,
     ("EOR", "imm"): 0x49,
+    ("EOR", "zp"): 0x45,
     ("ASL", "imp"): 0x0A,
     ("ASL", "zp"): 0x06,
     ("LSR", "imp"): 0x4A,
