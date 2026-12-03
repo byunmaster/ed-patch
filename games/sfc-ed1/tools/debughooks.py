@@ -149,6 +149,7 @@ def wall_code(org: int, rf: int = 0) -> bytes:
             f"AD {_lo(MAGIC)} C9 A5 D0 ^off AD {_lo(MAGIC + 1)} C9 5A D0 ^off",
             "22 %RF",  # 새 게임 워프가 남긴 스토리 관문 플래그가 있으면 첫 걸음에 되돌린다(`sysdebug.restore_code`)
             f"AD {_lo(WALL)} F0 ^off",
+            "AF 19 42 00 29 0F F0 ^off",  # 하드웨어 패드(`$4219` 방향 비트)에 눌린 방향이 없으면 — 이벤트가 `$11FC` 를 써서 주인공을 걷게 하는 자동 이동 — 덮지 않는다(원판이 벽에 부딪혀 방향을 바꾸며 가는 경로가 그대로 가게, 마스터 12-03)
             "AD FC 11 29 0F 8D 0E 15",  # 눌린 방향 → 이동 방향
             "@off",
             "28 6B",
