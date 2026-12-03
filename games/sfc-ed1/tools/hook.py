@@ -160,6 +160,7 @@ DRAIN_MAX = 8  # 한 프레임에 올릴 글리프 수 — 32B×2 씩이라 여�
 # 🔴 슬롯 한도(2026-10-20 qa 「기다 . 주시옵소서」): 한 쪽이 쓰는 슬롯은 합성 칸 수(칸 배열 17×4 = 68)가 상한이고, 거기에 고정 칸(HUD 지명·파티 이름 — 실측 최대 2, 메뉴에선 더)을
 #    예산으로 얹은 값이 슬롯 수 안에 들어야 **지금 쪽은 반드시 자기 슬롯을 갖는다**(앞 쪽 사본 보호는 `V_LM` 2단계로 양보). 넘으면 빌드가 선다.
 PAGE_CELLS = 68
+LIST_N = 48  # 목록 이름 글자 링 길이(`V_LIST`). 11-29 에 76 으로 늘려 봤으나 링이 풀(150)을 영구히 잠가 모드 0 배정이 더 자주 실패한다고 보아 되돌렸다
 PIN_BUDGET = 32
 PHASE2 = os.environ.get("ED_NO_PHASE2") != "1"  # 조사용: 2단계 배정을 끄고 옛 동작(한 바퀴 실패 시 그냥 뺏기)과 대조한다 — 시험 빌드 전용
 
@@ -536,10 +537,10 @@ def build_payload(
         # 🔴 목록 줄 이름 글자 보호(2026-11-07 상점 「?」): 목록 창(아이템·주문 이름)은 칸 배열을 질문 창이 덮은 뒤에도 화면에 남는데, 그 칸은 `vwf_live`(지금 칸 배열 + 앞 창 사본)에
         #    안 들어 다음 글자(질문 끝 「?」)가 그 슬롯을 재사용해 이름 첫 글자가 「?」로 보인다(원판은 정적 글꼴이라 안 일어난다). 이름 복사(`namecopy`·`spellcopy`)가 잡은 글자 코드를
         #    최근 48개 링에 남기고 `vwf_live` 가 모드 0 에서 같이 지킨다 — 닫는 시점을 몰라도 링이라 알아서 비켜 간다(고정 칸과 달리 풀을 영구히 안 먹는다).
-        "V_LIST": vb + 117,  # 48B 링: 최근 목록 이름 글자의 슬롯 코드
-        "V_LIDX": vb + 165,  # 링 쓰기 위치(0~47)
+        "V_LIST": vb + 117,  # LIST_N B 링: 최근 목록 이름 글자의 슬롯 코드 — 목록 한 쪽 = 이름 여섯 줄이 칸 배열을 줄마다 덮어 쓰므로 쪽 전체(줄 6 × 칸 ≤ 12)를 지켜야 한다
+        "V_LIDX": vb + 117 + LIST_N,  # 링 쓰기 위치(0~LIST_N-1)
     }
-    var_end = vb + 166
+    var_end = vb + 118 + LIST_N
     if var_end - VAR >= 741:
         raise SystemExit(f"WRAM 무손상 구간(741B)을 넘는다: {var_end - VAR}B (슬롯 {nslot}개)")
     assert len(vram) == nslot
@@ -1059,7 +1060,7 @@ def build_payload(
             a.pha()
             a.op("lda", addr=kv["V_LIDX"], mode="long")
             a.inc()
-            a.cmp(imm=48)
+            a.cmp(imm=LIST_N)
             a.bcc(label=f"{pre}_lok")
             a.lda(imm=0x00)
             a.label(f"{pre}_lok")
@@ -1713,7 +1714,7 @@ def build_payload(
         a.label("d_listclr")
         a.op("sta", addr=kv["V_LIST"], mode="longx")
         a.inx()
-        a.cpx(imm=48, m16=True)
+        a.cpx(imm=LIST_N, m16=True)
         a.bne(label="d_listclr")
         a.lda(imm=0x00)
         a.op("sta", addr=kv["V_LIDX"], mode="long")
@@ -1964,6 +1965,7 @@ def build_payload(
                 "nslot": nslot,
                 "PHASE2": PHASE2,
                 "xfrom": xfrom,
+                "LIST_N": LIST_N,
                 "QN": QN,
                 "GLYPH_BASE": GLYPH_BASE,
                 "GLYPH_BASE2_X": GLYPH_BASE2_X,

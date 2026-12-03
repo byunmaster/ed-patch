@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import battle_ui  # noqa: E402
 import sysdebug as S  # noqa: E402
 
-EXT = {"LMAP": 0x3FF000, "TABLE": 0x3FE000, "S2": 0x02FF7B, "S3": 0x02FF7F, "S4": 0x02FF83, "S6": 0x02FFA0}
+EXT = {"LMAP": 0x3FF000, "TABLE": 0x3FE000, "S2": 0x02FF7B, "S3": 0x02FF7F, "S4": 0x02FF83, "S6": 0x02FFA0, "S13": 0x02FFB0}
 
 
 class Asm(unittest.TestCase):

@@ -27,11 +27,10 @@ ROWS = [
         "flag",
         0x30,
     ),  # 원판 사쿠사쿠 1·2 — 얻는 경험치·골드 2배 + 레벨업 성장 값 2배
-    ("<1f>맵공개 ＯＦＦ", "<1f>맵공개 ＯＮ", "flag", 0x40),  # 오토매핑
     # 켜고 끄는 줄을 위에 모으고 실행형 줄은 그 아래(마스터 11-27 가이드)
     ("<1f>경험치 ＵＰ", "<1f>경험치 ＵＰ", "act", "exp"),
-    ("<1f>소지금 1만", "<1f>소지금 1만", "act", "money"),
-    ("<1f>워프", "<1f>워프", "act", "warp"),  # 워프 → 아이템 순서(마스터 11-28 「순서 항상 지켜줘」)
+    ("<1f>소지금 1만 UP", "<1f>소지금 1만 UP", "act", "money"),
+    ("<1f>워프 개방", "<1f>워프 개방", "act", "warp"),  # 워프 → 아이템 순서(마스터 11-28 「순서 항상 지켜줘」)
     ("<1f>아이템", "<1f>아이템", "act", "item"),
 ]
 PAGE_PREV, PAGE_NEXT = "<1f>이전 쪽", "<1f>다음 쪽"
@@ -41,6 +40,8 @@ ITEM_TAB = 0xD4CE60
 CUR2 = 0x7FF812  # 아이템 목록 쪽 번호
 CUR3 = 0x7FF813  # 아이템 목록 커서
 CUR4, CUR5 = 0x7FF814, 0x7FF815  # 번호 계산 임시 · 고른 번호
+RF = 0x7FF816
+IFL, LRK, IFL2 = 0x7FF817, 0x7FF818, 0x7FF819  # 아이템 목록 열림 표지(5A·A5 쌍) · ←→ 눌림(1=오른쪽 2=왼쪽) — 입력 루프 훅(`lr_stub`)이 쓴다  # 0 = 창을 새로 그린다 · 1 = 이미 떠 있는 창의 줄 글자만 다시 그린다(`$C0:D6EE`) — 마스터 11-29 「디버그창은 뭘 선택하더라도 창 자체가 다시 그려지지 않아야」
 CHARS = [ENTRY_LABEL, PAGE_PREV, PAGE_NEXT] + [t for r in ROWS for t in r[:2]]
 
 TRAMP = 0xC0FED0  # `JML dbg_main` (4B) — 뱅크 $C0 빈 자리(전부 $FF, 제품 스텁 `$C0:FD60~FED0` 바로 뒤, `$C0:FF00` 앞)
@@ -64,6 +65,8 @@ def _lda(a, x):
 
 
 def _se(a, n):
+    if n == 3:
+        return  # 선택(확인) 효과음은 입력 루프(`$C1:E34C` → SE 4)가 줄을 고르는 순간 이미 낸다 — 여기서 SE 3 을 더 내면 엉뚱한 소리가 겹친다(마스터 11-29 「효과음이 적절하지 않은 것」)
     _lda_i(a, n)
     _jsl(a, 0xC007A1)  # 소리
 
@@ -83,17 +86,36 @@ def _jsl(a, x):
     a.raw(0x22, x & 255, (x >> 8) & 255, x >> 16)
 
 
+def _release(a, name):
+    """눌린 버튼이 다 떼어질 때까지 한 프레임씩 기다린다(`jsl $C0:08E1` + `$0028|$0029` — 원판 전투설정 토글이 닫히기 전에 쓰는 그 기다림, `$C0:E6EE~E6F8`).
+    입력 루프(`$C1:E271`)를 선택 직후 곧장 다시 부르면 아직 눌린 A 가 한 번 더 선택으로 읽혀 아이템이 둘씩 들어가고 효과음이 겹쳤다(마스터 11-29, 12프레임 누름으로 재현)."""
+    a.label(name)
+    _jsl(a, 0xC008E1)
+    _lda(a, 0x0028)
+    a.raw(0x0D, 0x29, 0x00)  # ora $0029
+    a.br(0xD0, name)  # bne
+
+
 def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 0)) -> bytes:
     """`dbg_main` — 기타 창 선택 분기에서 RTS 로 들어온다. blk/blk_on = 끔·켬 블록 주소."""
     ibase, isize, ipages = ipg
     a = dp.Asm()
     a.raw(0xE2, 0x30)  # sep #$30
     _jsl(a, 0xC08E95)  # 기타 창을 닫는다(원판 전투설정 갈래도 이렇게 시작한다)
-    a.br(0x80, "redraw")  # bra
+    a.br(0x80, "full0")  # bra
     a.label(
         "again"
-    )  # 줄을 고른 뒤 다시 그릴 때 — 먼저 창을 닫아 `$C0:7BE7` 이 저장해 둔 바탕을 되돌린다(안 그러면 다음에 저장되는 「바탕」이 이미 그려진 창이라 닫아도 글자가 남는다)
+    )  # 다른 창(아이템 목록)에서 돌아올 때 — 먼저 앞 창을 닫아 `$C0:7BE7` 이 저장해 둔 바탕을 되돌린다(안 그러면 다음에 저장되는 「바탕」이 이미 그려진 창이라 닫아도 글자가 남는다)
     _jsl(a, 0xC08E95)
+    a.label("full0")
+    _lda_i(a, 0)
+    a.raw(0x8F, RF & 255, (RF >> 8) & 255, RF >> 16)  # RF = 0 — 창을 새로 그린다
+    a.br(0x80, "redraw")
+    a.label(
+        "refresh"
+    )  # 값이 바뀐 줄을 고른 뒤 — 창은 닫지도 다시 그리지도 않고 줄 글자만 다시 올린다(원판 전투설정 토글 `$C0:D042` 의 「이미 열려 있으면 `D6EE`」 갈래와 같다)
+    _lda_i(a, 1)
+    a.raw(0x8F, RF & 255, (RF >> 8) & 255, RF >> 16)
     a.label("redraw")
     for i, b in enumerate((blk & 255, (blk >> 8) & 255, blk >> 16)):
         _lda_i(a, b)
@@ -119,8 +141,15 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
     a.raw(0x8F, 0x28, 0xD4, 0x7F)  # sta $7F:D428 (x)
     _lda_i(a, WY)
     a.raw(0x8F, 0x29, 0xD4, 0x7F)  # sta $7F:D429 (y)
+    a.raw(0xAF, RF & 255, (RF >> 8) & 255, RF >> 16)
+    a.br(0xD0, "rf1")  # 줄 글자만 다시
     _jsl(a, dq.HIDE_FORCE_ADDR[0])  # 열린 동안 몬스터 심볼을 화면 밖으로(창 글자 가림 방지)
     _jsl(a, 0xC07BE7)  # 창 그리기
+    a.br(0x80, "loop")
+    a.label("rf1")
+    _jsl(a, 0xC0D6EE)  # 줄 글자만 다시 그린다(틀·바탕은 그대로)
+    a.label("loop")
+    _release(a, "rel1")
     _lda_i(a, 0x80)
     _sta(a, 0x1359)
     _sta(a, 0x135A)
@@ -146,7 +175,7 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
         a.br(0xD0, f"n{r}")  # bne
         a.brl(f"do{r}")
         a.label(f"n{r}")
-    a.brl("again")
+    a.brl("loop")
     for r, (_off, _on, kind, arg) in enumerate(ROWS):
         a.label(f"do{r}")
         if kind == "flag":
@@ -227,8 +256,18 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             _lda_i(a, 0)
             a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 첫 쪽부터
             a.raw(0x8F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)  # 커서 맨 위
+            a.raw(0x8F, RF & 255, (RF >> 8) & 255, RF >> 16)  # RF = 0 (A = 0) — 첫 쪽은 디버그 창을 닫고 새로 띄운다
+            _lda_i(a, 0x5A)
+            a.raw(0x8F, IFL & 255, (IFL >> 8) & 255, IFL >> 16)
+            _lda_i(a, 0xA5)
+            a.raw(0x8F, IFL2 & 255, (IFL2 >> 8) & 255, IFL2 >> 16)
+            _lda_i(a, 0)
+            a.raw(0x8F, LRK & 255, (LRK >> 8) & 255, LRK >> 16)
             a.label("ipg")
-            _jsl(a, 0xC08E95)  # 앞 창(디버그 창 또는 앞 쪽)을 닫는다
+            a.raw(0xAF, RF & 255, (RF >> 8) & 255, RF >> 16)
+            a.br(0xD0, "ipn")
+            _jsl(a, 0xC08E95)  # 앞 창(디버그 창)을 닫는다 — 쪽을 넘길 때(RF=1)는 닫지 않는다
+            a.label("ipn")
             a.raw(0xE2, 0x30)
             a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # lda 쪽
             a.raw(0xAA)  # tax
@@ -250,36 +289,53 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             a.raw(0x8F, 0x28, 0xD4, 0x7F)
             _lda_i(a, WY)
             a.raw(0x8F, 0x29, 0xD4, 0x7F)
+            a.raw(0xAF, RF & 255, (RF >> 8) & 255, RF >> 16)
+            a.br(0xD0, "ipr")
             _jsl(a, dq.HIDE_FORCE_ADDR[0])
             _jsl(a, 0xC07BE7)
+            a.br(0x80, "iloop")
+            a.label("ipr")
+            _jsl(a, 0xC0D6EE)  # 쪽만 넘길 땐 틀은 그대로 두고 줄 글자만 바꾼다
+            a.label("iloop")
+            _release(a, "rel2")
             _lda_i(a, 0x80)
             _sta(a, 0x1359)
             _sta(a, 0x135A)
             a.raw(0xAF, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)
             _jsl(a, 0xC1E271)
             a.raw(0x8F, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)
+            a.raw(0xAF, LRK & 255, (LRK >> 8) & 255, LRK >> 16)
+            a.br(0xF0, "nolr")
+            a.raw(0xAA)  # tax — 방향(1=오른쪽 2=왼쪽)
+            _lda_i(a, 0)
+            a.raw(0x8F, LRK & 255, (LRK >> 8) & 255, LRK >> 16)
+            a.raw(0x8A, 0x4A)  # txa / lsr a — 오른쪽이면 C=1
+            a.br(0x90, "lrprev")
+            a.brl("ipnext")
+            a.label("lrprev")
+            a.brl("ipprev")
+            a.label("nolr")
             _lda(a, 0x1359)
             a.raw(0x89, 0x80)
             a.br(0xD0, "isel")
             _lda(a, 0x135A)
             a.raw(0x89, 0x80)
             a.br(0xF0, "isel")
+            _lda_i(a, 0)
+            a.raw(0x8F, IFL & 255, (IFL >> 8) & 255, IFL >> 16)  # 목록 닫힘 — ←→ 훅 끔
             a.brl("again")  # 취소 — 목록을 닫고 디버그 창으로
             a.label("isel")
-            a.raw(0xAF, CUR3 & 255, (CUR3 >> 8) & 255, CUR3 >> 16)
-            a.raw(0xC9, ITEM_PER_PAGE)
-            a.br(0xD0, "in1")
-            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 이전 쪽
+            a.brl("iget")
+            a.label("ipprev")
+            a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 이전 쪽(←)
             a.br(0xD0, "ip_dec")
             _lda_i(a, ipages)
             a.label("ip_dec")
             a.raw(0x3A)  # dec a
             a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
             _se(a, 3)
-            a.brl("ipg")
-            a.label("in1")
-            a.raw(0xC9, ITEM_PER_PAGE + 1)
-            a.br(0xD0, "iget")
+            a.brl("ipf")
+            a.label("ipnext")
             a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 다음 쪽
             a.raw(0x1A)  # inc a
             a.raw(0xC9, ipages)
@@ -288,7 +344,7 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             a.label("ip_ok")
             a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
             _se(a, 3)
-            a.brl("ipg")
+            a.brl("ipf")
             a.label("iget")
             a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
             a.raw(0x0A)  # 쪽×2
@@ -299,24 +355,28 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             a.raw(0x1A)  # + 1 = 번호
             a.raw(0xC9, ITEM_N + 1)
             a.br(0x90, "iok")  # bcc
-            a.brl("ipg")  # 끝 쪽의 빈 줄
+            a.brl("iloop")  # 끝 쪽의 빈 줄
             a.label("iok")
             a.raw(0x8F, CUR5 & 255, (CUR5 >> 8) & 255, CUR5 >> 16)  # 번호
             a.raw(0xA2, 0x00)  # ldx #0
             a.label("isc")
             a.raw(0xBD, 0x3D, 0x01)  # lda $013D,x
             a.br(0xF0, "iput")
-            a.raw(0xE8, 0xE0, 0x07)  # inx / cpx #7
+            a.raw(0xE8, 0xE0, 0x1C)  # inx / cpx #28 — 소지품은 네 캐릭터 몫 28칸(`$013D~$0158`)이 한 줄로 이어진다. 7칸만 보면 첫 쪽이 차 있는 세이브에서 늘 「가득」으로 끝났다(마스터 11-29 「아이템 클릭해도 소지품에 추가되지 않아」)
             a.br(0xD0, "isc")
             _se(a, 0x2C)  # 가득 참 — 말없이 목록 유지(소리만)
-            a.brl("ipg")
+            a.brl("iloop")
             a.label("iput")
             a.raw(0xAF, CUR5 & 255, (CUR5 >> 8) & 255, CUR5 >> 16)
             a.raw(0x9D, 0x3D, 0x01)  # sta $013D,x
             _se(a, 3)
+            a.brl("iloop")  # 목록은 다시 그리지 않는다
+            a.label("ipf")
+            _lda_i(a, 1)
+            a.raw(0x8F, RF & 255, (RF >> 8) & 255, RF >> 16)  # 쪽 넘김 — 창은 그대로
             a.brl("ipg")
             continue
-        a.brl("again")
+        a.brl("refresh" if kind in ("flag", "wr") else "loop")  # 값이 바뀌는 줄만 줄 글자를 다시 올리고, 값이 없는 실행형 줄(경험치·소지금·워프)은 창을 건드리지 않는다
     return a.done()
 
 
@@ -400,15 +460,15 @@ def build(rom, src, writes, far, enc):
             e += 1
         names.append(r[k:e])
     pages = -(-ITEM_N // ITEM_PER_PAGE)
-    prev_b, next_b = enc(PAGE_PREV), enc(PAGE_NEXT)
-    istride = max(len(n) for n in names + [prev_b, next_b]) + 1
-    ipx = max(ui.px_width(n) for n in names + [prev_b, next_b])
+    names = [enc("<1f>") + n for n in names]  # 줄 머리 `<1f>` — 다른 줄과 같이 커서 자리를 비운다(없으면 커서 깜빡임 때 첫 글자가 커서 모양으로 바뀐다, 마스터 11-29 「청동검 첫 글자」)
+    istride = max(len(n) for n in names) + 1
+    ipx = max(ui.px_width(n) for n in names)
     iw = -(-(ipx + 4) // 8)
     pg = bytearray()
     for p in range(pages):
-        rows_ = [names[p * ITEM_PER_PAGE + j] if p * ITEM_PER_PAGE + j < ITEM_N else b"\x20" for j in range(ITEM_PER_PAGE)] + [prev_b, next_b]
+        rows_ = [names[p * ITEM_PER_PAGE + j] if p * ITEM_PER_PAGE + j < ITEM_N else b"\x20" for j in range(ITEM_PER_PAGE)]
         pg += bytes([WX, WY, iw, len(rows_), istride]) + b"".join(r + b"\x20" * (istride - 1 - len(r)) + b"\x00" for r in rows_)
-    isize = 5 + (ITEM_PER_PAGE + 2) * istride
+    isize = 5 + ITEM_PER_PAGE * istride
     ibase = far.put(bytes(pg))
     c = far.put(code(a_off, a_on, stride, (ibase, isize, pages)))
     old = bytes(src[off(TABLE_OLD) : off(TABLE_OLD) + 10])
@@ -427,10 +487,10 @@ def build(rom, src, writes, far, enc):
         rom[o : o + 4] = bytes([0xBF, base & 255, (base >> 8) & 255, base >> 16])
         writes.append((o, o + 4))
     # QA 훅 셋(전투 무시 · 벽 뚫기) — `debug_qa` 의 스텁을 그대로 쓴다(이 창이 WRAM 켬 표지를 쓴다)
-    dq.HIDE_ADDR[0] = far.put(dq.hide_sub())
+    # 🔴 전투없음은 몬스터를 숨기지 않는다(마스터 11-29 「맵에서 몬스터를 삭제하는게 아니라 전투진입이 안되는 방향으로」) — NMI 의 OAM 숨김 훅(`dq.OAM_HOOK`)을 걷었다.
+    # 몬스터는 원판대로 보이고 움직이며, 접촉 판정(`enc_stub`·`enc2_stub`)에서 전투 진입만 막는다. NMI 안에서 액터 표를 훑던 비용이 맵 스크롤 전송을 밀어 월드맵 오른쪽 띠가 어긋났다(캡처 온리크).
     z, wl = far.put(dq.enc_stub()), far.put(dq.wall_stub())
     z2 = far.put(dq.enc2_stub())
-    zo = far.put(dq.oam_stub())
 
     def poke(ad, old, new):
         o = off(ad)
@@ -453,8 +513,9 @@ def build(rom, src, writes, far, enc):
         )
     if "enc2" not in _off:
         poke(dq.ENC2_HOOK, dq.ENC2_HOOK_OLD, bytes([0x5C, z2 & 255, (z2 >> 8) & 255, z2 >> 16]) + b"\xea\xea\xea")
-    if "oam" not in _off:
-        poke(dq.OAM_HOOK, dq.OAM_HOOK_OLD, dp.jsl(zo))
     if "wall" not in _off:
         poke(dq.WALL_HOOK, dq.WALL_HOOK_OLD, dp.jsl(wl) + b"\xea\xea")
+    lr = bytes.fromhex("AD071B 890C F004 5C69E3C1 AF17F87F C95A D017 AF19F87F C9A5 D00F AD071B 2903 F008 8F18F87F 5CBDE3C1 5CCFE2C1")
+    ls = far.put(lr)
+    poke(0xC1E364, bytes.fromhex("d0034ccfe2"), bytes([0x5C, ls & 255, (ls >> 8) & 255, ls >> 16, 0xEA]))
     return {"code": c, "off": a_off, "on": a_on, "stride": stride}

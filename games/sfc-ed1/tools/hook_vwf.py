@@ -133,7 +133,7 @@ def emit(a, k):
     a.op("cmp", addr=k["V_LIST"], mode="longx")  # 목록 줄 이름 글자 링(질문 창이 칸 배열을 덮은 뒤에도 화면에 남는다)
     a.beq(label="vl_y")
     a.inx()
-    a.cpx(imm=48, m16=True)
+    a.cpx(imm=k["LIST_N"], m16=True)
     a.bne(label="vl_r")
     a.label("vl_n")
     a.pla()
