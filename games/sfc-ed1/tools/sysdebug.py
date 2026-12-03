@@ -52,6 +52,10 @@ SYS_REOPEN = 0x028F3E  # 시스템 창 루틴 — 디버그 창을 닫으면 다
 
 # 🔴 12-02: 디버그 상태 칸(`$0290~`)은 **리셋해도 WRAM 에 남는다**(SNES 리셋은 WRAM 을 안 지운다) — 서명(`MAGIC`)이 남아 있으면 벽통과·전투없음·목록 모드(`WMODE`·`CATB`·`WING6`)가 리셋 뒤에도 켜져 있었다(마스터 「벽통과 켜놓고 리셋해도 계속」·오프닝 지명 깨짐 — `WMODE` 가 남아 이름 만들기 훅이 지명 표를 읽었다).
 # 리셋 벡터가 가는 `$00:8209`(`jmp $8000`)를 뱅크 0 빈 자리 스텁으로 돌려 서명부터 지운다.
+# 🔴 12-03: 새 게임 직후 워프의 「스토리 관문」 플래그(`$115D` 비트0·`$115C` 비트3)를 켠 채 두면 원판이 그 플래그로 **엘아스타 함락 이후 상태**를 읽는다 — 엘아스타가 폐허(맵 138)로 도착하고, 날개 목록이 전부 열렸다(마스터 12-03 ④⑤).
+# 켜기 전 값을 SVC·SVD 에 두고, 고른 목적지가 엘아스타면 바로(관문이 안 통과돼 원판 폴백 `$1B:87BC` = 살아 있는 마을로 간다), 그 밖이면 도착 뒤 첫 걸음·다음 디버그 창 열기에서 되돌린다(`restore_code`).
+SVC, SVD, RESTP, CLS = 0x1A16, 0x1A17, 0x1A18, 0x1A19  # CLS: 마지막으로 잰 장(1=1장 표·2=2장대·3=종반)
+RF_ADDR = 0x3FDF00  # 되돌리기 루틴(`jsl`) — 뱅크 $3F 의 코드 자리(`CODE_ORG`) 바로 앞 빈 곳
 RESET_SITE = 0x008209
 RESET_STUB = 0x00FF60  # 뱅크 0 끝 빈 자리(렌더러 훅이 `$00:FF20~FF27` 을 쓴 뒤 `FF28~FFBF` 가 비어 있다)
 
@@ -83,6 +87,23 @@ def _lo(a):
 SIG_BYTES = None  # `_sig_sub()` 가 만든다
 
 
+def restore_code() -> bytes:
+    """`jsl` 로 부른다. `RESTP`≠0 이면 새 게임 워프가 켠 관문 플래그(`$115D` 비트0·`$115C` 비트3)를, 켜기 전에 꺼져 있던 것만 끈다."""
+    return debughooks._asm(
+        [
+            "08 E2 20 48",
+            f"AD {_lo(RESTP)} F0 ^out 9C {_lo(RESTP)}",
+            f"AD {_lo(SVD)} 29 01 D0 ^kd AD 5D 11 29 FE 8D 5D 11",
+            "@kd",
+            f"AD {_lo(SVC)} 29 08 D0 ^kc AD 5C 11 29 F7 8D 5C 11",
+            "@kc",
+            "@out",
+            "68 28 6B",
+        ],
+        RF_ADDR & 0xFFFF,
+    )
+
+
 def _sig_sub() -> bytes:
     """🔴 서명(`$1F5C/D`=A5 5A)이 없으면 — 디버그 창을 한 번도 안 열었다 = 전원 켤 때 WRAM 이 무작위 — `WMODE`·`CATB` 를 0 으로 비운다(`jsl` 로 부른다, 끝 `rtl`).
     안 비우면 사용·장비·버린다 목록이 **무작위 값**(지명 목록·번호표 목록)으로 열린다(11-28 실측 — 새로 켜고 디버그를 안 연 채 「버린다」가 워프 지명을 보여 줬다). 목록 읽기 훅 전부가 맨 앞에서 부른다. 8비트 A 전제 · A 만 망가진다."""
@@ -101,7 +122,7 @@ def _sig() -> list[str]:
 
 def _stubs(main_addr: int, pf: int = 0) -> tuple[bytes, dict]:
     """S1 항목 진입(디버그 창을 연 뒤 시스템 창을 다시 연다) · S2 커서 창 루프 · S3 선택 뒤 처리 · S4 창 그리기(포인터는 `$06~$08` 에 이미 있다)."""
-    s1 = bytes([0x22, main_addr & 0xFF, main_addr >> 8 & 0xFF, main_addr >> 16, 0x20, SYS_REOPEN & 0xFF, SYS_REOPEN >> 8 & 0xFF, 0x60])
+    s1 = bytes([0x22, main_addr & 0xFF, main_addr >> 8 & 0xFF, main_addr >> 16, 0x60])  # (마스터 12-03 「디버그 메뉴를 닫으면 기타메뉴까지 다 닫고 루트메뉴로」 — 시스템 창을 다시 열지 않는다)
     s2 = bytes([0x20, 0xC3, 0x9A, 0x6B])  # jsr $9AC3 ; rtl
     s3 = bytes([0x20, 0x60, 0x9D, 0x6B])  # jsr $9D60 ; rtl
     s4 = bytes([0x08, 0xE2, 0x30, 0x4C, 0xF4, 0x9F])  # php ; sep #$30 ; jmp $9FF4 (`9F97` 의 포인터 읽기 뒤 — 끝은 `plp ; rtl`)
@@ -178,23 +199,35 @@ def _wing_masks() -> dict:
     return out
 
 
-def _wing_bits_code() -> str:
+def _wing_bits_code() -> list[str]:
+    """도착지 비트열 — 지금 장의 표(1장 A · 2장대 B · 종반 C)만 켠다. 장은 스토리 상태 포인터(`$114A~$114C`, 뱅크 `$1B`)로 가르고, 그 뱅크가 아닐 때(동굴 입구 이벤트가 포인터를 덮은 동안 — 마스터 12-03 ③ 곶의동굴에서 니르기드 등이 나왔다)는 마지막으로 잰 장(`CLS`)을 쓴다. 처음 잰 적이 없으면 종반 표."""
     m = _wing_masks()
 
     def blk(k):
         return " ".join(f"A9 {m[k][j]:02X} 8D {0xC4 + j:02X} 13" for j in range(7))
 
-    # lda $114C ; cmp #$1B ; bne C ; rep #$20 ; lda $114A ; cmp #$9100 ; bcc A ; cmp #$9EE5 ; bcc B ; sep #$20 ; @C ... (분기 거리는 아래 고정 길이 35B 블록 기준)
     return (
-        "AD 4C 11 C9 1B D0 16 C2 20 AD 4A 11 "
-        f"C9 {WING_B_FROM & 0xFF:02X} {WING_B_FROM >> 8:02X} 90 58 "
-        f"C9 {WING_C_FROM & 0xFF:02X} {WING_C_FROM >> 8:02X} 90 2C "
-        f"C9 {WING_C_TO & 0xFF:02X} {WING_C_TO >> 8:02X} B0 4E E2 20 "
-        + blk("C") + " 80 4C E2 20 " + blk("B") + " 80 25 E2 20 " + blk("A")
-    )
+        f"AD 4C 11 C9 1B F0 03 4C &wlast C2 20 AD 4A 11 C9 {WING_B_FROM & 0xFF:02X} {WING_B_FROM >> 8:02X} 90 ^wa "
+        f"C9 {WING_C_FROM & 0xFF:02X} {WING_C_FROM >> 8:02X} 90 ^wb C9 {WING_C_TO & 0xFF:02X} {WING_C_TO >> 8:02X} B0 ^wa "
+        f"E2 20 A9 03 8D {_lo(CLS)} 4C &wdc @wa E2 20 A9 01 8D {_lo(CLS)} 4C &wda @wb E2 20 A9 02 8D {_lo(CLS)} 4C &wdb "
+        f"@wlast AD {_lo(CLS)} C9 02 F0 ^wdb C9 01 F0 ^wda "
+        f"@wdc {blk('C')} 4C &wend @wdb {blk('B')} 4C &wend @wda {blk('A')} @wend"
+    ).split()
 
 
-def _wing_stubs(org: int) -> tuple[bytes, list[tuple[int, bytes, bytes]]]:
+CAVE_MAPS = [(0x02, 0x02), (0x11, 0x11), (0x17, 0x1A), (0x1F, 0x20), (0x2F, 0x31), (0x35, 0x3B), (0x40, 0x43), (0x46, 0x47), (0x4E, 0x54), (0x56, 0x5B), (0x5F, 0x61), (0x6C, 0x7C), (0x84, 0x85), (0x8B, 0x8E)]
+
+
+def _cave_song_tokens() -> list[str]:
+    """맵 번호(A) 가 동굴·탑·광산류면 곡 6, 아니면 5 로 `@setc` 에 이어 쓰는 토큰열."""
+    out = []
+    for i, (a, b) in enumerate(CAVE_MAPS):
+        out += [f"@r{i}", f"C9 {a:02X} 90 ^r{i + 1}", f"C9 {b + 1:02X} B0 ^r{i + 1}", "A9 06 4C &setc"]
+    out += [f"@r{len(CAVE_MAPS)}"]  # 어느 범위도 아니면 곡 5 그대로
+    return out
+
+
+def _wing_stubs(org: int, s4: int = 0, hdr2: int = 0) -> tuple[bytes, list[tuple[int, bytes, bytes]]]:
     """날개 도착지 목록 엔진(`$02:850D~86D8`)의 줄 수 상수를 **디버그 워프 목록 중에만** `PAGE1_N` 줄로 바꾸는 `jml` 스텁 여섯(깃발 `WING6` + 서명). 원판 날개 사용은 그대로 7줄·창 9.
     반환: (스텁 바이트, [(자리, 원본 바이트, 새 바이트)])"""
     n = PAGE1_N
@@ -219,10 +252,12 @@ def _wing_stubs(org: int) -> tuple[bytes, list[tuple[int, bytes, bytes]]]:
         (0x0285C2, "A9 07 8D 06", [chk, "A9 %02X 80 ^j" % n, "@o A9 07", "@j 8D 06 17", ret(0x85C7)]),  # 커서 창 행 수 `$1706`
         (0x02857C, "E9 06 30 03", ["48", chk, "68 E9 %02X 80 ^j" % (n - 1), "@o 68 E9 06", "@j 30 ^e", ret(0x8580), "@e", ret(0x8583)]),  # A(`$1738`)는 `pha/pla` 로 지킨다 — 검사가 A 를 쓴다  # 스크롤 한계 `$1738` = 개수 − (줄 수 − 1)
         (0x02A782, "E0 06 F0 0A", [chk, "E0 %02X 80 ^j" % (n - 1), "@o E0 06", "@j F0 ^e", ret(0xA786), "@e", ret(0xA790)]),  # 날개 목록 이름 그리기 줄 루프 `cpx #6 ; beq`(일곱 줄 → `PAGE1_N` 줄)
-        (0x0285B0, "A9 08 8D 01", [chk, "A9 09 80 ^j", "@o A9 08", "@j 8D 01 17", ret(0x85B5)]),  # 커서 열 `$1701` 8 → 9(창이 한 칸 오른쪽)
+        (0x0285B0, "A9 08 8D 01", [chk, setp(hdr2), f"A9 {WIN_ID:02X} 8D 4F 0F 22 {s4 & 0xFF:02X} {s4 >> 8 & 0xFF:02X} {s4 >> 16:02X} A9 09 8D 4F 0F", "A9 09 80 ^j", "@o A9 08", "@j 8D 01 17", ret(0x85B5)]),  # 커서 열 `$1701` 8 → 9(창이 한 칸 오른쪽)
         (0x02B460, "18 69 0C 8D", ["48", chk, "68 18 69 0A 80 ^j", "@o 68 18 69 0C", "@j 8D BF 05", ret(0xB466)]),  # 줄 글자 시작 열(타일맵 버퍼 `$010C`+) 두 칸(4B) 앞(창은 한 칸 오른쪽이라 창 3 과 같은 글자 열) — 디버그 워프 목록 중에만
         (0x02A776, "A9 13 8D 07", [chk, "A9 11 80 ^j", "@o A9 13", "@j 8D 07 06", ret(0xA77B)]),  # 줄 글자 복사 길이 `$0607`(복사 바이트 수 − 1): 10칸(0x13) → 9칸(0x11) — 글자 열이 한 칸 오른쪽이라 10칸이면 오른쪽 테두리(열 19)를 덮는다(마스터 12-02 34번)
-        (0x0286D2, "8E DE 05 9C", ["8E DE 05 9C DC 05", f"9C {_lo(WING6)}", ret(0x86D8)]),  # 목록 끝(고름·취소 둘 다) — 깃발을 내린다
+        # 날개 도착은 도착 곡 `$19D5`(원판 입구 코드가 5 마을/6 동굴/8·0x11 필드로 정한다)를 5 로 둬 — 동굴·탑·광산으로 디버그 워프하면 마을 BGM 이 이어졌다(마스터 12-03 ③). 새 게임 워프 표식 `RESTP`(첫 걸음·창 열기까지 켜져 있다)가 켜져 있고 곡이 5 인데 도착 맵이 동굴류면 6(곶의동굴 실측)으로 바꿔 `$146A` 에 쓴다.
+        (0x02F89F, "AD D5 19 8D", [f"AD {_lo(RESTP)} D0 03 4C &n2 AD D5 19 C9 05 F0 03 4C &n2 AD 31 12"] + _cave_song_tokens() + ["@sng A9 05 4C &setc", "@n2 AD D5 19", "@setc 8D 6A 14", ret(0xF8A5)]),
+        (0x0286D2, "8E DE 05 9C", ["8E DE 05 9C DC 05 48", f"AD {_lo(WING6)} F0 ^n AD DF 05 C9 01 D0 ^n 22 %RF", "@n 68", f"9C {_lo(WING6)}", ret(0x86D8)]),  # 고른 게 엘아스타(1)면 관문 플래그를 되돌려 원판이 살아 있는 마을로 보내게 한다  # 목록 끝(고름·취소 둘 다) — 깃발을 내린다
     ]
     blob = rec_draw + rec_zero
     patches = []
@@ -235,7 +270,7 @@ def _wing_stubs(org: int) -> tuple[bytes, list[tuple[int, bytes, bytes]]]:
                 flat += [lab, rest]
             else:
                 flat.append(t)
-        code = debughooks._asm(flat, pos)
+        code = debughooks._asm(flat, pos, {"RF": RF_ADDR})
         addr = (DBG_BANK << 16) | pos
         new = bytes([0x5C, addr & 0xFF, addr >> 8 & 0xFF, addr >> 16])
         patches.append((site, bytes.fromhex(orig.replace(" ", "")), new))
@@ -404,6 +439,13 @@ def _records(out: bytes, cell) -> list[bytes]:
     for r, n in DYN.items():  # 줄 r 의 값별 띠(글자 두 타일 줄) — 틀(왼쪽·오른쪽 가장자리)까지 같이
         for v in range(n):
             recs.append(pack(DBG_ROW + 1 + 2 * r, list(body(_row_parts(r, v)))))
+    for n_ in (0, 1):  # 틀 통째 네 벌(벽통과 × 전투없음) — 열 때 값이 처음부터 맞게 한 장으로 그린다(틀을 그린 뒤 값 띠를 덧그리면 몇 프레임 「안 함」이 먼저 비쳤다 — 마스터 12-03). 표 색인 = 4 + 벽통과 + 2×전투없음
+        for w_ in (0, 1):
+            fv = [[top_t[0]] + [top_t[1]] * (DBG_W - 2) + [top_t[2]]]
+            for r in range(FRAME_N):
+                fv += list(body(_row_parts(r, w_ if r == 0 else n_ if r == 1 else 0)))
+            fv.append([bot_t[0]] + [bot_t[1]] * (DBG_W - 2) + [bot_t[2]])
+            recs.append(pack(DBG_ROW, fv))
     blank = [[top_t[0]] + [top_t[1]] * (DBG_W - 2) + [top_t[2]]]  # 아이템 목록 뒤 바탕 — 글자 없는 같은 틀(원판 아이템 목록은 6줄 엔진이라 7줄 틀의 아랫줄이 비쳐 보이지 않게)
     for _r in range(FRAME_N):
         up_, dn_ = body([])
@@ -450,8 +492,9 @@ def _main(ext: dict, erase: int, frame: int, hdr: int, hdr2: int, hdr3: int, lma
         "08 E2 30",
         f"AD {_lo(E)} C9 A5 D0 ^init AD {_lo(E + 1)} C9 5A F0 ^ready",
         "@init",
-        f"A9 00 8D {_lo(S)} 8D {_lo(N)} 8D {_lo(debughooks.WALL)} 8D {_lo(I)} 8D {_lo(C)} 8D {_lo(PEND)} 8D {_lo(CATB)} 8D {_lo(WMODE)} A9 A5 8D {_lo(E)} A9 5A 8D {_lo(E + 1)}",
+        f"A9 00 8D {_lo(S)} 8D {_lo(N)} 8D {_lo(debughooks.WALL)} 8D {_lo(RESTP)} 8D {_lo(CLS)} 8D {_lo(SVC)} 8D {_lo(SVD)} 8D {_lo(I)} 8D {_lo(C)} 8D {_lo(PEND)} 8D {_lo(CATB)} 8D {_lo(WMODE)} A9 A5 8D {_lo(E)} A9 5A 8D {_lo(E + 1)}",
         "@ready",
+        "22 %RF",  # 이전 새 게임 워프가 남긴 관문 플래그가 있으면 되돌린다
         f"A9 00 8D {_lo(C)} 8D {_lo(PEND)} 8D {_lo(WING6)}",  # 열 때마다 맨 위부터
         "20 &full 20 &title",
         "@loop",
@@ -510,11 +553,11 @@ def _main(ext: dict, erase: int, frame: int, hdr: int, hdr2: int, hdr3: int, lma
         "@a8",  # 워프 — 워프의 날개 루틴을 그대로 쓴다(마스터 11-29 「워프의 날개와 똑같이 동작하는데 모든 마을이 개방된 상태」): 도착지 비트열(`$13C4~$13CA`, 49곳)을 전부 켜고 날개 효과의 목록 → 이동 갈래(`$02:D457`)를 부른다. 고르면 이동(돌아오지 않는다), 취소면 돌아온다
         "E2 30",
         "AD 6E 14 8D 10 1A AD 6F 14 8D 11 1A 9C 6E 14 9C 6F 14",
-        _wing_bits_code(),  # 도착지 비트열(`$13C4~$13CA`) — 지금 장(스토리 상태 포인터 `$114A~$114C`)의 날개 도착 표에 있는 곳만 켠다(마스터 12-02)
+        *_wing_bits_code(),  # 도착지 비트열(`$13C4~$13CA`) — 지금 장(스토리 상태 포인터 `$114A~$114C`)의 날개 도착 표에 있는 곳만 켠다(마스터 12-02)
         f"A9 01 8D {_lo(WING6)}",  # 날개 목록 엔진을 디버그 줄 수로(끝에서 스텁이 내린다)
-        "AD 5D 11 48 09 01 8D 5D 11 AD 5C 11 48 09 08 8D 5C 11",  # 새 게임 직후 워프 — 원판 스토리 관문(`$1B:816B` 류 이벤트: `$115D` 비트0·`$115C` 비트3 중 하나라도 켜져 있어야 통과 — 11-30 실측: 둘을 같이 세워야 새 게임에서 도착한다, 하나만으론 시녀 메시지 뒤 엘아스타 성으로 되돌아온다)을 열어 둔다. 둘을 세우고 옛 값은 스택에 — 취소로 돌아오면 되돌리고, 이동하면(돌아오지 않는다) 그대로 둔다
+        f"AD 5D 11 8D {_lo(SVD)} 09 01 8D 5D 11 AD 5C 11 8D {_lo(SVC)} 09 08 8D 5C 11 A9 01 8D {_lo(RESTP)}",  # 새 게임 직후 워프 — 원판 스토리 관문(`$1B:816B` 류 이벤트: `$115D` 비트0·`$115C` 비트3 중 하나라도 켜져 있어야 통과 — 11-30 실측: 둘을 같이 세워야 새 게임에서 도착한다, 하나만으론 시녀 메시지 뒤 엘아스타 성으로 되돌아온다)을 열어 둔다. 둘을 세우고 옛 값은 스택에 — 취소로 돌아오면 되돌리고, 이동하면(돌아오지 않는다) 그대로 둔다
         "9C 52 1B 22 %S13",
-        "68 8D 5C 11 68 8D 5D 11",  # 취소 — 스토리 플래그 복구
+        "22 %RF",  # 취소 — 스토리 플래그 복구
         f"E2 30 AD 10 1A 8D 6E 14 AD 11 1A 8D 6F 14 A9 18 8D {_lo(PEND)} 4C &dwc",  # 취소로 돌아오면 틀을 덮어 그린다(워프 목록 창 9 도 틀 안이라 지우지 않는다)
         "@a1",  # 소지금 +10000 — 3바이트 `$11FE~$1200`, 상한 9,999,999 = `$98967F`
         "C2 20 AD FE 11 18 69 10 27 8D FE 11",
@@ -531,7 +574,7 @@ def _main(ext: dict, erase: int, frame: int, hdr: int, hdr2: int, hdr3: int, lma
         "@dfull2 20 &full 20 &title 4C &loop",
         "@dwc 20 &fcmd 20 &r0 20 &r1 4C &loop",  # 워프 목록 취소 — 제목 상자를 얹은 커맨드 창 한 장 + 틀(창 1 을 엔진으로 다시 그리면 「주문」이 비친다)
         "@full",  # 틀 전체 한 번 + 값 줄 띠
-        f"C2 20 A9 {_lo(frame)} 8D 06 00 E2 20 A9 {DBG_BANK:02X} 8D 08 00 A9 {WIN_ID:02X} 8D 4F 0F 22 %S4 20 &r0 20 &r1 60",
+        f"AD {_lo(N)} 0A 18 6D {_lo(debughooks.WALL)} 18 69 04 4C &strip",  # 값에 맞는 틀 한 벌(표 색인 4~7) — 띠 그리기와 같은 길
         "@strip",  # A = 띠 색인 → 그 줄만 그린다
         f"0A AA C2 20 BF %TABLE 8D 06 00 E2 20 A9 {DBG_BANK:02X} 8D 08 00 A9 {WIN_ID:02X} 8D 4F 0F 22 %S4 60",
         f"@r0 AD {_lo(debughooks.WALL)} 18 69 00 4C &strip",
@@ -545,7 +588,7 @@ def _main(ext: dict, erase: int, frame: int, hdr: int, hdr2: int, hdr3: int, lma
         "@title",  # 제목 상자 「디버그」 — 기록 하나로 틀·글자를 다 그린다(원판 「사용」 상자를 먼저 그리면 「사용」 글자가 몇 프레임 비쳤다)
         f"C2 20 A9 {_lo(hdr3)} 8D 06 00 E2 20 A9 {DBG_BANK:02X} 8D 08 00 A9 {WIN_ID:02X} 8D 4F 0F 22 %S4 60",
         "@cancel",
-        "20 &clr A9 87 8D 4F 0F 22 97 9F 02 A9 01 8D 4F 0F 22 97 9F 02 28 6B",  # 닫을 때 제목 상자(창 7)를 지우고 커맨드 창(1)을 다시 그린다
+        "A9 01 8D 4F 0F 22 97 9F 02 20 &clr 28 6B",  # 닫을 때 — 루트 메뉴 창(1)을 먼저 원판대로 다시 그리고(제목 상자 자리까지 덮는다) 오른쪽 틀(열 8~, 루트 메뉴 칸 밖)만 지운다. 종전 「전체 지우기 → 창 7 지우기 → 창 1 다시」 순서는 사이에 NMI 가 끼면 루트 메뉴 윗부분(제목 칸·첫 줄)이 빈 채 한 프레임 보였다(마스터 12-03)
     ]
     flat = []
     for t in code:  # `@라벨 바이트…` 한 줄을 라벨과 바이트로 가른다(`_asm` 은 `@` 로 시작하는 줄을 라벨 정의로만 본다)
@@ -560,7 +603,7 @@ def _main(ext: dict, erase: int, frame: int, hdr: int, hdr2: int, hdr3: int, lma
 def _layout(rom_out: bytes, cell) -> dict:
     """코드·표·기록의 자리를 정한다(코드 길이는 값과 무관) — 코드 + 12벌 표 + 기록 12 + 2쪽 + 지우기."""
     recs = _records(rom_out, cell)
-    ext0 = {"LMAP": 0, "TABLE": 0, "S2": 0, "S3": 0, "S4": 0, "S6": 0, "S13": 0}
+    ext0 = {"LMAP": 0, "TABLE": 0, "S2": 0, "S3": 0, "S4": 0, "S6": 0, "S13": 0, "RF": 0}
     n = len(_main(ext0, 0, 0, 0, 0, 0))
     org_table = CODE_ORG + n
     org_recs = org_table + 24
@@ -796,7 +839,7 @@ def apply(out: bytearray, rom: bytes, slot, cell) -> dict:
     main_addr = (DBG_BANK << 16) | CODE_ORG
     stubs, sa = _stubs(main_addr)
     lm = _lmap(rom)
-    ext = {"LMAP": (DBG_BANK << 16) | lay["end"], "TABLE": (DBG_BANK << 16) | lay["table"], "S2": sa["S2"], "S3": sa["S3"], "S4": sa["S4"], "S6": sa["S6"], "S13": sa["S13"]}
+    ext = {"LMAP": (DBG_BANK << 16) | lay["end"], "TABLE": (DBG_BANK << 16) | lay["table"], "S2": sa["S2"], "S3": sa["S3"], "S4": sa["S4"], "S6": sa["S6"], "S13": sa["S13"], "RF": RF_ADDR}
     erase = lay["addrs"][-1]
     code = _main(ext, erase, lay["addrs"][0], lay["addrs"][-4], lay["addrs"][-3], lay["addrs"][-2], lay["end"], lay["addrs"][-5], lay["addrs"][-7], lay["addrs"][-6])
     table = b"".join(a.to_bytes(2, "little") for a in lay["addrs"][1:-7]).ljust(24, b"\0")  # 띠 열한 개(22B) + 채움 — 기록은 표 뒤 24B 에서 시작한다(`_layout`)
@@ -812,7 +855,7 @@ def apply(out: bytearray, rom: bytes, slot, cell) -> dict:
     nospawn_org = hide_org + len(hide)
     nospawn = b""
     wall_org = nospawn_org + len(nospawn)
-    wall = debughooks.wall_code(wall_org)
+    wall = debughooks.wall_code(wall_org, RF_ADDR)
     mk_org0 = wall_org + len(wall)
     mk0 = debughooks._asm([f"AD {_lo(CATB)}", f"0D {_lo(WMODE)}", "F0 ^o", "A9 FF", "6B", "@o", "BF 8D 8D 02", "6B"], mk_org0)
     nm0 = _name_code(mk_org0 + len(mk0), (DBG_BANK << 16) | lay["end"], sa["S8"])
@@ -823,7 +866,7 @@ def apply(out: bytearray, rom: bytes, slot, cell) -> dict:
     pg_org = pf_org + len(pf)
     pg, pg_addrs, wg_addrs = _paging_code(pg_org)
     wg_org = pg_org + len(pg)
-    wgs, wg_patches = _wing_stubs(wg_org)
+    wgs, wg_patches = _wing_stubs(wg_org, sa["S4"], lay["addrs"][-3])
     full = blob + ep + ct + hide + nospawn + wall + mk0 + nm0 + pf + pg + wgs
     bo = common.snes2off((DBG_BANK << 16) | CODE_ORG)
     if bytes(out[bo : bo + len(full)]) != b"\xff" * len(full):
@@ -842,6 +885,11 @@ def apply(out: bytearray, rom: bytes, slot, cell) -> dict:
     ct_a = (DBG_BANK << 16) | ct_org
     so = common.snes2off(debughooks.EP_SITE)
     out[so : so + 4] = bytes([0x22, ep_a & 0xFF, ep_a >> 8 & 0xFF, ep_a >> 16])
+    rfb = restore_code()
+    ro = common.snes2off(RF_ADDR)
+    if bytes(out[ro : ro + len(rfb)]) != b"\xff" * len(rfb):
+        raise SystemExit(f"되돌리기 루틴 자리가 비어 있지 않다 {common.fmt(RF_ADDR)}")
+    out[ro : ro + len(rfb)] = rfb
     rs = common.snes2off(RESET_STUB)
     stub_r = debughooks._asm([f"9C {_lo(debughooks.MAGIC)} 9C {_lo(debughooks.MAGIC + 1)} 4C 00 80"], RESET_STUB)
     if bytes(out[rs : rs + len(stub_r)]) != b"\xff" * len(stub_r):
@@ -914,6 +962,7 @@ def patch_ranges() -> list[tuple[int, int]]:
     r.append((common.snes2off(PF_STUB), common.snes2off(PF_STUB) + len(PF_BYTES[0])))
     r.append((common.snes2off(NAME_SITE), common.snes2off(NAME_SITE) + 4))
     r.append((common.snes2off(RESET_STUB), common.snes2off(RESET_STUB) + 9))
+    r.append((common.snes2off(RF_ADDR), common.snes2off(RF_ADDR) + len(restore_code())))
     for site, n, _o, _ in _hooks(rom):
         r.append((common.snes2off(site), common.snes2off(site) + n))
     return r

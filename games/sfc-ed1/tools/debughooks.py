@@ -142,15 +142,17 @@ WALL_SITE = 0x00AFF2  # `22 16 B4 00`(jsl $00:B416) 4B
 WALL_ORIG = bytes.fromhex("2216b400")
 
 
-def wall_code(org: int) -> bytes:
+def wall_code(org: int, rf: int = 0) -> bytes:
     return _asm(
         [
             "22 16 B4 00 08 E2 20",  # 원래 jsl B416 + php ; sep #$20
             f"AD {_lo(MAGIC)} C9 A5 D0 ^off AD {_lo(MAGIC + 1)} C9 5A D0 ^off",
+            "22 %RF",  # 새 게임 워프가 남긴 스토리 관문 플래그가 있으면 첫 걸음에 되돌린다(`sysdebug.restore_code`)
             f"AD {_lo(WALL)} F0 ^off",
             "AD FC 11 29 0F 8D 0E 15",  # 눌린 방향 → 이동 방향
             "@off",
             "28 6B",
         ],
         org,
+        {"RF": rf},
     )
