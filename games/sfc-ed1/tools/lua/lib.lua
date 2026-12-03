@@ -71,4 +71,6 @@ if #HR > 0 then
     end
   end, emu.eventType.endFrame)
 end
+-- VM_POLL=1: VRAM 쓰기 지도(vram_poll.lua) — 어느 검수 스크립트에도 덧붙는다
+if os.getenv("VM_POLL") == "1" then dofile(os.getenv("LUA_DIR") .. "/vram_poll.lua")(L) end
 return L

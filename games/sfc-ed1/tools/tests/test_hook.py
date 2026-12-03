@@ -123,6 +123,10 @@ ENTRY = {
     "fetch": (True, False, "near"),
     "alloc": (True, False, "near"),
     "q_wait": (True, False, "near"),
+    "live_scan": (True, False, "near"),  # NMI 안 화면 기준 슬롯 수명(BG1 타일맵 훑기) — drain 끝에서 JSR
+    "inval_blk": (True, False, "far"),  # `$00:AB85` 의 JSL — VRAM 블록 전송 직전 슬롯 오너 무효화
+    "ls_go": (True, False, "chunk"),  # live_scan 의 이른 RTS 뒤(컨텍스트 ≠ 0 이 아닐 때 본체)
+    "ls_sw": (False, False, "chunk"),  # live_scan: 한 바퀴 끝 — TMP → LIVE
     "josa": (True, False, "near"),
     "upload": (True, False, "near"),
     "cache_reset": (True, False, "near"),  # 오프닝 페이지 경계에서 오너 표를 비운다
@@ -174,6 +178,7 @@ VWF_ENTRY = {
     "vwf_ldg_n": (True, False, "near"),
     "wk_nm": (True, False, "near"),
     "vwf_cellmix": (True, False, "near"),
+    "cm_y7": (True, False, "chunk"),  # 노랑 칸 + 하늘 글자 혼합(팔레트 7) — cm_end 의 RTS 뒤 덩이
     "vwf_nmi_pal": (True, False, "near"),
     "vwf_refresh": (True, False, "near"),
     "vwf_fitchk": (True, False, "near"),

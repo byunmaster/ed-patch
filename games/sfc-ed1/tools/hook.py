@@ -62,6 +62,10 @@ CALL_SITE = 0x02DE0B  # JSR $E784 → JSR $FE52
 #    을 `JSR $FE80`(스텁 `JSL pagesnap / LDA $1777 / RTS`)으로 돌려, 지우기 **직전** 칸 배열(= 아직 화면에 있는 앞 쪽)을 `V_PREV` 로
 #    복사한다. 슬롯 배정(`alloc`·`vwf_newslot`)이 `vwf_live` 로 `V_PREV` 의 슬롯을 건너뛰므로 새 글자가 앞 쪽 타일을 덮지 않는다.
 #    플러시가 필요 없다. (슬롯이 모자라면 한 바퀴 뒤 **앞 쪽** 보호만 포기한다(`V_LM`) — 앞 쪽 끝 글자가 잠깐 깨질 수 있다. 지금 쪽 칸은 끝까지 지킨다.)
+INVAL_SITE = 0x00AB85  # `$00:AB54`(VRAM 블록 전송) 안 `LDX $1026 / STX $2116`(6B) → `JSL inval_blk` + NOP×2
+INVAL_ORIG = bytes.fromhex("ae2610" "8e1621")
+TABLESEL_SITE = 0x02B08A  # `$02:B07B`(칸 배열 → 타일 워드 표) 안: `LDA #$03 / STA $08 / ASL $06 / ROL $07 / LDA $06 / CLC / ADC #$EC / STA $06 / LDA $07 / ADC #$F3 / STA $07`(28B)
+TABLESEL_ORIG = bytes.fromhex("a9038d0800" "0e060 02e0700".replace(" ","") + "ad06001869ec8d0600ad070069f38d0700")
 SNAP_SITE = 0x02E327
 SNAP_SITE_ORIG = bytes([0xAD, 0x77, 0x17])  # LDA $1777
 # 🔴 쪽 첫머리의 개행(10-18 전투 일괄에서 발견): 원판 개행 핸들러(`$02:DE4C`)는 `$173B` 로 줄 번호를 **나눗셈**으로 구하는데 쪽을 막 지운 뒤 값이 `$FF`(=255)
@@ -269,6 +273,18 @@ V_U0 = VAR + 18  # 워드: NMI 임시(글리프 색인)
 V_U1 = VAR + 20  # NMI 임시(슬롯 번호)
 V_UV = VAR + 21  # 워드: NMI 임시(VRAM 워드 주소)
 Q_SLOT, Q_LO, Q_HI, Q_CTX = VAR + 32, VAR + 48, VAR + 64, VAR + 80
+# 🔴 화면 기준 슬롯 수명(설계 1, 12-01) — NMI `live_scan` 이 BG1 타일맵(VRAM 워드 `$0000`, 32×32)을 훑어 「지금 화면이 가리키는 슬롯」 비트표를 만든다.
+#    변수 구간(741B)이 모자라 **따로** 둔다: WRAM `$7E:F800~$F849` — (12-01 옮김: `$4F00`→`$F100`→`$F200`→`$F800` — 상점 안에서 원판이 `$F080~$F3AF` 를 쓴다; 옛 `$7E:4F00~$4F43` 는 게임이 맵 디코드 때 쓰는 구간 `$4EB3~$5109` 안이라 필드 지도에 검은 띠가 났다) 전 장면(필드·메뉴·전투·엔딩·오프닝·월드맵 걷기, `vram_poll.lua` `VM_WWATCH`)에서
+#    게임이 한 번도 안 쓴 `$7E:F3B0~$FFFF`(3,152B — 12-01 전수 쓰기 감시, 상점 포함) 안이다. LIVE = 완성된 표(19B), TMP = 훑는 중인 표, CUR = 훑은 칸 수(워드), T = 임시.
+LIVE_BASE = 0x7EF800
+LIVE_TMP = 0x7EF820
+LIVE_CUR = 0x7EF840
+LIVE_T = 0x7EF842  # 바이트: 비트 마스크 임시(`vwf_live`)
+LIVE_T2 = 0x7EF843  # 바이트: 타일 하위 임시(`live_scan`)
+INVAL_D = 0x7EF844  # 워드: VRAM 블록 전송 시작 워드
+INVAL_E = 0x7EF846  # 워드: 끝 워드(배타)
+INVAL_V = 0x7EF848  # 워드: 슬롯 VRAM 워드 임시
+LIVE_PER_NMI = 32  # NMI 한 번에 훑는 타일맵 칸 수(32칸 × 32프레임 = 한 바퀴 ≈ 0.5초) — 강제 블랭크가 화면 안으로 번지지 않게 작게 둔다
 OWNER_BASE = VAR + 96  # 슬롯별 「지금 이 슬롯이 담은 글리프」 — nslot 만큼(build_payload 가 정한다)
 MAGIC = 0x5A
 
@@ -483,6 +499,8 @@ def build_payload(
     spell_table: int = 0x3E8000,
     vwf: bool | None = None,
     xfrom: int | None = None,
+    vram_crawl: list[int] | None = None,
+    tile2: bytes | None = None,
 ) -> tuple[bytes, dict]:
     """훅 뱅크 하나를 통째로 만든다 — 코드가 앞, 표가 뒤. **원본을 안 읽는다**(테스트가 돌 수 있게)."""
     if vwf is None:
@@ -546,6 +564,9 @@ def build_payload(
     assert len(vram) == nslot
     josa_ord = encode.LEADS.index(encode.JOSA_LEAD)
     a = Asm(HOOK_ORG, bank=HOOK_BANK)
+    if tile2 is not None:  # 인게임 전용 코드→타일 표(원판 `$03:F3EC` 사본 + 확장 슬롯 재배치) — 뱅크 맨 앞이라 주소가 `HOOK_ORG` 로 정해진다
+        a.label("tile2")
+        a.raw(tile2)
 
     # ── 훅 본체 ($02:FE52 에서 JSL) ────────────────────────────────────────────────
     a.label("hook")
@@ -1359,6 +1380,13 @@ def build_payload(
     # ── 오너 표를 비운다(페이지 경계) — A/X 를 자유롭게 쓴다, 호출부가 원본 바이트를 되찾는다 ──
     a.label("cache_reset")
     a.sep(imm=0x20)
+    a.lda(imm=0x00)  # 화면 기준 비트표(LIVE·TMP·CUR) — 컨텍스트가 바뀌면 옛 타일맵 기준이 무의미하다
+    a.ldx(imm=0x0000, m16=True)
+    a.label("cr_live")
+    a.op("sta", addr=LIVE_BASE, mode="longx")
+    a.inx()
+    a.cpx(imm=0x0044, m16=True)
+    a.bne(label="cr_live")
     a.lda(imm=0xFF)  # 캐시 표 — 실제 글리프 색인(최대 $08FF)은 절대 안 되는 값으로 비운다
     a.ldx(imm=0x0000, m16=True)
     a.label("cr_loop")
@@ -1547,8 +1575,9 @@ def build_payload(
     a.bne(label="al_try")
     if vwf and PHASE2:  # 한 바퀴 다 보호 대상 — 앞 쪽 보호를 포기하고 **지금 쪽 칸만** 지키며 한 바퀴 더(모드 1). 모드 1 에서도 실패하면(지금 쪽이 슬롯 전부 — 불가능에 가깝다) 그냥 쓴다
         a.op("lda", addr=kv["V_LM"], mode="long")
-        a.bne(label="al_take")
-        a.lda(imm=0x01)
+        a.cmp(imm=0x02)  # 🔴 3단계(12-01): 0 = 칸 배열+앞 쪽+목록 링+화면(LIVE) · 1 = 칸 배열+화면 · 2 = 칸 배열만 · 그래도 실패면 그냥 쓴다
+        a.bcs(label="al_take")
+        a.inc()
         a.op("sta", addr=kv["V_LM"], mode="long")
         a.lda(imm=nslot)
         a.op("sta", addr=V_T0, mode="long")
@@ -1689,6 +1718,13 @@ def build_payload(
     a.jmp(addr="d_go", mode="abs")
     a.label("d_init")
     a.lda(imm=0x00)
+    a.ldx(imm=0x0000, m16=True)
+    a.label("d_liveclr")
+    a.op("sta", addr=LIVE_BASE, mode="longx")
+    a.inx()
+    a.cpx(imm=0x0044, m16=True)
+    a.bne(label="d_liveclr")
+    a.lda(imm=0x00)
     for v in (V_HEAD, V_TAIL, V_NEXT, V_PEND_N, V_OVERFLOW):
         a.op("sta", addr=v, mode="long")
     a.lda(imm=0xFF)
@@ -1756,11 +1792,206 @@ def build_payload(
     a.op("sta", addr=V_CNT, mode="long")
     a.bne(label="d_loop")
     a.label("d_end")
+    a.jsr(addr="live_scan", mode="abs")
     a.ply()
     a.plx()
     a.plb()
     a.plp()
     a.rtl()  # ⚠ NMI 스텁이 **JSL** 로 부른다 — RTS 로 닫으면 프레임마다 스택이 2바이트씩 어긋난다
+
+    if tile2 is not None:
+        # ── `$02:B07B` 의 코드→타일 표 포인터 만들기(원본 28B 를 이 JSL 이 대신한다) — **인게임(V_CTX=0)** 이면 확장 슬롯이 재배치된 표(`tile2`, 뱅크 `$3F`),
+        #    오프닝·엔딩(컨텍스트 1·2)이면 원판 표(`$03:F3EC`)를 쓴다. 호출 때 `$0006` = 코드, `$0007` = 0 이고 A 8비트·X 16비트. 끝나면 `$0006/07` = 코드×2 + 표 주소, `$0008` = 표 뱅크.
+        a.label("tablesel")
+        a.php()
+        a.sep(imm=0x20)
+        a.op("lda", addr=V_CTX, mode="long")
+        a.bne(label="ts_o")
+        a.rep(imm=0x20)
+        a.op("lda", addr=0x000006, mode="long", m16=True)
+        a.asl()
+        a.clc()
+        a.op("adc", imm=HOOK_ORG, m16=True)
+        a.op("sta", addr=0x000006, mode="long", m16=True)
+        a.sep(imm=0x20)
+        a.lda(imm=HOOK_BANK)
+        a.op("sta", addr=0x000008, mode="long")
+        a.plp()
+        a.rtl()
+        a.label("ts_o")
+        a.rep(imm=0x20)
+        a.op("lda", addr=0x000006, mode="long", m16=True)
+        a.asl()
+        a.clc()
+        a.op("adc", imm=0xF3EC, m16=True)
+        a.op("sta", addr=0x000006, mode="long", m16=True)
+        a.sep(imm=0x20)
+        a.lda(imm=0x03)
+        a.op("sta", addr=0x000008, mode="long")
+        a.plp()
+        a.rtl()
+
+    # ── VRAM 블록 전송(`$00:AB54` — 장면의 글자판·그림을 올리는 한 곳) 직전: **글리프 슬롯 타일을 덮는 전송이면 그 슬롯의 오너를 비운다** ───────────────────────
+    #    원판 장면 로드(필드↔전투 따위)가 글꼴 시트·배경 그림을 워드 `$1000~`에 통째로 다시 올린다 — 슬롯이 담았다던 글리프는 사라졌는데 오너 표는 그대로여서
+    #    「한 번 깨지면 계속」(오너≠VRAM)이 됐다(12-01 검사기 BAD). 대체한 원본 6B(`LDX $1026 / STX $2116`)를 그대로 하고 덧붙인다. 오프닝·엔딩(컨텍스트≠0)은 오너를 통째로 비운다.
+    a.label("inval_blk")
+    a.php()
+    a.phb()
+    a.sep(imm=0x20)
+    a.lda(imm=HOOK_BANK)
+    a.pha()
+    a.plb()
+    a.rep(imm=0x30)
+    a.op("lda", addr=0x001028, mode="long", m16=True)
+    a.op("cmp", imm=0x1000, m16=True)
+    a.bcc(label="iv_k")
+    a.op("lda", imm=0x1000, m16=True)
+    a.label("iv_k")
+    a.lsr()
+    a.op("sta", addr=INVAL_E, mode="long", m16=True)
+    a.op("lda", addr=0x001026, mode="long", m16=True)
+    a.op("sta", addr=INVAL_D, mode="long", m16=True)
+    a.op("sta", addr=0x002116, mode="long", m16=True)  # 원본 `LDX $1026 / STX $2116` 그대로
+    a.clc()
+    a.op("adc", addr=INVAL_E, mode="long", m16=True)
+    a.op("sta", addr=INVAL_E, mode="long", m16=True)
+    a.sep(imm=0x20)
+    a.op("lda", addr=V_CTX, mode="long")
+    a.beq(label="iv_ig")
+    a.jsr(addr="cache_reset", mode="abs")
+    a.bra(label="iv_end")
+    a.label("iv_ig")
+    a.rep(imm=0x30)
+    a.ldx(imm=0x0000, m16=True)
+    a.label("iv_l")
+    a.sep(imm=0x20)
+    a.op("lda", addr="slot_vlo", mode="absx")
+    a.op("sta", addr=LIVE_T2, mode="long")
+    a.op("lda", addr="slot_vhi", mode="absx")
+    a.xba()
+    a.op("lda", addr=LIVE_T2, mode="long")
+    a.rep(imm=0x20)
+    a.op("sta", addr=INVAL_V, mode="long", m16=True)
+    a.op("cmp", addr=INVAL_E, mode="long", m16=True)
+    a.bcs(label="iv_bot")
+    a.clc()
+    a.op("adc", imm=0x0008, m16=True)
+    a.op("cmp", addr=INVAL_D, mode="long", m16=True)
+    a.beq(label="iv_bot")
+    a.bcc(label="iv_bot")
+    a.bra(label="iv_hit")
+    a.label("iv_bot")
+    a.op("lda", addr=INVAL_V, mode="long", m16=True)
+    a.clc()
+    a.op("adc", imm=0x0080, m16=True)
+    a.op("cmp", addr=INVAL_E, mode="long", m16=True)
+    a.bcs(label="iv_nx")
+    a.clc()
+    a.op("adc", imm=0x0008, m16=True)
+    a.op("cmp", addr=INVAL_D, mode="long", m16=True)
+    a.beq(label="iv_nx")
+    a.bcc(label="iv_nx")
+    a.label("iv_hit")
+    a.sep(imm=0x20)
+    a.lda(imm=0xFF)
+    a.op("sta", addr=owner_lo, mode="longx")
+    a.op("sta", addr=owner_hi, mode="longx")
+    a.rep(imm=0x20)
+    a.label("iv_nx")
+    a.inx()
+    a.cpx(imm=nslot, m16=True)
+    a.bne(label="iv_l")
+    a.label("iv_end")
+    a.plb()
+    a.plp()
+    a.rtl()
+
+    # ── 화면 기준 슬롯 수명: BG1 타일맵을 NMI 마다 `LIVE_PER_NMI` 칸씩 읽어 「화면이 가리키는 슬롯」 비트표를 만든다 ───────────────────
+    #    (VRAM 읽기는 강제 블랭크인 NMI 안에서만 안전하다.) 한 바퀴(1024칸)가 끝나면 TMP → LIVE 로 통째 바꾼다 — 훑는 도중 LIVE 는 안 건드린다.
+    #    타일 번호 → 슬롯은 표 `t2s`(1024B, 위 타일 t 와 아래 타일 t+16 둘 다). 오프닝(컨텍스트 1)은 패턴 베이스가 달라 건너뛴다.
+    #    진입: A 8·X/Y 16 가정 안 함(스스로 맞춘다), 나갈 때 A 8·X/Y 16.
+    a.label("live_scan")
+    a.sep(imm=0x20)
+    a.rep(imm=0x10)
+    a.op("lda", addr=V_CTX, mode="long")
+    a.cmp(imm=0x01)
+    a.bne(label="ls_go")
+    a.rts()
+    a.label("ls_go")
+    a.rep(imm=0x20)
+    a.op("lda", addr=LIVE_CUR, mode="long")
+    a.op("cmp", imm=1024, m16=True)
+    a.bcc(label="ls_ok")
+    a.op("lda", imm=0, m16=True)
+    a.op("sta", addr=LIVE_CUR, mode="long")
+    a.label("ls_ok")
+    a.op("lda", addr=LIVE_CUR, mode="long")
+    a.bne(label="ls_nz")
+    a.sep(imm=0x20)  # 새 바퀴 — TMP(19B) 를 비운다
+    a.lda(imm=0x00)
+    a.ldx(imm=0x0012, m16=True)
+    a.label("ls_tc")
+    a.op("sta", addr=LIVE_TMP, mode="longx")
+    a.dex()
+    a.bpl(label="ls_tc")
+    a.rep(imm=0x20)
+    a.op("lda", addr=LIVE_CUR, mode="long")
+    a.label("ls_nz")
+    a.op("sta", addr=0x2116, mode="abs")  # VRAM 워드 주소 = 칸 번호(BG1 타일맵 베이스 워드 0)
+    a.sep(imm=0x20)
+    a.lda(imm=0x80)
+    a.op("sta", addr=0x2115, mode="abs")  # 높은 바이트 읽은 뒤 +1
+    a.ldy(imm=LIVE_PER_NMI, m16=True)
+    a.label("ls_l")
+    a.op("lda", addr=0x2139, mode="abs")  # 낮은 바이트
+    a.op("sta", addr=LIVE_T2, mode="long")
+    a.op("lda", addr=0x213A, mode="abs")  # 높은 바이트(+1 워드)
+    a.op("and", imm=0x03)
+    a.xba()
+    a.op("lda", addr=LIVE_T2, mode="long")
+    a.rep(imm=0x20)
+    a.tax()  # X = 타일 번호(10비트)
+    a.sep(imm=0x20)
+    a.op("lda", addr="t2s", mode="absx")
+    a.cmp(imm=0xFF)
+    a.beq(label="ls_n")
+    a.rep(imm=0x20)
+    a.op("and", imm=0x00FF, m16=True)
+    a.tax()  # X = 슬롯
+    a.sep(imm=0x20)
+    a.op("lda", addr="slot_lmask", mode="absx")
+    a.op("sta", addr=LIVE_T, mode="long")
+    a.op("lda", addr="slot_lbyte", mode="absx")
+    a.rep(imm=0x20)
+    a.op("and", imm=0x00FF, m16=True)
+    a.tax()
+    a.sep(imm=0x20)
+    a.op("lda", addr=LIVE_TMP, mode="longx")
+    a.op("ora", addr=LIVE_T, mode="long")
+    a.op("sta", addr=LIVE_TMP, mode="longx")
+    a.label("ls_n")
+    a.dey()
+    a.bne(label="ls_l")
+    a.rep(imm=0x20)
+    a.op("lda", addr=LIVE_CUR, mode="long")
+    a.clc()
+    a.op("adc", imm=LIVE_PER_NMI, m16=True)
+    a.op("sta", addr=LIVE_CUR, mode="long")
+    a.op("cmp", imm=1024, m16=True)
+    a.bcs(label="ls_sw")
+    a.sep(imm=0x20)
+    a.rts()
+    a.label("ls_sw")  # 한 바퀴 끝 — TMP → LIVE
+    a.op("lda", imm=0, m16=True)
+    a.op("sta", addr=LIVE_CUR, mode="long")
+    a.sep(imm=0x20)
+    a.ldx(imm=0x0012, m16=True)
+    a.label("ls_cp")
+    a.op("lda", addr=LIVE_TMP, mode="longx")
+    a.op("sta", addr=LIVE_BASE, mode="longx")
+    a.dex()
+    a.bpl(label="ls_cp")
+    a.rts()
 
     # ── 업로드 큐가 가득이면 기다린다 ────────────────────────────────────────────────
     # 🔴 큐는 16칸이고 NMI 가 프레임당 DRAIN_MAX 장씩 비운다. 엔진이 한 프레임에 그보다 빨리 글자를 내면(빠른 메시지 속도)
@@ -1969,6 +2200,8 @@ def build_payload(
                 "QN": QN,
                 "GLYPH_BASE": GLYPH_BASE,
                 "GLYPH_BASE2_X": GLYPH_BASE2_X,
+                "LIVE_BASE": LIVE_BASE,
+                "LIVE_T": LIVE_T,
             },
         )
     code_end = a.pos
@@ -1980,16 +2213,29 @@ def build_payload(
     a.raw(bytes(lead))
     a.label("slot_code")
     a.raw(bytes(slots))
+    a.label("slot_lmask")  # 화면 기준 비트표(`LIVE_BASE`)에서 슬롯 s 의 비트 = 바이트 s>>3 의 마스크 1<<(s&7)
+    a.raw(bytes(1 << (i & 7) for i in range(nslot)))
+    a.label("slot_lbyte")
+    a.raw(bytes(i >> 3 for i in range(nslot)))
+    t2s = bytearray(b"\xff" * 1024)  # BG1 타일 번호 → 슬롯(위 타일 t, 아래 타일 t+16 — 둘 다)
+    for i, w in enumerate(vram):
+        t = (w - 0x1000) // 8
+        if 0 <= t < 1008:
+            t2s[t] = i
+            t2s[t + 16] = i
+    a.label("t2s")
+    a.raw(bytes(t2s))
     a.label("slot_vlo")
     a.raw(bytes(v & 0xFF for v in vram))
     a.label("slot_vhi")
     a.raw(bytes(v >> 8 for v in vram))
-    ovram = [v + OPEN_VRAM_DELTA for v in vram]  # 같은 슬롯 코드, 오프닝 패턴 베이스(워드 $3000)
+    crawl_v = vram_crawl if vram_crawl is not None else vram
+    ovram = [v + OPEN_VRAM_DELTA for v in crawl_v]  # 같은 슬롯 코드, 오프닝 패턴 베이스(워드 $3000)
     a.label("slot_ovlo")
     a.raw(bytes(v & 0xFF for v in ovram))
     a.label("slot_ovhi")
     a.raw(bytes(v >> 8 for v in ovram))
-    cvram = [v + CREDITS_VRAM_DELTA for v in vram]  # 스태프롤 패턴 베이스(워드 $1000)
+    cvram = [v + CREDITS_VRAM_DELTA for v in crawl_v]  # 스태프롤 패턴 베이스(워드 $1000)
     a.label("slot_cvlo")
     a.raw(bytes(v & 0xFF for v in cvram))
     a.label("slot_cvhi")
@@ -2061,6 +2307,7 @@ def apply(
     place_tables: tuple[int, int, int, int] | None = None,
     spell_table: int = 0x3E8000,
     xfrom: int | None = None,
+    remap: dict[int, int] | None = None,
 ) -> dict:
     """훅 뱅크·글리프 뱅크를 놓고 **글자가 들어오는 문 셋**을 갈아 끼운다(대본 · 사전 버퍼 · 메뉴 이름)."""
     if len(rep) > GLYPH_MAX:
@@ -2072,14 +2319,27 @@ def apply(
     if (bad := slot_budget_problems(len(slots))):  # 실제 빌드에서만 — 단위 테스트는 슬롯 40개짜리 작은 페이로드를 쓴다
         raise SystemExit("; ".join(bad))
     tile = tiles.code_tile(rom)
+    tile_ing = dict(tile)
+    tile2 = None
+    if remap:  # 🔴 인게임 전용 코드→타일 표 사본(`tile2`) — 원판 표(`$03:F3EC`)는 오프닝·엔딩이 그대로 읽는다(그쪽 VRAM 은 인게임과 달라 옮긴 타일이 겹친다)
+        tb = common.snes2off(text.TILE_TABLE)
+        t2 = bytearray(rom[tb : tb + 2 * 0xD0])
+        for c, t in remap.items():
+            assert 0x180 <= t < 1008, (c, t)
+            t2[2 * c] = t & 0xFF
+            t2[2 * c + 1] = (t2[2 * c + 1] & ~3) | (t >> 8)
+            tile_ing[c] = t
+        tile2 = bytes(t2)
     blob, info = build_payload(
         rep,
         slots,
-        [tiles.vram_word(tile[c]) for c in slots],
+        [tiles.vram_word(tile_ing[c]) for c in slots],
         item_table,
         place_tables or (0x3E8000, 0x3E8000, 0x3E8000, 0x3E8000),
         spell_table,
         xfrom=xfrom,
+        vram_crawl=[tiles.vram_word(tile[c]) for c in slots],
+        tile2=tile2,
     )
     o = common.snes2off((HOOK_BANK << 16) | HOOK_ORG)
     out[o : o + len(blob)] = blob
@@ -2092,6 +2352,17 @@ def apply(
     hook_addr = (HOOK_BANK << 16) | info["labels"]["hook"]
     buf_addr = (HOOK_BANK << 16) | info["labels"]["hookbuf"]
     drain_addr = (HOOK_BANK << 16) | info["labels"]["drain"]
+    iv = (HOOK_BANK << 16) | info["labels"]["inval_blk"]
+    ivo = common.snes2off(INVAL_SITE)
+    if bytes(rom[ivo : ivo + len(INVAL_ORIG)]) != INVAL_ORIG:
+        raise SystemExit(f"VRAM 블록 전송 자리가 예상과 다르다: {rom[ivo : ivo + 6].hex()}")
+    out[ivo : ivo + len(INVAL_ORIG)] = bytes([0x22, iv & 0xFF, (iv >> 8) & 0xFF, HOOK_BANK, 0xEA, 0xEA])
+    if tile2 is not None:  # `$02:B08A` 의 표 포인터 만들기 28B → `JSL tablesel` + NOP
+        ts = (HOOK_BANK << 16) | info["labels"]["tablesel"]
+        po = common.snes2off(TABLESEL_SITE)
+        if bytes(rom[po : po + len(TABLESEL_ORIG)]) != TABLESEL_ORIG:
+            raise SystemExit(f"코드→타일 표 포인터 자리가 예상과 다르다: {rom[po : po + 28].hex()}")
+        out[po : po + len(TABLESEL_ORIG)] = bytes([0x22, ts & 0xFF, (ts >> 8) & 0xFF, HOOK_BANK]) + b"\xea" * (len(TABLESEL_ORIG) - 4)
 
     # 1. 트램펄린: JSL 훅 + RTS (원본 JSR 과 자리를 맞춘다)
     t = common.snes2off(TRAMPOLINE)
@@ -2312,6 +2583,8 @@ def patch_ranges() -> list[tuple[int, int]]:
     """원본 1MB 안에서 우리가 바꾸는 자리(무변경 구간 검사용)."""
     return [
         (common.snes2off(CALL_SITE), common.snes2off(CALL_SITE) + 3),
+        (common.snes2off(TABLESEL_SITE), common.snes2off(TABLESEL_SITE) + len(TABLESEL_ORIG)),
+        (common.snes2off(INVAL_SITE), common.snes2off(INVAL_SITE) + len(INVAL_ORIG)),
         (common.snes2off(TRAMPOLINE), common.snes2off(TRAMPOLINE) + 5),
         (common.snes2off(BUF_CALL_SITE), common.snes2off(BUF_CALL_SITE) + 3),
         (common.snes2off(BUF_TRAMPOLINE), common.snes2off(BUF_TRAMPOLINE) + 5),

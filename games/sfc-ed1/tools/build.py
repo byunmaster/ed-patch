@@ -1712,12 +1712,19 @@ def build_kr(
         )
         led.snap(out, "사전·전투 UI 이관")
         _base = dynamic_slots(out, rom, poc["resident_codes"])
+        _crawl = crawl_slots(out, rom, _base)
+        import tiles as _tiles
+
+        # 🔴 12-01 잔상 근본 ②: 오프닝·엔딩 전용 코드를 **빈 타일 쌍으로 옮겨** 인게임에서도 쓴다(`tiles.REMAP_TOP_TILES`) — 인게임 풀 51 → ~149
+        _remap = _tiles.remap_plan(_crawl, _tiles.layout_tiles(out)) if os.environ.get("ED_NO_REMAP") != "1" else {}
+        _crawl = [c for c in _crawl if c in _remap] + [c for c in _crawl if c not in _remap]
         hk = hook.apply(
             out,
             rom,
             k["rep"],
-            _base + crawl_slots(out, rom, _base),
-            xfrom=len(_base),
+            _base + _crawl,
+            xfrom=len(_base) + len(_remap),
+            remap=_remap,
             item_table=dk["tables"]["D2L"],
             place_tables=(dk["지명"]["a"], dk["지명"]["b"], dk["지명"]["c"], dk["지명"]["e"]),
             spell_table=dk["런타임 치환"]["주문 표 주소"],

@@ -34,7 +34,12 @@ ROWS = [
     ("<1f>아이템", "<1f>아이템", "act", "item"),
 ]
 PAGE_PREV, PAGE_NEXT = "<1f>이전 쪽", "<1f>다음 쪽"
-ITEM_PER_PAGE = 6  # 쪽마다 아이템 여섯 줄 + 「이전 쪽」·「다음 쪽」(마스터 11-28 「아이템/워프 목록도」 — SFC I 처럼 목록을 열어 둔 채 계속 고른다)
+import os as _os
+# 12-01: 원판 매직 코드가 켜는 49개 중 플래그 27~48(`$045C~$0471`)에는 지하세계 17곳이 섞여 있다(서장에서 고르면 갈색→검정에서 멈춤).
+# 이분 시험 롬 4개(실화면)로 대응을 풀었다: 플래그 `$0464~$0468`(번호 35~39)만 지상 동굴 5곳(꽃의동굴·시련의동굴·왕가의묘·늑대의입·나락의입), 나머지 27~34·40~48 은 지하세계다.
+# 그래서 지상 마을·성 27곳(0~26) + 동굴 5곳(35~39)만 켜고 나머지를 건너뛴다. 지하는 즉시 워프(장 조건 검사)에서 다룬다.
+WARP_SKIP = [(int(x.split("-")[0], 16), int(x.split("-")[1], 16)) for x in _os.environ.get("ED_WARP_SKIP", "45C-463,469-471").split(",") if x]
+ITEM_PER_PAGE = 7  # (마스터 12-01 「디버그창이 7줄이라 아이템목록도 7줄로」 — 종전 여섯 줄) 쪽마다 아이템 일곱 줄 + 「이전 쪽」·「다음 쪽」(마스터 11-28 「아이템/워프 목록도」 — SFC I 처럼 목록을 열어 둔 채 계속 고른다)
 ITEM_N = 99  # 번호 1~99(이름 표 `$D4:CE60` 16B 칸 100 — 번호 0 은 없음)
 ITEM_TAB = 0xD4CE60
 CUR2 = 0x7FF812  # 아이템 목록 쪽 번호
@@ -239,6 +244,14 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             a.raw(0xC2, 0x10)  # rep #$10
             a.raw(0xA2, 0x41, 0x04)  # ldx #$0441
             a.label("wl")
+            # 지하세계 17곳은 서장에서 골라도 화면이 갈색→검정에서 멈춘다(12-01 실화면) — 원판 매직 코드는 49개를 다 켜지만 우리는 WARP_SKIP 범위의 플래그를 건너뛴다
+            for _k, (_lo, _hi) in enumerate(WARP_SKIP):
+                a.raw(0xE0, _lo & 255, _lo >> 8)  # cpx #lo
+                a.br(0x90, f"wk{_k}")  # bcc → 이 범위 아래: 다음 검사
+                a.raw(0xE0, (_hi + 1) & 255, (_hi + 1) >> 8)  # cpx #hi+1
+                a.br(0x90, "wnx")  # bcc → 범위 안: 건너뛴다
+                a.label(f"wk{_k}")
+            a.label("wdo")
             a.raw(0x8E, 0xB0, 0x11)  # stx $11B0
             a.raw(0xDA)  # phx
             _jsl(a, 0xC18BD6)
@@ -246,7 +259,9 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             _lda(a, 0x11B4)
             a.raw(0x1D, 0x67, 0x01)  # ora $0167,x
             a.raw(0x9D, 0x67, 0x01)  # sta $0167,x
-            a.raw(0xFA, 0xE8)  # plx / inx
+            a.raw(0xFA)  # plx
+            a.label("wnx")
+            a.raw(0xE8)  # inx
             a.raw(0xE0, 0x72, 0x04)  # cpx #$0472
             a.br(0xD0, "wl")
             a.raw(0xE2, 0x30)  # sep #$30
@@ -339,7 +354,7 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             a.label("ipprev")
             a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 이전 쪽(←) — 여섯 칸 위, 0 에서 멈춤
             a.br(0xD0, "ip_pv")
-            a.brl("iloop")  # 이미 맨 위
+            a.brl("ipf")  # 이미 맨 위 — 줄 글자를 다시 올려 커서 깜빡임·글자색을 되살린다(마스터 12-01: 끝에서 ↑ 하면 커서가 멎고 첫 항목이 회색으로 남았다)
             a.label("ip_pv")
             a.raw(0x38, 0xE9, ITEM_PER_PAGE)  # sec / sbc #6
             a.br(0xB0, "ip_pvok")  # bcs
@@ -351,7 +366,7 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # 다음 쪽(→) — 여섯 칸 아래, 맨 끝에서 멈춤
             a.raw(0xC9, ipages - 1)
             a.br(0x90, "ip_nx")  # bcc
-            a.brl("iloop")  # 이미 맨 끝
+            a.brl("ipf")  # 이미 맨 끝(위와 같은 까닭으로 다시 그린다)
             a.label("ip_nx")
             a.raw(0x18, 0x69, ITEM_PER_PAGE)  # clc / adc #6
             a.raw(0xC9, ipages - 1)
@@ -363,7 +378,7 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             a.label("ipscu")
             a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # ↑ 한 줄 스크롤
             a.br(0xD0, "ip_su")
-            a.brl("iloop")
+            a.brl("ipf")  # 맨 위 항목에서 ↑ — 다시 그려 커서를 되살린다
             a.label("ip_su")
             a.raw(0x3A)  # dec a
             a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
@@ -372,7 +387,7 @@ def code(blk: int, blk_on: int, stride: int, ipg: tuple[int, int, int] = (0, 0, 
             a.raw(0xAF, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)  # ↓ 한 줄 스크롤
             a.raw(0xC9, ipages - 1)
             a.br(0x90, "ip_sd")  # bcc
-            a.brl("iloop")
+            a.brl("ipf")  # 맨 끝 항목에서 ↓
             a.label("ip_sd")
             a.raw(0x1A)  # inc a
             a.raw(0x8F, CUR2 & 255, (CUR2 >> 8) & 255, CUR2 >> 16)
@@ -553,7 +568,7 @@ def build(rom, src, writes, far, enc):
         "AD071B 890C F03E"  # lda $1B07 / bit #$0C / beq LR
         "AF17F87F C95A D02F AF19F87F C9A5 D027"  # 목록이 안 열려 있으면 원문(normal)
         "AD071B 8908 F00F AD2113 D01B A903 8F18F87F 5CBDE3C1"  # ↑ — 줄 0 이면 LRK=3
-        "AD2113 C905 D00A A904 8F18F87F 5CBDE3C1"  # ↓ — 줄 5 이면 LRK=4
+        f"AD2113 C9{ITEM_PER_PAGE - 1:02X} D00A A904 8F18F87F 5CBDE3C1"  # ↓ — 맨 아래 줄이면 LRK=4
         "AD071B 5C69E3C1"  # normal: 원문 방향키 처리 — 🔴 **A 를 `$1B07` 로 되돌리고** 간다(위 비교가 A 에 `$7F:F817` 을 넣어 둔다 — 원문 E369 는 `pha` 로 A 를 쓰므로 A 가 어긋나면 모든 목록 창의 ↑↓ 가 먹통이었다, 마스터 11-30 「삭제 목록 커서 안 됨」)
         "AF17F87F C95A D017 AF19F87F C9A5 D00F AD071B 2903 F008 8F18F87F 5CBDE3C1 5CCFE2C1"  # LR: ←→ (원래 스텁)
     )

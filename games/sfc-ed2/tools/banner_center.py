@@ -61,6 +61,16 @@ def routine() -> bytes:
     a.raw(0x9F, DST & 255, (DST >> 8) & 255, DST >> 16)
     a.raw(0xC9, 0x20)
     a.br(dp.BEQ, "end")
+    # 🔴 전각 한 글자는 **두 바이트**이고 둘째 바이트가 `$20` 일 수 있다(파에토 = `85 20 83 C1 85 0C` — 첫 글자 `85 20`). 바이트 단위로 `$20` 을 찾으면 첫 글자 뒤에서 끊겨
+    #    배너에 「파」 만 나왔다(마스터 12-01). 선두 바이트(`$80~$85`)면 둘째 바이트까지 같이 옮긴다 — 폭 재기 루프(`p1`)는 이미 두 바이트씩 넘긴다.
+    a.raw(0xC9, 0x80)
+    a.br(0x90, "one")  # bcc
+    a.raw(0xC9, 0x86)
+    a.br(0xB0, "one")  # bcs
+    a.raw(0xC8, 0xE8)  # iny inx
+    a.raw(0xB7, 0xAC)  # lda [$AC],y — 둘째 바이트
+    a.raw(0x9F, DST & 255, (DST >> 8) & 255, DST >> 16)
+    a.label("one")
     a.raw(0xC8, 0xE8)  # iny inx
     a.br(dp.BRA, "cc")
     a.label("end")
