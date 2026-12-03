@@ -443,7 +443,7 @@ def yes_label_center(exe, exe_orig, disc, enc, report):
 #   마스터 판정(10-11): 시스템 설정 창은 **왼쪽 정렬 유지·칸만 6칸**(앞 여백 없음) — 세이브／로드가 6칸에 꽉 맞는다.
 SUBMENU = {
     "ed3": {
-        "system": (0xA116C, 40, [("", "메시지 속도"), ("", "리더 변경"), ("", "키설정 변경"), ("", "세이브／로드"), ("", "게임끝내기")]),  # 마스터 10-25 B안: 반각 공백(커서 줄 반각 훅이 6×4 창을 받는다 — 줄당 글리프 ≤ 6)
+        "system": (0xA116C, 40, [("", "메시지 속도"), ("", "리더 변경"), ("", "키설정 변경"), ("", "세이브/로드"), ("", "게임끝내기")]),  # 마스터 10-25 B안: 반각 공백(커서 줄 반각 훅이 6×4 창을 받는다 — 줄당 글리프 ≤ 6)
         "speed": (0xA11D6, 12, [("", "빠름"), ("", "보통"), ("", "느림")]),  # 2칸 창(마스터 10-25 「단어를 공백으로 쪼개지 않는다」 — 열 3→2, ED4 와 같은 꼴)
         "saveload": (0xA11EE, 8, [("", "세이브"), ("", "로0드")]),
         "keycfg": (0xA1232, 9, [("", "노멀"), ("", "와이드")]),  # 창 열 3 · 노멀은 사이 공백 없이 왼쪽 정렬(마스터 10-12)
@@ -548,6 +548,10 @@ def reinsert_names(exe, disc, table, report):
         tbl, base, n = t["table"], t["base"], t["n"]
         if panel and panel[0] <= base + max(struct.unpack_from(f"<{n}H", bytes(exe), tbl)) < panel[1]:
             continue  # 월드맵 패널 풀 — 표 재구성(칸 채움 `0xFFFF`)이 제어 열을 깬다. 아래 `panel_pass` 가 제자리로 바꾼다
+        if disc == "ed3" and tbl == exetext.ITEM_TABLE:
+            # 🔴 빈 이름 항목(구분용 더미 — 표 85·86·102~104)은 제 꼬리 16B(0 여덟 + 종결)를 안 쓴다. 86 은 칸 사이에 끼어 칸 왼쪽 여유를 막으므로
+            #    빈 문자열(표 0 번 자리)로 돌려 그 18B 를 아래 칸(`POOL_LEFT_SLACK`)에 돌려준다 — 정본 띄어쓰기(「광명의 지팡이」)가 들어갈 자리(마스터 11-28).
+            struct.pack_into("<H", exe, tbl + 2 * 86, 0)
         ents = struct.unpack_from(f"<{n}H", bytes(exe), tbl)
         cur, krs, changed = [], [], 0
         for x in ents:
@@ -629,7 +633,7 @@ def reinsert_names(exe, disc, table, report):
                 if full and head and full.startswith(head):
                     # 🔴 앞 공백을 뺀다(마스터 11-07 「검사교본과 숫자가 너무 떨어져 있다」) — 이름 뒤 종결 0 이 한 칸을 차지해(목록·대사 모두) 접미 앞 공백까지 두면 두 칸 벌어진다.
                     #    접미 뒤 채움 공백(`pad_code`)은 보이지 않는다 — 결과는 「검사교본 1」(정본 꼴, 한 칸)
-                    kr = full[len(head) :].lstrip(" ")
+                    kr = "".join(chr(0xFF10 + int(c)) if c in "123456789" else c for c in full[len(head) :].lstrip(" "))  # 전각 숫자(마스터 11-28)
             if not kr or kr == jp:
                 continue
             try:
@@ -666,9 +670,11 @@ def reinsert_names(exe, disc, table, report):
     #    (마스터 11-09 「사피도 권수 사이에 공백이 많아」). 0 을 전부 걷고 이름·접미 사이에 반각 공백 코드 하나만 둔다 — 종결 뒤는 0 채움(화면에 안 그린다).
     for t in tables:
         tbl, base, n = t["table"], t["base"], t["n"]
-        for x in struct.unpack_from(f"<{n}H", bytes(exe), tbl):
+        if disc != "ed3" or tbl != exetext.ITEM_TABLE:
+            continue
+        for idx, x in enumerate(struct.unpack_from(f"<{n}H", bytes(exe), tbl)):
             a = base + x
-            if a not in exetext.SERIES_ENTRIES:
+            if idx not in exetext.SERIES_IDX:  # 표 번호로 가른다 — 앞 칸이 길어지면 이름 문자열이 밀려 원판 주소로는 못 찾는다(107 이 2B 밀렸다)
                 continue
             w, k = [], a
             while True:
@@ -680,27 +686,19 @@ def reinsert_names(exe, disc, table, report):
             if w[-1] != exetext.TERM_FFFF or w[0] == 0:
                 continue
             sp = table[" "]
-            body = [c for c in w[:-1] if c != 0]
-            out, prev_sp = [], False
-            for c in body:
-                if c == sp and prev_sp:
+            # 🔴 사피 제N권 · 검사교본 N 표기 통일(마스터 11-28): 이름 + 반각 공백 하나 + 접미, **숫자 1~9 는 전각**. 이름·접미 사이 0(전각 한 칸으로 그려져
+            #    「사피    제２권」 처럼 벌어지고 목록 창은 거기서 이름을 끊는다)은 공백 코드 하나로, 반 칸 글리프 묘기(제1권 꼴)는 쓰지 않는다 — 「제」 뒤 숫자가 잘렸다.
+            out = []
+            for c in w[:-1]:
+                c = sp if c == 0 else c
+                if c == sp and out and out[-1] == sp:
                     continue
-                prev_sp = c == sp
-                out.append(c)
-            if sp not in out:
-                continue  # 이름과 접미 사이 공백 코드가 있는 꼴만(사피·검사교본 계열) — 다른 이름은 건드리지 않는다
-            # 번호 접미(「검사교본 1」)는 [공백][숫자] 를 **반 칸 빈 숫자 글리프 하나**로 바꾼다 — 목록 창은 공백 코드도 12px 로 그려 반각 틈이 안 난다
-            lead = {table[d]: table[g] for g, d in font.LEAD_DIGITS.items()}
-            if len(out) >= 2 and out[-2] == sp and out[-1] in lead:
-                out[-2:] = [lead[out[-1]]]
-                report["series_lead"] = report.get("series_lead", 0) + 1
-            # 「사피 ⎵ 제 N 권」 → 「사피 [⎵제][제N] 권」 — 같은 반 칸 틈을 이름+접미 둘째 형태에도(제 가 한 칸이라 두 칸으로 나눠 반 칸 민다)
-            je = table["제"]
-            if len(out) >= 4 and out[-4] == sp and out[-3] == je:
-                n_ch = cm.get(out[-2])
-                if n_ch and n_ch in "１２３４５６７８９":
-                    out[-4:-1] = [table[font.JE_LEAD], table[chr(0xE040 + "１２３４５６７８９".index(n_ch) + 1)]]
-                    report["series_je"] = report.get("series_je", 0) + 1
+                ch = cm.get(c)
+                out.append(table[chr(0xFF10 + int(ch))] if ch and ch in "123456789" else c)
+            while out and out[-1] == sp:
+                out.pop()
+            if out and out[0] == sp:
+                out.pop(0)
             new = out + [exetext.TERM_FFFF]
             if new != w[: len(new)] or any(w[len(new) :]):
                 struct.pack_into(f"<{len(w)}H", exe, a, *(new + [0] * (len(w) - len(new))))
@@ -891,6 +889,7 @@ def main():
         chars.update(row["kr"])
     chars |= set(font.KAGI)  # 대사 「」 반 칸 글리프
     chars |= set(josa_rt.baked_glyphs())  # 런타임 조사 글리프는 대사에 안 나와도 굽는다
+    chars |= set(hangul_map.DEBUG_MENU_CHARS)  # 디버그 줄 이름 전용 글자(전각 Ｕ·챕)도 굽는다
     chars = {c for c in chars if c in table}
 
     gfx_files, gfx_arcs = graphics.apply(a.disc)
@@ -902,16 +901,18 @@ def main():
     rev = {ch: c for c, ch in textenc.charmap(a.disc).items()}
     digit_codes = {d: rev[chr(0xFF10 + int(d))] for d in "0123456789"}  # 전각 숫자 자리(원본)
     josa = josa_rt.runtime(table, items, digit_codes) if a.disc == "ed3" else None
-    engine = engine_patch.apply(exe, a.disc, table, josa=josa)  # 안 B 타일 합성 — 그 디스크에 패치가 있으면
+    engine = None if os.environ.get("ED_NO_ENGINE") else engine_patch.apply(exe, a.disc, table, josa=josa)  # 안 B 타일 합성 — 그 디스크에 패치가 있으면(ED_NO_ENGINE=1 은 test-* 이분 탐색 전용)
     debug_note = None
     if common.DEBUG:  # 🔴 시험 빌드 전용 — 스위치 없이 구운 이미지는 이 줄을 안 지난다(꼬리표 test-*·debug 는 common 이 강제)
         import debugpatch
 
         debug_note = debugpatch.apply(exe, a.disc, os.environ.get("ED_DEBUG_MAP", ""))
-    if common.DEBUG_QA:  # 🔴 QA 전용 — 스위치 없이 구운 이미지는 이 줄을 안 지난다(꼬리표 qa-debug 는 common 이 강제)
-        import qa_debugpatch
+    menu_note = None
+    NO_DM = bool(os.environ.get("ED_NO_DEBUG_MENU"))  # 🔴 시험 전용(꼬리표 test-*) — 메뉴 BGM 회귀 이분 탐색용: 디버그 메뉴 전체를 끈다
+    if a.disc == "ed3" and not NO_DM:  # 🔴 디버그 메뉴(마스터 11-27 — 제품에 기본으로): 조우·벽·속도 스텁 훅 + 시작 코드(복사기). 메뉴 본체는 UI 글 검증 뒤에 심는다
+        import debug_menu
 
-        debug_note = qa_debugpatch.apply(exe)
+        menu_note = debug_menu.apply(exe)
     exe_orig = bytes(exe)
     enc = lambda kr: hangul_map.encode(kr, a.disc, table)
     ui_put, ui_skip = uitext.apply(exe, a.disc, enc)
@@ -957,6 +958,10 @@ def main():
     yes_label_center(exe, exe_orig, a.disc, enc, report)
     submenu_center(exe, exe_orig, a.disc, enc, report)
     item_verbs(exe, exe_orig, a.disc, enc, report)
+    if a.disc == "ed3" and not NO_DM:  # 디버그 메뉴 본체 — UI 글 검증이 끝난 뒤에 심는다(그래야 5번째 줄 라벨이 정본 검사에 안 걸린다)
+        import debug_menu
+
+        menu_note = f"{menu_note} · {debug_menu.apply_menu(exe, enc)}"
     arcs = reinsert_script(a.disc, canon, table, report)
     for path, data in gfx_arcs.items():  # 그림이 든 파일도 같이 쓴다
         arcs.setdefault(path, data)
@@ -1001,9 +1006,9 @@ def main():
         print(f"  타이틀 폰트: SLPS_012.01 BIOS 리다이렉트 · M01.DAT 문자열 {title_font_n}")
     if a.test:
         print("  🔴 **시험 빌드다** — 안 옮긴 문안은 엉뚱한 글자로 나온다. 배포물이 아니다.")
-    if debug_note and common.DEBUG_QA:
-        print(f"  ⚠ QA 디버그 빌드 — {debug_note}. 제품 이미지가 아니다.")
-    elif debug_note:
+    if menu_note:
+        print(f"  🔧 디버그 메뉴 — {menu_note}")
+    if debug_note:
         print(f"  ⚠ 디버그 빌드 — 새 게임이 {debug_note} 에서 시작한다(플레이어·파티 없음, 맵 구경 모드). 제품 이미지가 아니다.")
     if left:
         print(f"  ⬜ 아직 못 넣는 낱말 {len(left)} (표가 없는 구역 — 길이 고정)")
@@ -1077,14 +1082,19 @@ def main():
     except Exception:
         os.replace(tmp, out + ".failed")
         raise
-    if common.DEBUG_QA:
-        import qa_debugpatch
+    if a.disc == "ed3" and not NO_DM:  # EXE 를 이미지 끝으로 옮겨 적재 크기를 늘리고 디버그 메뉴 코드를 싣는다(exe_relocate.py 머리말)
+        import debug_menu
+        import exe_relocate
 
-        if qa_debugpatch.WARP_ON:  # 🔴 QA 전용 — EXE 를 이미지 끝으로 옮겨 적재 크기를 늘리고 워프 코드를 싣는다(qa_relocate.py 머리말)
-            import qa_relocate
+        r = exe_relocate.relocate(tmp, a.disc, debug_menu.WARP_BLOB, debug_menu.EXTRA)
+        print(f"  🔧 EXE 재배치 — ED3.EXE → LBA {r[0]} · {r[1]:,}B · 이미지 {r[2]:,}섹터")
+        if os.environ.get("ED_SHEET_INJECT"):  # 디버그 파티용 인물 그림 시트를 서장 구역 파일에 미리 넣는다(sheet_inject.py — 시험 전용, 제품 칸 반영은 마스터 판정 뒤)
+            import sheet_inject
 
-            r = qa_relocate.relocate(tmp, a.disc, qa_debugpatch.WARP_BLOB, qa_debugpatch.EXTRA)
-            print(f"  🔧 QA 재배치 — ED3.EXE → LBA {r[0]} · {r[1]:,}B · 이미지 {r[2]:,}섹터")
+            for sp in os.environ["ED_SHEET_INJECT"].split(","):  # 예: /SCE0/SC000.DAT,/SCE2/SC200.DAT (1 이면 서장만)
+                sp = "/SCE0/SC000.DAT" if sp == "1" else sp
+                r = sheet_inject.inject(tmp, a.disc, sp)
+                print(f"  🔧 시트 주입 — {sp} → LBA {r[0]} · {r[1]:,}B · 멤버 {len(r[2])}개 · 이미지 {r[3]:,}섹터")
     os.replace(tmp, out)
     cue = common.build_cue(a.disc)
     if a.test:

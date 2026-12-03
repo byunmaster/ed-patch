@@ -11,6 +11,7 @@
 코드는 정적(참조 0)·동적(범위 BP 0회)으로 죽었다고 검증한 `0x8008A108~0x8008A2B3`(428B)에 두고, 공용 서브루틴 `or24` 는 `0x8008A428~`(368B)에 둔다.
 임시 버퍼는 자료 자리 안(`PATCH["data"]` + `BUF_OFF`) — `FONT − 18·m` 이 되도록 오프셋을 맞춘다(그래야 가상 코드가 정수).
 """
+import os
 
 import engine_patch as E
 import tile_hook as H
@@ -52,7 +53,7 @@ def allow_addr(disc):
     return (base + (COLS_MAX + 1) * 18 + 3) & ~3
 
 
-LIST_COLS = (8, 11)  # 목록·이름 창 열 8~11(상점 구매·판매 · 도구 · 장비 · 소지품 고르기 · 전투 마법·도구) — 이 창은 공백만 반 칸(마스터 11-09 「띄어쓰기는 반각」)
+LIST_COLS = (6, 11)  # 목록·이름 창 열 6~11(6 = 시스템 창 — 디버그 줄을 더해 6×5 가 돼 PROTO(6×4)에서 빠졌다 · 7 · 디버그 창 8)(상점 구매·판매 · 도구 · 장비 · 소지품 고르기 · 전투 마법·도구) — 이 창은 공백만 반 칸(마스터 11-09 「띄어쓰기는 반각」)
 
 
 def allow_words(disc, b_addr):
@@ -115,11 +116,13 @@ def allow_words(disc, b_addr):
     return list(aw), tail, list(bw)
 
 
-def hook_words(disc, space):
+def hook_words(disc, space, slash=0x7FFF):
     """([워드], 라벨) — 훅 본체 + (서브루틴 주소는 `R2`)."""
     p = E.PATCH[disc]
     S = H.data_base(p)
     atb, v0 = buf_layout(disc)
+    zb = atb & ~3  # 0 채우기 시작 — 4B 정렬(msg 갈래는 4B 단위라 그 앞 빈 덧붙임 안쪽이다)
+    assert atb - zb <= 2 and zb >= p['data'] + H.MSG_OFF + 4 * H.msg_len(disc), (atb, zb)
     font_hi, font_lo = FONT >> 16, FONT & 0xFFFF
     if font_lo >= 0x8000:
         font_hi += 1
@@ -129,7 +132,7 @@ def hook_words(disc, space):
       addiu sp, sp, -16
       sw    ra, 0(sp)
       sw    s0, 4(sp)
-      li    gp, 0x30                        # 코드 배열 위치(fp+gp)
+      li    t8, 0x30                        # 코드 배열 위치(fp+gp)
       lh    t1, 0x26(fp)
       li    s0, 1                           # 목록 모드 — 공백만 반 칸
       sltiu t3, t1, {COLS_MAX + 1}
@@ -143,10 +146,10 @@ def hook_words(disc, space):
       sll   t3, t1, 4                       # 버퍼 0 으로 — (열+1)×18 바이트
       sll   t4, t1, 1
       addu  t3, t3, t4
-      addiu t3, t3, 21
+      addiu t3, t3, 23                      # 정렬 때문에 시작이 최대 2B 앞이라 2B 더 덮는다
       srl   t3, t3, 2
-      lui   t4, {atb >> 16:#x}
-      ori   t4, t4, {atb & 0xFFFF:#x}
+      lui   t4, {zb >> 16:#x}
+      ori   t4, t4, {zb & 0xFFFF:#x}        # 🔴 sw 는 4B 정렬이어야 한다 — 실기 CPU(mednafen)는 어긋난 sw 에서 주소 오류 예외로 멈춘다(11-27 마스터 「디버그 선택하면 게임이 멈춰」). 버퍼 시작(atb)은 18 의 배수 조건 때문에 2 로 끝날 수 있어 4B 내림 자리부터 0 으로 민다(앞 2B 는 빈 덧붙임)
     zl:
       sw    zero, 0(t4)
       addiu t3, t3, -1
@@ -157,7 +160,7 @@ def hook_words(disc, space):
     cl:
       sll   t7, t6, 1
       addu  t7, t7, fp
-      addu  t7, t7, gp
+      addu  t7, t7, t8
       lhu   t0, 0(t7)                       # 글자 코드(커서 줄 배열은 fp+0x28: 원본이 fp+0x10 에 0x18 을 더해 읽는다 · 목록 줄은 fp+0x30)
       li    t2, 12
       bne   s0, zero, hs
@@ -172,9 +175,12 @@ def hook_words(disc, space):
       j     hd
       li    t2, 6                           # (지연 슬롯) 반 칸 글자
     hs:
-      li    t3, {space}                     # 목록 창 — 공백만
+      li    t3, {space}                     # 목록 창 — 공백(과 「/」, 마스터 11-28 「세이브/로드」)만 반 칸
+      beq   t0, t3, hh
+      li    t3, {slash}                     # (지연 슬롯)
       bne   t0, t3, hd
       nop
+    hh:
       li    t2, 6
     hd:
       sll   t3, t0, 4
@@ -201,7 +207,7 @@ def hook_words(disc, space):
       bne   t6, t1, cl
       nop
       addiu t3, zero, {v0}                  # 코드 배열 → 가상 코드(음수)
-      addu  t4, fp, gp
+      addu  t4, fp, t8
       move  t5, t1
     rw:
       sh    t3, 0(t4)
@@ -212,7 +218,7 @@ def hook_words(disc, space):
     done:
       lw    ra, 0(sp)
       lw    s0, 4(sp)
-      move  gp, zero
+      move  t8, zero
       addiu sp, sp, 16
       lui   v0, 0x801f
       lhu   v0, 0x76b8(v0)
@@ -222,7 +228,7 @@ def hook_words(disc, space):
       addiu sp, sp, -16
       sw    ra, 0(sp)
       sw    s0, 4(sp)
-      li    gp, 0x28
+      li    t8, 0x28
       lw    t0, 0x78(fp)
       jal   {allow_addr(disc):#x}
       move  s0, zero                        # (지연 슬롯)
@@ -237,9 +243,9 @@ def hook_words(disc, space):
 SITE_L = 0x8001B214  # 목록 줄(`0x8001AF98`) 훅 자리: 같은 두 워드 `lui v0,0x801f` · `lhu v0,0x76b8(v0)`
 
 
-def build(disc, space=0xE5):
+def build(disc, space=0xE5, slash=0x7FFF):
     """([R1 워드], [R2 워드], [사이트 워드 둘], 라벨, [allow 워드], allow 주소, [목록 사이트 워드 둘])"""
-    src = hook_words(disc, space)
+    src = hook_words(disc, space, slash)
     w1, lab1 = E.asm(src, R1)
     E.verify(w1, R1)
     # 서브루틴 or24: dst=t7, val=t4 — 3바이트를 24비트로 읽어 OR 해 되쓴다. 쓰는 레지스터 v0·v1 만.
@@ -265,7 +271,7 @@ def build(disc, space=0xE5):
     row6:
       addiu sp, sp, -8
       sw    ra, 0(sp)
-      li    t8, 6
+      li    a0, 6
     rl:
       lbu   t0, 0(t3)
       lbu   t4, 1(t3)
@@ -297,8 +303,8 @@ def build(disc, space=0xE5):
       addiu a2, a2, 3
       addiu a3, a3, 3
       addiu t3, t3, 3
-      addiu t8, t8, -1
-      bne   t8, zero, rl
+      addiu a0, a0, -1
+      bne   a0, zero, rl
       nop
       lw    ra, 0(sp)
       addiu sp, sp, 8
@@ -321,7 +327,7 @@ def build(disc, space=0xE5):
     return w1 + bw, w2, site, lab1, aw, ab, site_l
 
 
-def apply(exe, disc, space=0xE5):
+def apply(exe, disc, space=0xE5, slash=0x7FFF):
     """실행파일 bytearray 에 커서 줄 반각 훅을 넣는다(시험 빌드 전용). 사전조건(두 구간 sha1 · 훅 자리 원본 워드)이 안 맞으면 **쓰기 전에** 선다."""
     import hashlib
     import struct
@@ -335,11 +341,17 @@ def apply(exe, disc, space=0xE5):
             raise SystemExit(f"🔴 커서 훅 사전조건 — {what} {a:#x} sha1 이 다르다 ({got[:12]})")
     E._expect(exe, SITE, SITE_ORIG, "커서 줄 훅 자리")
     E._expect(exe, SITE_L, SITE_ORIG, "목록 줄 훅 자리")
-    w1, w2, site, _lab, aw, ab, site_l = build(disc, space)
+    w1, w2, site, _lab, aw, ab, site_l = build(disc, space, slash)
     struct.pack_into(f"<{len(w1)}I", exe, E._off(R1), *w1)
     struct.pack_into(f"<{len(w2)}I", exe, E._off(R2), *w2)
     struct.pack_into(f"<{len(aw)}I", exe, E._off(ab), *aw)
-    struct.pack_into("<II", exe, E._off(SITE), *site)
-    struct.pack_into("<II", exe, E._off(SITE_L), *site_l)
+    if os.environ.get("ED_CURSOR_TRIVIAL"):  # 🔴 test-* 이분 탐색 전용 — 훅 본체를 「원판 두 명령 + 복귀」로 갈아 끼워 호출 비용·ra 영향만 본다
+        triv = [0x3C02801F, 0x944276B8, 0x03E00008, 0x00000000]
+        for st in (site, site_l):
+            tgt = (st[0] & 0x03FFFFFF) << 2 | 0x80000000
+            struct.pack_into("<4I", exe, E._off(tgt), *triv)
+    if not os.environ.get("ED_CURSOR_NOSITE"):  # 🔴 test-* 이분 탐색 전용 — 훅 호출 자리를 안 바꾼다
+        struct.pack_into("<II", exe, E._off(SITE), *site)
+        struct.pack_into("<II", exe, E._off(SITE_L), *site_l)
     return f" · 커서 줄 반각 훅({4 * len(w1)}B+{4 * len(w2)}B)"
 

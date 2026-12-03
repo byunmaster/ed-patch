@@ -411,7 +411,7 @@ def hooks_b(disc, n_blist, with_josa=True):
     return words, labels
 
 
-LIST_COLS = (8, 11)  # 목록·이름 창 열 8~11 — 상점 구매(0x35)·판매(0x36) · 도구(11)·장비(10) · 소지품 고르기(11) · 전투 마법(8×8)·전투 도구(8×3) (`cursor_hook.LIST_COLS` 와 같다. 마스터 11-09 「띄어쓰기는 반각」은 창 종류와 무관)
+LIST_COLS = (6, 11)  # 목록·이름 창 열 8~11 — 상점 구매(0x35)·판매(0x36) · 도구(11)·장비(10) · 소지품 고르기(11) · 전투 마법(8×8)·전투 도구(8×3) (`cursor_hook.LIST_COLS` 와 같다. 마스터 11-09 「띄어쓰기는 반각」은 창 종류와 무관)
 
 
 def msg_len(disc):
@@ -420,7 +420,7 @@ def msg_len(disc):
     return len(msg_stub(disc, labels, 1)[0])
 
 
-def msg_stub(disc, labels, space=None):
+def msg_stub(disc, labels, space=None, slash=0x7FFF):
     """([워드], 시작 주소) — 전투 메시지 창(`MSG_WINDOWS`: 레벨업·경험치·전리품·승리·패배)의 갈래. 훅 `found:` 에서 `j` 로 들어온다.
 
     그 창이 아니면 `out_plain`(원판 그대로). 맞으면 열 `col` 을 구하고, **엔진이 커서를 옮겼으면**(열이 직전 글자 + 1 이 아니면 — 이름 뒤 폭 표 · 숫자 자리)
@@ -472,9 +472,12 @@ def msg_stub(disc, labels, space=None):
             f"      sltiu t2, t2, {hi - lo + 1}",
             f"      beq   t2, zero, {op:#x}                  # 목록 창이 아니면 원판 그대로",
             f"      li    t2, {space}                     # (지연 슬롯)",
+            "      beq   t8, t2, msg_half",
+            f"      li    t2, {slash}                     # (지연 슬롯) 「/」(마스터 11-28)",
             "      bne   t8, t2, msg_ok",
-            "      li    t1, 12                          # (지연 슬롯) 공백이 아니면 전각 폭",
-            "      li    t1, 6                           # 공백 — 반 칸",
+            "      li    t1, 12                          # (지연 슬롯) 공백·「/」가 아니면 전각 폭",
+            "    msg_half:",
+            "      li    t1, 6                           # 공백·「/」 — 반 칸",
         ]
     else:
         chk += [f"      j     {op:#x}", "      nop"]
@@ -524,7 +527,7 @@ def msg_stub(disc, labels, space=None):
 PANEL_CODE_OFF = 0x108  # 자료 자리 안, 상태·표(OFF_BL…) 뒤
 
 
-PANEL_INIT_ADDR = 0x8008A2A4  # 첫 줄 진입 스텁 둘(8B)을 둘 자리 — 커서 줄 훅 R1(`cursor_hook.R1`, 428B 검증 구간) 꼬리의 안 쓰는 16B 첫머리(= R1 + 412). `engine_patch.apply_panel` 이 겹침을 검산한다
+PANEL_INIT_ADDR = 0x8008A2AC  # 첫 줄 진입 스텁 둘(8B)을 둘 자리 — 커서 줄 훅 R1(`cursor_hook.R1`, 428B 검증 구간) 꼬리의 안 쓰는 16B 첫머리(= R1 + 420). `engine_patch.apply_panel` 이 겹침을 검산한다
 PANEL_ROW_PX = (
     72  # 패널 칸 폭 — 줄 폭이 이를 넘으면 글자 간격 11px(마스터 11-11 「6글자 초과에 대해서만」)
 )
@@ -619,3 +622,60 @@ PANEL_SITES = {
         (0x8001C2F0, (0x2443000C, 0xA7C30010), "stub_adv"),  # addiu v1,v0,12 · sh v1,0x10(fp)
     ]
 }
+
+
+# ── 도구 설명 창 「《이름》」 색 경계 — 이름 줄 폭이 12px 칸의 반(6px)에서 끝나면 뒤 라벨 「종류」 첫 글자가 이름 끝 글자와 한 타일을 써서 라벨이 이름 색(주황)으로 번진다(마스터 11-30 「아지랑이 갑옷」).
+ITEMNAME_SITE = 0x80021D24  # 설명 함수 안 이름 그리기 호출 `jal 0x8001A40C`(a0 창 · a1 글리프 버퍼 `fp+0x28` · a2 색 8)
+DRAW_FN = 0x8001A40C
+ITEMNAME_BUFLEN = 32  # 스텁 자기 버퍼 — 원 이름 버퍼(24B = 토큰 12개 끝 포함)에 반 칸 토큰 하나를 더해도 26B
+
+
+def itemname_words(base, space):
+    """([워드]) — 이름 토큰을 스텁 자기 버퍼(`ITEMNAME_BUFLEN`B, 코드 바로 뒤)로 복사하며 반 칸 공백(6px)을 센다.
+
+    홀수면 끝에 반 칸 공백 토큰을 더한 뒤 a1 을 그 버퍼로 바꿔 원래 그리기 함수로 간다. 원래 이름 버퍼(`fp+0x28`, 24B)는 안 건드린다
+    — 토큰 11개짜리(마법저항의 반지 Ⅰ~Ⅲ)도 12개 + 끝 = 26B 로 들어간다. 그리기 함수는 토큰을 명령 버퍼로 바로 복사하므로 버퍼를 재사용해도 된다
+    (호출자는 반환값을 안 쓴다 — 0x80021D2C 이하).
+    이름에 들어가는 반 칸 글자는 공백뿐이다(전 아이템 정본 이름 전수 — 괄호·부호·ASCII 없음). a0·a2·ra 는 안 건드리고 임시 t0~t7 만 쓴다.
+    🔴 자리는 `debug_menu` 의 낮은 RAM 구간(`ITEM_STUB`)이다 — 「호출자 없는 SDK 함수」로 정적으로만 본 자리(0x8008D77C)는 이어하기 직후 먹통, R2 꼬리는 문자열 자리였다(11-30)."""
+
+    def gen(buf):
+        src = f"""
+      move  t0, a1
+      lui   t6, {(buf >> 16) & 0xFFFF:#x}
+      ori   t6, t6, {buf & 0xFFFF:#x}
+      move  t7, t6
+      move  t1, zero
+      ori   t3, zero, 0xffff
+      addiu t4, zero, {space}
+    in_lp:
+      lhu   t2, 0(t0)
+      addiu t0, t0, 2
+      beq   t2, t3, in_done
+      nop
+      sh    t2, 0(t7)
+      addiu t7, t7, 2
+      bne   t2, t4, in_lp
+      nop
+      beq   zero, zero, in_lp
+      addiu t1, t1, 1
+    in_done:
+      andi  t1, t1, 1
+      beq   t1, zero, in_fin
+      nop
+      sh    t4, 0(t7)
+      addiu t7, t7, 2
+    in_fin:
+      sh    t3, 0(t7)
+      move  a1, t6
+      j     {DRAW_FN:#x}
+      nop
+    """
+        words, _ = E.asm(src, base)
+        return list(words)
+
+    n = len(gen(base))
+    words = gen(base + 4 * n)
+    assert len(words) == n
+    E.verify(words, base)
+    return words

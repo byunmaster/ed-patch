@@ -42,6 +42,7 @@ TERM_ZERO = 0x0000
 TERM_FFFF = 0xFFFF
 # ED3 아이템 표(0x96F36)의 「이름+0+접미」 한 문자열 13개 — 사피 제1~9권(#107~114·118) · 검사교본 1~3(#115~117). 원판 문자열 시작(파일 오프셋)
 SERIES_ENTRIES = frozenset(0x97592 + 0x12 * i for i in range(13))
+SERIES_IDX = frozenset(range(107, 119))  # 같은 12개의 표 번호(사피 제1~9권 · 검사교본 1~3)
 PREFIX = 6  # 차분 앞부분 이만큼으로 후보를 좁힌다
 
 
@@ -526,7 +527,9 @@ def span(data, tbl, base, n):
 
 # 🔴 칸 왼쪽 여유 — 어느 칸(시작 오프셋)은 **앞의 비는 워드**를 풀에 더 쓸 수 있다. ED3 전투 UI 표의 「퇴각할까요?」·「대열…」 칸(0xA1398, 48B)은 한글 문안이 한 워드 모자랐는데,
 #   바로 앞 필드 square 창 덩어리(0xA135C~)가 가운데 정렬로 29워드만 써서 **0xA1396 한 워드가 빈다**(`build.SQUARE`) — 문안을 줄이지 않고(마스터 규칙 3-6) 그 워드를 칸에 붙인다.
-POOL_LEFT_SLACK = {0xA1398: 2}  # {칸 시작: 왼쪽으로 더 쓸 수 있는 바이트}
+ITEM_TABLE = 0x96F36  # ED3 아이템 이름 표(파일 오프셋)
+POOL_RIGHT_SLACK = {0x9748A: 14}  # {칸 시작: 오른쪽으로 더 쓸 수 있는 바이트} — 아이템 칸 둘째: 뒤 빈 이름(102) 의 안 쓰는 꼬리 14B(마지막 종결 FFFF 는 원판 그대로 둔다 — 항등 재구축)(정본 지팡이 띄어쓰기 11-29)
+POOL_LEFT_SLACK = {0xA1398: 2, 0x9703E: 16, 0x9748A: 18}  # 아이템 칸 둘: 앞 더미 꼬리(16B) · 빈 이름 86 자리(18B) — build.py 표 처리 참조  # {칸 시작: 왼쪽으로 더 쓸 수 있는 바이트}
 
 
 def chunks(data, tbl, base, n):
@@ -551,7 +554,7 @@ def chunks(data, tbl, base, n):
         prev_end = end
     if cur:
         out.append((cur[0][0], prev_end, [o for o, _ in cur]))
-    return [(lo - POOL_LEFT_SLACK.get(lo, 0), hi, st) for lo, hi, st in out]
+    return [(lo - POOL_LEFT_SLACK.get(lo, 0), hi + POOL_RIGHT_SLACK.get(lo, 0), st) for lo, hi, st in out]
 
 
 def _share_tails(starts, base, want, terms, lo):

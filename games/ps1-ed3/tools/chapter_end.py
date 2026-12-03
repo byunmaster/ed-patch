@@ -478,7 +478,7 @@ def _lines(
             x_lo,
             x_hi,
             gap=gap,
-            center=(x_lo + x_hi) / 2 + shift,
+            center=SCREEN_W / 2 + shift,  # 줄 가운데 = 화면 가운데(마스터 11-29 「중앙정렬」 — 원판 칸 범위 가운데가 아니다: 1장 끝 다음 장 줄이 화면에서 −13px 치우쳤다)
             shrink=shrink,
         )
         canv[st] = K
@@ -560,9 +560,9 @@ def plan_chapter(L, name, font, n, titles, shapes, teaser="다음 장", gap=1, m
             ):  # 🔴 압축이 멤버 + 여유를 넘으면 아카이브가 섹터를 넘는다 — 다른 줄 모양으로 다시
                 raw2 = bytearray(raw)
                 raw2[off : off + pix.size] = pix.tobytes()
-                if len(gmfz.wrap(bytes(raw2))) > max_len:
+                if len(gmfz.wrap(bytes(raw2), optimal=True)) > max_len:
                     raise PlanError(
-                        f"압축 {len(gmfz.wrap(bytes(raw2)))}B 가 상한 {max_len}B 를 넘는다"
+                        f"압축 {len(gmfz.wrap(bytes(raw2), optimal=True))}B 가 상한 {max_len}B 를 넘는다"
                     )
         except PlanError as e:
             err = e
@@ -683,9 +683,9 @@ def apply(disc, arcs, teaser="다음 장", gap=1):
             raise SystemExit(f"🔴 장 끝 띠 {name}: {e}") from e
         # 🔴 스트림 길이 = 멤버 길이 — 게임은 멤버 끝까지 스트림을 읽는다(`gmfz.compress_to`). 압축이 원본보다 길면 멤버가 늘고,
         #    `arcpack` 이 마지막 섹터 여유 안에서 뒤 멤버를 민다(모자라면 거기서 선다).
-        blob = gmfz.wrap(raw)
+        blob = gmfz.wrap(raw, optimal=True)  # 최소 분할 — 탐욕 압축은 1장 끝 시트가 +393B 라 띠 가운데를 못 맞췄다(11-29)
         if len(blob) <= n0:
-            blob = gmfz.wrap_to(raw, n0)
+            blob = gmfz.wrap_to(raw, n0, optimal=True)
         back, short = gmfz.decompress(blob)
         assert back == raw and short == 0, f"{name}: 시트 압축 되읽기가 다르다"
         base = arcs.get(v["pack"])

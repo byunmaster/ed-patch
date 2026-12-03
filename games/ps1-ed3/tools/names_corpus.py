@@ -38,9 +38,19 @@ CANON_GATE = True  # 정본(shared/canon) 어긋남을 실패로 친다 — 사�
 DIALOG, SLOT = "dialog", "slot"  # 갈래 — 대사는 지명 띄어쓰기까지 잰다, UI(표·메뉴·이름 칸)는 무시한다(마스터 10-07)
 
 
+_MEMBERS = []
+
+
+def _members():
+    """`S.members` 는 아카이브 전체를 풀고 파싱한다 — 씬 짝과 창 짝이 같은 것을 두 번 만들던 것을 한 번으로(프로세스 안에서만)."""
+    if not _MEMBERS:
+        _MEMBERS.append(S.members(_DISC))
+    return _MEMBERS[0]
+
+
 def _scene_pairs():
     canon = S.load(_DISC)
-    for archive, member, segs in S.members(_DISC):
+    for archive, member, segs in _members():
         have = canon.get((archive, member), {})
         key = S.key_of(archive, member)
         for i, jp in segs:
@@ -50,10 +60,16 @@ def _scene_pairs():
             yield f"scn:{key}[{i}]", jp, (kr or None), DIALOG
 
 
-def _crosses(nm, chain, jp_of, names):
-    """이름 `nm` 이 **조각 경계에 걸쳐** 나오는 자리가 있나. 걸친 자리가 조각 하나에 온전히 든 **다른 이름**과 겹치면(「アンデラ|城下町」의
-    「城」 — 「アンデラ城」 과 「城下町」 이 한 글자를 나눠 쓴다) 이름 둘이 서로 먹는 것이니 세지 않는다."""
+def _chain_crosses(chain, jp_of, names):
+    """창(chain) 하나에 **조각 경계에 걸쳐** 나오는 이름이 하나라도 있나. 걸친 자리가 조각 하나에 온전히 든 **다른 이름**과 겹치면
+    (「アンデラ|城下町」의 「城」 — 「アンデラ城」 과 「城下町」 이 한 글자를 나눠 쓴다) 이름 둘이 서로 먹는 것이니 세지 않는다.
+
+    ⚠ 속도(11-27): 예전엔 이름마다 `inside`(조각 안에 든 이름 위치)를 다시 만들었다 — 이름 수천 × 조각 전부. `inside` 는 이름과 무관하니
+    창당 한 번만 만들고, 합친 글에 없는 이름은 후보에서 뺀다(없으면 `find` 가 안 돌아 결과가 같다)."""
     joined = "".join(jp_of[i] for i in chain)
+    cands = [nm for nm in names if nm in joined]
+    if not cands:
+        return False
     bounds, pos = [], 0
     for i in chain:
         bounds.append((pos, pos + len(jp_of[i])))
@@ -61,18 +77,19 @@ def _crosses(nm, chain, jp_of, names):
     inside = []  # 조각 하나 안에 온전히 든 이름의 (시작, 끝)
     for lo, hi in bounds:
         seg = joined[lo:hi]
-        for other in names:
+        for other in cands:
             k = seg.find(other)
             while k >= 0:
                 inside.append((lo + k, lo + k + len(other)))
                 k = seg.find(other, k + 1)
-    k = joined.find(nm)
-    while k >= 0:
-        span = (k, k + len(nm))
-        whole = any(lo <= span[0] and span[1] <= hi for lo, hi in bounds)
-        if not whole and not any(a < span[1] and span[0] < b for a, b in inside):
-            return True
-        k = joined.find(nm, k + 1)
+    for nm in cands:
+        k = joined.find(nm)
+        while k >= 0:
+            span = (k, k + len(nm))
+            whole = any(lo <= span[0] and span[1] <= hi for lo, hi in bounds)
+            if not whole and not any(a < span[1] and span[0] < b for a, b in inside):
+                return True
+            k = joined.find(nm, k + 1)
     return False
 
 
@@ -92,13 +109,16 @@ def _window_pairs():
     names = sorted({jp for _c, jp, _kr in _canon.all_names(TITLE) if len(jp) >= 2}, key=len, reverse=True)
     canon = S.load(_DISC)
     fs = common.iso_files(_DISC)
-    for archive, member, segs in S.members(_DISC):
+    arcs = {}  # 아카이브당 한 번만 읽고 파싱한다(예전엔 멤버마다 다시)
+    for archive, member, segs in _members():
         have = canon.get((archive, member), {})
         if not have:
             continue
-        lba, size = fs[archive]
-        data = common.read_lba(_DISC, lba, size)
-        _, ents = common.arc_parse(data)
+        if archive not in arcs:
+            lba, size = fs[archive]
+            data = common.read_lba(_DISC, lba, size)
+            arcs[archive] = (data, common.arc_parse(data)[1])
+        data, ents = arcs[archive]
         off, sz = next((o, z) for n, o, z in ents if n == member)
         mem = data[off : off + sz]
         info = scriptmap.parse(mem)
@@ -112,7 +132,7 @@ def _window_pairs():
                 continue
             joined = "".join(jp_of[i] for i in chain)
             # 조각 하나 안에 온전히 든 이름은 조각 단위 짝이 이미 잰다 — **조각 경계에 걸친 이름이 있는 창**만 더한다(이중 계상·승인 예외 중복을 피한다).
-            if not any(_crosses(nm, chain, jp_of, names) for nm in names):
+            if not _chain_crosses(chain, jp_of, names):
                 continue
             yield f"scn:{key}#win{n}", joined, " ".join(krs), DIALOG
 

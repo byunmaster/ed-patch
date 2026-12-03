@@ -112,6 +112,69 @@ def _tokens(data):
     return toks
 
 
+def _tokens_opt(data):
+    """토큰 최소 분할(동적 계획) — 같은 토큰 꼴(리터럴 ≤64 · 반복 ≤64 · 쌍 반복 ≤64)로 가장 짧은 스트림을 만든다.
+
+    `_tokens` 는 원본 압축기를 흉내 낸 탐욕이라(2개 반복도 반복 런) 리터럴 사이 작은 반복을 일일이 끊는다 — 1장 끝 띠 시트에서 849B 차이.
+    풀면 같은가는 호출자(`decompress` 되읽기)가 검증한다.
+    """
+    n = len(data)
+    INF = 1 << 60
+    same = [1] * (n + 1)
+    for i in range(n - 2, -1, -1):
+        if data[i] == data[i + 1]:
+            same[i] = same[i + 1] + 1
+    pr = [1] * (n + 2)  # 두 바이트 쌍이 i 에서 몇 번 되풀이되나
+    for i in range(n - 4, -1, -1):
+        if data[i] == data[i + 2] and data[i + 1] == data[i + 3]:
+            pr[i] = pr[i + 2] + 1
+    best = [INF] * (n + 1)
+    back = [None] * (n + 1)
+    best[0] = 0
+    # 리터럴: best[j] = min_{j-64<=i<j} (best[i] - i) + 1 + j — 창 안 최솟값(단조 덱)
+    from collections import deque
+
+    dq = deque()
+    for j in range(n + 1):
+        # 앞에서 온 반복·쌍 반복 전이는 아래에서 미리 채운다(i<j 일 때 이미 best[i] 확정)
+        if j > 0:
+            while dq and dq[0][0] < j - 64:
+                dq.popleft()
+            if dq:
+                i = dq[0][0]
+                c = best[i] + 1 + (j - i)
+                if c < best[j]:
+                    best[j] = c
+                    back[j] = ("L", i, j - i)
+        bj = best[j]
+        if bj < INF and j < n:
+            v = bj - j
+            while dq and best[dq[-1][0]] - dq[-1][0] >= v:
+                dq.pop()
+            dq.append((j, v))
+            for r in range(2, min(64, same[j]) + 1):
+                if bj + 2 < best[j + r]:
+                    best[j + r] = bj + 2
+                    back[j + r] = ("R", j, r)
+            for k in range(1, min(64, pr[j]) + 1):
+                if j + 2 * k <= n and bj + 3 < best[j + 2 * k]:
+                    best[j + 2 * k] = bj + 3
+                    back[j + 2 * k] = ("P", j, k)
+    toks = []
+    j = n
+    while j > 0:
+        kind, i, k = back[j]
+        if kind == "L":
+            toks.append(("L", bytes(data[i:j])))
+        elif kind == "R":
+            toks.append(("R", k, data[i]))
+        else:
+            toks.append(("P", k, bytes(data[i : i + 2])))
+        j = i
+    toks.reverse()
+    return toks
+
+
 def _emit(toks):
     out = bytearray()
     for t in toks:
@@ -127,23 +190,23 @@ def _emit(toks):
     return bytes(out)
 
 
-def compress(data):
+def compress(data, optimal=False):
     """되감기 — 리터럴 런과 반복 런으로 나눈다.
 
     ⚠ 원본과 **바이트 동일한** 압축을 목표로 하지 않는다(원 압축기의 선택을 모른다).
        빌드는 「풀면 같은가」로 검증한다 — `decompress(wrap(x))[0] == x`.
     """
-    return _emit(_tokens(data))
+    return _emit(_tokens_opt(data) if optimal else _tokens(data))
 
 
-def compress_to(data, length):
+def compress_to(data, length, optimal=False):
     """스트림 길이를 **정확히** `length` 로 — 토큰을 쪼개 늘린다(리터럴 둘로 +1, 반복 둘로 +2).
 
     🔴 게임은 아카이브 멤버의 **끝까지** 스트림을 읽는다(10-24 실측 — 원본 7장 시트 모두 스트림이 멤버 길이와 정확히 같다).
        짧게 압축해 0 으로 채우면 꼬리 0 이 `00 00`(반복 런)으로 읽혀 버퍼가 넘치고 맵이 검게 뜬다.
        그래서 멤버 길이를 줄일 수 없으면(`arcpack` 은 크기를 그대로 둔다) 스트림을 길이에 맞춘다.
     """
-    toks = _tokens(data)
+    toks = _tokens_opt(data) if optimal else _tokens(data)
     need = length - len(_emit(toks))
     if need < 0:
         raise GmfzError(f"압축 {length - need}B 가 멤버 {length}B 보다 크다")
@@ -175,16 +238,16 @@ def compress_to(data, length):
     return _emit(toks)
 
 
-def wrap(data, kind=0):
+def wrap(data, kind=0, optimal=False):
     """압축 + 헤더."""
-    return bytes([MAGIC, kind]) + b"\x01\x03" + struct.pack("<I", len(data) - 1) + compress(data)
+    return bytes([MAGIC, kind]) + b"\x01\x03" + struct.pack("<I", len(data) - 1) + compress(data, optimal)
 
 
-def wrap_to(data, member_len, kind=0):
+def wrap_to(data, member_len, kind=0, optimal=False):
     """헤더 + 스트림 = 멤버 길이 `member_len` 정확히."""
     return (
         bytes([MAGIC, kind])
         + b"\x01\x03"
         + struct.pack("<I", len(data) - 1)
-        + compress_to(data, member_len - 8)
+        + compress_to(data, member_len - 8, optimal)
     )

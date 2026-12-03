@@ -56,6 +56,9 @@ class Cpu:
                     regs[rd] = hi
                 elif fn == 0x12:
                     regs[rd] = lo
+                elif fn == 0x18:
+                    pr = s32(regs[rs]) * s32(regs[rt])
+                    lo, hi = pr & 0xFFFFFFFF, (pr >> 32) & 0xFFFFFFFF
                 elif fn == 0x1A:
                     a, b = s32(regs[rs]), s32(regs[rt])
                     q = int(a / b)
@@ -76,11 +79,15 @@ class Cpu:
                 a, b = regs[rs], regs[rt]
                 take = (a == b) if op == 4 else (a != b) if op == 5 else (s32(a) <= 0)
                 nxt = ("br", pc + 4 + (sx16(imm) << 2)) if take else ("no", 0)
+            elif op == 1:  # REGIMM — bltz(rt 0)·bgez(rt 1)
+                neg = s32(regs[rs]) < 0
+                take = neg if rt == 0 else (not neg)
+                nxt = ("br", pc + 4 + (sx16(imm) << 2)) if take else ("no", 0)
             elif op in (2, 3):
                 if op == 3:
                     regs[31] = pc + 8
                 nxt = ("j", ((wd & 0x3FFFFFF) << 2) | (pc & 0xF0000000))
-            elif op in (9, 0xD, 0xC, 0xF, 0xA, 0xB):
+            elif op in (9, 0xD, 0xC, 0xE, 0xF, 0xA, 0xB):
                 a = regs[rs]
                 if op == 9:
                     regs[rt] = (a + sx16(imm)) & 0xFFFFFFFF
@@ -88,6 +95,8 @@ class Cpu:
                     regs[rt] = a | imm
                 elif op == 0xC:
                     regs[rt] = a & imm
+                elif op == 0xE:
+                    regs[rt] = a ^ imm
                 elif op == 0xF:
                     regs[rt] = imm << 16
                 elif op == 0xB:
