@@ -29,8 +29,7 @@ import captions
 import chapters
 import common
 import ctl_toggle_scan
-import debug_build
-import debug_key
+import debug_menu
 import dict_names
 import field_hud
 import gfxtext
@@ -61,7 +60,7 @@ TAIL_HI = common.FREE_TAIL[1]
 # 아카이브를 다시 눌러 16KB 를 비우므로 훅이 들어간다.
 JOSA_RESERVE = 0x400  # 조사 훅 기계어+표(글리프 표가 한글 코드 수에 비례 — 대사 번역으로 코드 900자 넘김) — 으로/로·과/와 포함
 WRAP_RESERVE = 0x260  # 어절 줄넘김 본체 540B(이름 속 틈 검사 포함) + 반각 「의␣」·「′」 되감기 50B
-FIELD_HUD_RESERVE = 0xD0  # 필드 HUD 트램펄린 — 공백 14B + 월드맵 앞 공백 건너뛰기(접미 폭별) 84B + 방위 붙임 106B
+FIELD_HUD_RESERVE = 0x120  # 필드 HUD 트램펄린 — 공백 14B + 월드맵 앞 공백 건너뛰기(접미 폭별) 84B + 방위 붙임 114B(a2 를 올리지 않는 복사 — 11-27)
 CAPTION_RESERVE = 0xA00  # 오프닝·엔딩 자막 표+문안(captions.RELOCATE)이 앉는 꼬리 칸
 SYSMSG_TAIL = sysmsg.TAIL_SIZE  # 시스템 메시지 중 꼬리로 옮기는 스트림(RELOCATE)의 칸
 # 🔴 씬 크기 표(블록당 BE16×4, 712B)를 **꼬리로 옮긴다** — 원래 자리(0x19DC3C)는 전투 아카이브 바로 뒤라, 전투 문안이 늘면 그 712B 가
@@ -126,8 +125,7 @@ class Rom:
         **{f"table:{t[0]}": (t[1], t[1] + t[2] * t[3]) for t in tables.SLOTS},
         **gfxtext.allowed(),
         **places.allowed(),
-        **debug_build.allowed(),
-        **debug_key.allowed(),
+        **debug_menu.allowed(),
         "field-hud-space-tramp": (
             TAIL_HI - JOSA_RESERVE - WRAP_RESERVE - FIELD_HUD_RESERVE,
             TAIL_HI - JOSA_RESERVE - WRAP_RESERVE,
@@ -140,6 +138,11 @@ class Rom:
             TAIL_HI - JOSA_RESERVE - WRAP_RESERVE - FIELD_HUD_RESERVE,
             TAIL_HI - JOSA_RESERVE - WRAP_RESERVE,
         ),
+        "field-hud-join1-tramp": (
+            TAIL_HI - JOSA_RESERVE - WRAP_RESERVE - FIELD_HUD_RESERVE,
+            TAIL_HI - JOSA_RESERVE - WRAP_RESERVE,
+        ),
+        "field-hud-join1-site": (field_hud.JOIN1_SITE, field_hud.JOIN1_SITE + field_hud.JOIN1_SITE_LEN),
         "field-hud-join-site": (field_hud.JOIN_SITE, field_hud.JOIN_SITE + field_hud.JOIN_SITE_LEN),
         "field-hud-world-site": (
             field_hud.WORLD_SITE,
@@ -1138,11 +1141,11 @@ def _repoint_code_leas(out: bytearray, mod, pair: dict[int, int], rep_keys: set[
 
 def main(check_only: bool = False) -> None:
     RL.reset()
-    debug_build.check_tag()  # 꼬리표와 디버그 스위치가 어긋나면 일을 시작하기 전에 거부한다
     orig = common.rom()
     verify_archive_refs(orig)
     maps = textmap.load_all()
     names = dict_names.names(orig)
+    debug_menu.patch_names(names)  # 고정 표 14번(숨은 「워프」)을 「디버그」 로
     smap = load_sysmsg(orig)
     bmap = (
         json.loads(battle.MAP_JSON.read_text(encoding="utf-8")) if battle.MAP_JSON.exists() else {}
@@ -1150,6 +1153,7 @@ def main(check_only: bool = False) -> None:
     monsters = battle.monsters(orig)
     cmap = load_captions()
     chars = collect_chars(maps, names, smap, bmap, monsters, cmap)
+    chars |= debug_menu.chars()  # 디버그 메뉴 라벨 글자
     cs = hangul.Charset(orig, chars)
     table_writes = build_tables(orig, names, cs)
     sys_writes = sysmsg.plan(
@@ -1444,7 +1448,17 @@ def main(check_only: bool = False) -> None:
     ) in rp_writes:  # 다시 누른 아카이브(그래픽·misc) + 색인 없이 가리키던 직접 참조
         rom.allow(label, *repack.allowed(orig, [(label, pos, body)])[label])
         rom.write(label, pos, body)
-    rom.write("script-archive", ARCHIVE_BASE, (sindex + main_blocks).ljust(room, b"\xff"))
+    body = (sindex + main_blocks).ljust(room, b"\xff")
+    if debug_menu.enabled():  # 디버그 메뉴 칸(꼬리 0xFF 채움 구간)은 메뉴 모듈이 직접 채운다 — 아카이브 채움과 겹쳐 쓰지 않게 비운다
+        lo, hi = debug_menu.DATA_AT - ARCHIVE_BASE, debug_menu.DATA_END - ARCHIVE_BASE
+        if len(body) < hi:
+            raise SystemExit("[debug-menu] 디버그 칸이 아카이브 안에 안 든다")
+        if len(sindex + main_blocks) > lo:  # 칸을 앞으로 넓혔을 때 실제 대본 자료를 잘라 먹지 않는지(0xFF 채움 구간만 쓴다)
+            raise SystemExit(f"[debug-menu] 대본 자료가 디버그 칸 앞({lo + ARCHIVE_BASE:#x})을 넘는다 — {len(sindex + main_blocks) - lo}B")
+        rom.write("script-archive", ARCHIVE_BASE, body[:lo])
+        rom.write("script-archive", ARCHIVE_BASE + hi, body[hi:])
+    else:
+        rom.write("script-archive", ARCHIVE_BASE, body)
     for k, (at, p) in enumerate(placed):
         rom.allow(f"script-placed:{k}", at, at + len(p))
         rom.write(f"script-placed:{k}", at, p)
@@ -1456,14 +1470,7 @@ def main(check_only: bool = False) -> None:
     if orig[SCENE_REF - 2 : SCENE_REF + 4] != b"\x43\xf9" + struct.pack(">I", archives.SCENE_SIZES):
         raise SystemExit("씬 크기 표를 부르는 명령(0x1A490 lea.l $19DC3C.l,a1)이 원본과 다르다")
     rom.write("scene-ref", SCENE_REF, struct.pack(">I", SCENE_TABLE_AT))
-    debug_build.check_tag()
-    ndbg = debug_build.apply(rom)
-    debug_key.apply(rom)  # 제품 롬에도 늘 들어간다 — 필드에서 Start+A+B 1초(마스터 10-24)
-    RL.add("코드 패치", debug_key.ENTRY, debug_key.HOOK_AT, "VBlank 의 패드 갱신 호출(`jsr $AFEE`, 6B)을 디버그 진입키 후크 호출로 — Start+A+B 1초에 `$FF01B2` 디버그 레벨을 넘긴다", RL.EVID_PATCH, RL.UNDO_PATCH, key="디버그키")
-    if ndbg:
-        print(
-            f"  ⚠ 디버그 스위치 켜짐({debug_build.ENV}=1) — 시험·마스터 디버그 전용, 패치 {ndbg}곳(제품 롬 아님)"
-        )
+    debug_menu.apply(rom, cs)  # 기타 > 디버그 창(제품에 늘 들어간다 — 마스터 11-27)
     rom.write("checksum", 0x18E, struct.pack(">H", common.header_checksum(rom.buf)))
     kana_gate.check_rom(
         bytes(rom.buf), freeze="--freeze-kana" in sys.argv
@@ -1507,7 +1514,7 @@ def main(check_only: bool = False) -> None:
     # 🔴 지난 실패 표식을 지운다 — pull-build.sh 는 .failed 가 하나라도 있으면 그 칸을 통째로 거부한다
     for stale in out_dir.glob("*.failed"):
         stale.unlink()
-    out = out_dir / debug_build.rom_name()
+    out = out_dir / "ed2-kr.bin"
     out.write_bytes(bytes(rom.buf))
     layout.dump(out_dir / "layout_metrics.json")  # 줄·쪽 나눔 지표(2-16) — check_layout.py 가 읽는다
     RL.write_tsv(out_dir / "relocations.build.tsv", RL.rows())  # 재배치 장부(빌드가 실제로 한 것) — struct_check --ledger 가 커밋 장부와 맞댄다
@@ -1519,7 +1526,7 @@ if __name__ == "__main__":
         main("--check" in sys.argv)
     except SystemExit as e:
         out_dir = common.BUILD_DIR / common.BUILD_TAG.replace("/", "_")
-        p = out_dir / debug_build.rom_name()
+        p = out_dir / "ed2-kr.bin"
         if p.exists():
             p.rename(p.with_suffix(".bin.failed"))
         raise SystemExit(f"❌ 빌드 실패: {e}") from e

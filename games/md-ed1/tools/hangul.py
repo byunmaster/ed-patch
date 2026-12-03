@@ -345,7 +345,7 @@ CODES_JSON = common.GAME_DIR / "textmap" / "hangul_codes.json"
 # **코드 +0x5800**(리드 0x8A~0x9F → 0xE2~0xF7) 자리에 따로 굽고, 그리기 직전 스텁(`build._title_stub`)이 한글 코드를 그쪽으로 바꾼다.
 # 대사창·카드 줄은 그대로 원래 코드를 쓴다. 띠에 오를 수 있는 글자 = 장 제목 스트림(HUD 제목 셀이 같은 문자열을 복사한다) 여섯의 한글.
 LOW_OFF = 0x5800
-LOW_ROWS = 1  # 내리는 행 수(실화면 보고 조정)
+LOW_ROWS = 0  # 내리는 행 수 — 갈무리11 보통으로 되돌리며 1→0(마스터 11-27 「장 제목 1px 위로」: 굵은 꼴 기준 한 행 내림이 남아 있었다)
 BAND_STREAMS = (("015", "0584"), ("020", "03ea"), ("034", "04cc"), ("041", "03e4"), ("075", "0672"), ("082", "0d64"))
 
 
@@ -427,7 +427,7 @@ class Charset:
         keep = [c for c in font.codes(rom, r0) if c <= KEEP_MAX]
         self.keep_codes = keep
         self.hangul = codes_for({c for c in chars if needs_glyph(c, keep)})
-        self.low = {self.hangul[c] + LOW_OFF: c for c in band_chars() if c in self.hangul}
+        self.low = {self.hangul[c] + LOW_OFF: c for c in band_chars() if c in self.hangul} if LOW_ROWS else {}  # 0행 내림 = 메뉴 글리프 그대로 — 따로 굽지 않는다
         self.entries = sorted(keep + list(self.hangul.values()) + list(self.low))
         if len(self.entries) > r0["entries"]:
             raise SystemExit(
@@ -476,8 +476,9 @@ class Charset:
         glyphs = bytearray()
         for c in self.entries:
             if c in self.low:
-                # 띠 한글은 갈무리11 **Bold**(마스터 11-10 「볼드가 원본 느낌 · 숫자가 두꺼우니」) — 띠 코드(+LOW_OFF)만, 대사·카드는 보통 굵기 그대로
-                f = _load_bdf(BDF_BOLD, top=GLYPH_TOP, left=GLYPH_LEFT)[self.low[c]]
+                # 띠 한글은 메뉴·대사와 **같은 글리프**(갈무리11 보통 — 마스터 11-27 「장 제목이랑 시스템 메뉴 폰트가 달라」, 원판은 둘이 같은 글꼴). 한 행만 내린다(+LOW_OFF 코드).
+                # (옛: 11-10 에 Bold 로 — 숫자가 두꺼워 한글도 굵게 했으나 메뉴(보통)와 달라 보여 되돌림)
+                f = glyph_fill(self.low[c])
                 f = [[0] * len(f[0]) for _ in range(LOW_ROWS)] + f[: len(f) - LOW_ROWS]
                 glyphs += pack(f) + pack(ring(f))
             elif c in by_code:

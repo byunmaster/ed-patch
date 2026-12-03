@@ -44,15 +44,19 @@ def boot(c: "headless.Core") -> bytes:
     C.memmove(
         c.lib.retro_get_memory_data(0), sav, len(sav)
     )  # 코어가 크기를 0/1024 로 보고해도 포인터는 64KB 세이브 램
-    c.run(1601)
-    c.press("start", 20, 400)
-    c.press("down", 20, 20)
-    c.press("c", 15, 200)
-    c.run(100)
-    c.press("down", 8, 14)
-    c.press("down", 8, 14)
-    c.press("c", 15, 300)
+    c.run(1000)  # 제품 롬 타이틀은 1601 프레임 뒤에 시작 키를 받으면 화면이 깨진다(11-27 실측: 원판은 괜찮고 번역 롬만) — 1000 프레임 뒤
+    c.press("start", 8)
     c.run(300)
+    c.press("down", 8)
+    c.run(30)
+    c.press("c", 8)
+    c.run(300)  # 이어하기 → 슬롯 목록
+    c.press("down", 8)
+    c.run(30)
+    c.press("down", 8)
+    c.run(30)
+    c.press("c", 8)
+    c.run(500)
     for k in range(4):  # 파티 공격력 1(몬스터가 죽지 않게)
         c.poke(0x1DCC + 0x40 * k, b"\x03\xe7" if KILL else b"\x00\x01")
     c.poke(0x3474, bytes.fromhex("00FFFF80"))

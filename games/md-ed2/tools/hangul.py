@@ -136,6 +136,9 @@ import os as _os
 
 GLYPH_TOP = int(_os.environ.get("MD_GLYPH_TOP", "1"))
 GLYPH_LEFT = int(_os.environ.get("MD_GLYPH_LEFT", "1"))
+# 🔴 세로 기준선(마스터 11-27 「한글 전체를 1px 내리자」 — MD I 과 같은 장치, md-ed1 `DIALOG_DY`): 대사창·메뉴·HUD 이름의 한글(리소스 0)을
+# 원판 기호·숫자·영문의 바닥(행 12)에 맞춘다(한글 1~11행 → 2~12행). 띠 한글(장 제목)·합성 글리프·자막(리소스 5)은 **안 민다**(0 = 옛 자리).
+DIALOG_DY = int(_os.environ.get("MD_DIALOG_DY", "1"))
 
 
 def extend_jamo_arms(grid: list[list[int]]) -> list[list[int]]:
@@ -253,7 +256,7 @@ def glyph_fill(ch: str) -> list[list[int]]:
         return ellipsis_dots(CELL)
     if ch < " ":  # 제어 문자가 한 번 정본에 박혔다(코드 자리는 고정) — 빈 글리프로 둔다
         return [[0] * len(r) for r in ellipsis_dots(CELL)]
-    g = _load_bdf(top=GLYPH_TOP, left=GLYPH_LEFT).get(ch)
+    g = _load_bdf(top=GLYPH_TOP + DIALOG_DY, left=GLYPH_LEFT).get(ch)
     if g is None:
         raise KeyError(f"Galmuri14 에 없는 글자: {ch!r}")
     return extend_jamo_arms(g)

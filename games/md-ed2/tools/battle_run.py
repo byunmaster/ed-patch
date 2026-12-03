@@ -1,6 +1,6 @@
 """전 몬스터·보스 전투 완료 동작 시험 — 전투가 멈추지 않고 끝나는가만 본다(문안·촬영 아님). 헤드리스 위에서 `test-battle` 롬으로 블록 99개를 하나씩 띄운다.
 
-    ED_BUILD_TAG=test-battle python3 tools/test_battle.py          # 후크 롬을 먼저 굽는다(debug 빌드 위)
+    ED_BUILD_TAG=test-battle python3 tools/test_battle.py          # 후크 롬을 먼저 굽는다(제품 롬 위)
     python3 tools/battle_run.py [블록...] [--out DIR] [--frames N] [--rom 파일]   # --rom 에 원판 롬을 주면 같은 개입을 원판에 건다(우리 탓인지 가른다)
 
 파티는 L99·HP 9999·공격 4000 으로 올리고(몬스터 HP 고정은 끈다) 확인 키를 60프레임마다 눌러 자동으로 싸운다. 챕터 버퍼 `$FF1B3C` 는 비운다(세이브의 「ED2-END」 후크가
