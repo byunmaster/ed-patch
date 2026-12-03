@@ -36,7 +36,12 @@ class _Var(C.Structure):
 
 
 class _GameInfo(C.Structure):
-    _fields_ = [("path", C.c_char_p), ("data", C.c_void_p), ("size", C.c_size_t), ("meta", C.c_char_p)]
+    _fields_ = [
+        ("path", C.c_char_p),
+        ("data", C.c_void_p),
+        ("size", C.c_size_t),
+        ("meta", C.c_char_p),
+    ]
 
 
 class _LogCB(C.Structure):
@@ -44,7 +49,9 @@ class _LogCB(C.Structure):
 
 
 def _cache_dir() -> Path:
-    common = subprocess.check_output(["git", "rev-parse", "--git-common-dir"], text=True, cwd=Path(__file__).parent).strip()
+    common = subprocess.check_output(
+        ["git", "rev-parse", "--git-common-dir"], text=True, cwd=Path(__file__).parent
+    ).strip()
     return Path(os.path.abspath(common)).parent / ".local" / "cache" / "libretro"
 
 
@@ -60,10 +67,21 @@ class Emu:
         self.frame_img = None
         self.held: set[int] = set()
         self.frames = 0
+        self.rec: list[bytes] | None = (
+            None  # 오디오 녹음(`record()` 로 켠다) — 프레임마다 (프레임 번호, 16비트 스테레오 PCM)
+        )
+        self.rec_frames: list[tuple[int, int]] = []
         self._keep = []
         self._logs = _LogCB(LOG(lambda lv, m: None))
         c = self.core
-        self._cbs = [ENV(self._env), VID(self._vid), AUD(lambda d, n: n), AUS(lambda a, b: None), POLL(lambda: None), INP(self._inp)]
+        self._cbs = [
+            ENV(self._env),
+            VID(self._vid),
+            AUD(self._aud),
+            AUS(lambda a, b: None),
+            POLL(lambda: None),
+            INP(self._inp),
+        ]
         c.retro_set_environment(self._cbs[0])
         c.retro_set_video_refresh(self._cbs[1])
         c.retro_set_audio_sample(self._cbs[3])
@@ -71,7 +89,9 @@ class Emu:
         c.retro_set_input_poll(self._cbs[4])
         c.retro_set_input_state(self._cbs[5])
         c.retro_init()
-        assert c.retro_load_game(C.byref(_GameInfo(os.fspath(cue).encode(), None, 0, None))), "retro_load_game 실패"
+        assert c.retro_load_game(C.byref(_GameInfo(os.fspath(cue).encode(), None, 0, None))), (
+            "retro_load_game 실패"
+        )
         c.retro_get_memory_data.restype = C.c_void_p
         c.retro_get_memory_size.restype = C.c_size_t
         c.retro_serialize_size.restype = C.c_size_t
@@ -82,6 +102,32 @@ class Emu:
             C.memmove(c.retro_get_memory_data(0), d, min(len(d), c.retro_get_memory_size(0)))
 
     # ── 코어 콜백
+    def _aud(self, data, n):
+        if self.rec is not None and data:
+            self.rec.append(C.string_at(data, n * 4))
+            self.rec_frames.append((self.frames, n))
+        return n
+
+    def record(self, on: bool = True) -> None:
+        """오디오 녹음을 켜고 끈다 — `save_wav(path)` 로 쓴다(표본률은 `rate()`)."""
+        self.rec = [] if on else None
+        self.rec_frames = []
+
+    def rate(self) -> float:
+        """녹음 길이 / 실행 프레임 수로 잰 표본률(코어가 정한 값 — 보통 44100 근처)."""
+        n = sum(k for _f, k in self.rec_frames)
+        f = max(1, self.rec_frames[-1][0] - self.rec_frames[0][0] + 1) if self.rec_frames else 1
+        return n / f * 59.82
+
+    def save_wav(self, path: str, rate: int = 44100) -> None:
+        import wave
+
+        with wave.open(path, "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(b"".join(self.rec or []))
+
     def _env(self, cmd, data):
         cmd &= 0xFFFF
         if cmd == 27:
@@ -111,7 +157,9 @@ class Emu:
         buf = C.string_at(data, pitch * h)
         if self.fmt == 2:
             a = np.frombuffer(buf, dtype="<u2").reshape(h, pitch // 2)[:, :w].astype(np.uint32)
-            self.frame_img = np.dstack([((a >> 11) & 31) * 255 // 31, ((a >> 5) & 63) * 255 // 63, (a & 31) * 255 // 31]).astype(np.uint8)
+            self.frame_img = np.dstack(
+                [((a >> 11) & 31) * 255 // 31, ((a >> 5) & 63) * 255 // 63, (a & 31) * 255 // 31]
+            ).astype(np.uint8)
         else:
             a = np.frombuffer(buf, dtype=np.uint8).reshape(h, pitch)[:, : w * 4].reshape(h, w, 4)
             self.frame_img = a[:, :, [2, 1, 0]].copy()
@@ -130,6 +178,16 @@ class Emu:
         self.run(frames)
         self.held = set()
         self.run(after)
+
+    def open_debug(self) -> None:
+        """필드에서 시스템 메뉴 「기타」 > 「디버그」로 디버그 메뉴를 연다(마스터 11-25 — 옛 SELECT 길게 진입을 대체). II → 아래 5번(기타) → I → 아래 4번(디버그) → I."""
+        self.press("ii", 8, 40)
+        for _ in range(5):
+            self.press("down", 6, 14)
+        self.press("i", 8, 40)
+        for _ in range(4):
+            self.press("down", 6, 14)
+        self.press("i", 8, 60)
 
     def hold(self, buttons: str | None) -> None:
         """누른 채로 둔다(`run` 이 따로 부를 때까지) — None 이면 뗀다."""
