@@ -32,7 +32,7 @@ WALL_OLD = bytes.fromhex("3e3900ff1854080700056600" "0012")
 BATTLE_START = 0x6734
 BATTLE_HEAD = bytes.fromhex("23c900ff3474")  # move.l a1,$ff3474.l
 CHASE_RESUME = 0x673A
-LABEL_TITLE = 14  # 고정 표(0x2EC8C) 14 번 = 원판 숨은 「워프」 — 우리 제품에도 안 쓰는 칸. 「디버그」 로 바꿔 쓴다(제목·기타 줄)
+LABEL_TITLE = 19  # 고정 표(0x2EC8C) 19번(원판 미사용 「ＶＩＥＷ」) — 제목·기타 줄 「디버그」. 14번은 원판 퀵메뉴 「워프」 줄이라 쓰지 않는다
 
 LEVEL = 0xFF01B2
 IGN = 0xFF1A33  # 몬스터 무시 플래그(코드 어디서도 안 쓰는 칸 — qa_debug 와 같다)
@@ -168,9 +168,9 @@ def enabled() -> bool:
 
 
 def patch_names(names: dict) -> None:
-    """고정 표(menu_cmd) 14번의 우리 문안을 「디버그」 로 — 표 쓰기가 그대로 쓴다(별도 쓰기 없음)."""
+    """고정 표(menu_cmd) LABEL_TITLE 번의 문안을 「디버그」 로."""
     if enabled():
-        names.setdefault("menu_cmd", {})["14"] = {"ours": TITLE}
+        names.setdefault("menu_cmd", {})[str(LABEL_TITLE)] = {"ours": TITLE}
 
 
 def chars() -> set[str]:

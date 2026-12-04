@@ -140,6 +140,11 @@ QA_WALLF = 0xFFC686  # 벽 통과 토글(디버그 창 「벽」 줄). QA 핫키
 _WALLF = QA_WALLF.to_bytes(4, "big")
 _ENC = QA_ENC.to_bytes(4, "big")
 _MOVE = QA_MOVE.to_bytes(4, "big")
+# 원판 시스템 메뉴(`0x26CB8`, 퀵메뉴) 루틴을 디버그 창이 공유한다 — 「기타 > 디버그」 스텁이 SEL 을 세운 동안만 우리 창, 아니면 원판 명령
+QA_DBGSEL = 0xFFC68A
+_DBGSEL = QA_DBGSEL.to_bytes(4, "big")
+_SELMAGIC = bytes.fromhex("5aa5")  # 워드 $FFC68A == 5AA5 일 때만 디버그 창(전원 직후 램은 믿지 않는다)
+_ISDBG = bytes.fromhex("0c79") + _SELMAGIC + _DBGSEL  # cmpi.w #$5AA5,SEL (8B) — 같으면(beq) 디버그 창
 DEBUG_SKIP_STUB = _asm(
     [
         bytes.fromhex("0c390062 00ff01b2".replace(" ", "")),  # cmpi.b #$62,$FF01B2
@@ -608,6 +613,7 @@ def _menu_debug_stub(at: int) -> bytes:
             ("L", "loop"),
             bytes.fromhex("7013"),  # moveq #$13,d0 — 제목 상자 「디버그」(시스템·전투설정 창처럼 왼쪽 제목 상자)
             bytes.fromhex("4eb900027490"),  # jsr $27490.l
+            bytes.fromhex("33fc") + _SELMAGIC + _DBGSEL,  # move.w #$5AA5,SEL
             bytes.fromhex(
                 "4eb900026cb8"
             ),  # jsr $26cb8.l — 원판 디버그 시스템 메뉴 → d0 = 고른 줄의 코드
@@ -617,6 +623,7 @@ def _menu_debug_stub(at: int) -> bytes:
             _HUD_REFRESH,  # 레벨·HP 가 바로 HUD 에 반영되게
             ("b", 0x60, "loop"),
             ("L", "done"),
+            bytes.fromhex("4279") + _DBGSEL,  # clr.w SEL
             bytes.fromhex(
                 "08390002 00ff1853".replace(" ", "")
             ),  # btst #2,$FF1853 — 워프 요청이면 메뉴 전부 닫는다(FF 그대로)
@@ -1488,8 +1495,25 @@ def _menu_debug_rows(rom, cs) -> None:
     at = MENU_AT + len(_menu_debug_stub(MENU_AT)) + MENU_DESC_LEN + 3
     if at % 2:
         at += 1
-    lab = _debug_label_stub()
-    pick = _debug_pick_stub()
+    # SEL=0 이면 원판 분기: `0x26D68`(cmpi.b #0,d0 / bne.w $26DE2) · `0x26F80`(move.w $10(a1),d0 / lea $10(a1,d0.w),a5)
+    pick_guard = (
+        _ISDBG
+        + bytes.fromhex("67000016")  # beq.w ours(+22)
+        + bytes.fromhex("0c000000")  # cmpi.b #0,d0
+        + bytes.fromhex("66000008")  # bne.w other(+8)
+        + bytes.fromhex("4ef900026d70")  # jmp $26D70
+        + bytes.fromhex("4ef900026de2")  # other: jmp $26DE2
+    )
+    assert len(pick_guard) == 32
+    lab_guard = (
+        _ISDBG
+        + bytes.fromhex("67000010")  # beq.w ours(+16)
+        + bytes.fromhex("302900104bf10010")  # 원판 두 명령
+        + bytes.fromhex("4ef900026f88")  # jmp $26F88
+    )
+    assert len(lab_guard) == 26
+    lab = lab_guard + _debug_label_stub()
+    pick = pick_guard + _debug_pick_stub()
     tbl = _debug_label_table(rom, cs)
     desc_at = at
     pick_at = desc_at + DBG_DESC_LEN + 16
@@ -1498,7 +1522,25 @@ def _menu_debug_rows(rom, cs) -> None:
     tbl_at += tbl_at % 2
     desc = _debug_desc(bytes(rom.buf), tbl_at)
     assert len(desc) <= pick_at - desc_at, len(desc)
-    end = tbl_at + len(tbl)
+    # SEL=0 이면 원판 서술자·복사 길이·줄 수 분기, 1 이면 우리 값(스텁 셋)
+    g_at = tbl_at + len(tbl)
+    g_at += g_at % 2
+    lea_stub = (
+        _ISDBG + bytes.fromhex("6700000a")
+        + bytes.fromhex("41f900028d58") + bytes.fromhex("4e75")
+        + bytes.fromhex("41f9") + desc_at.to_bytes(4, "big") + bytes.fromhex("4e75")
+    )
+    copy_stub = (
+        bytes.fromhex("203c0000004c") + _ISDBG + bytes.fromhex("66000008")
+        + bytes.fromhex("203c") + len(desc).to_bytes(4, "big") + bytes.fromhex("4e75")
+    )
+    flags_stub = (
+        _ISDBG + bytes.fromhex("66000008") + bytes.fromhex("44fc0000") + bytes.fromhex("4e75")
+        + bytes.fromhex("0c39006200ff01b2") + bytes.fromhex("4e75")
+    )
+    assert (len(lea_stub), len(copy_stub), len(flags_stub)) == (28, 26, 28)
+    lea_at, copy_at, flags_at = g_at, g_at + 28, g_at + 54
+    end = g_at + 82
     assert end <= QA_SPEED_AT, (hex(end), hex(QA_SPEED_AT))
     if set(rom.buf[desc_at:end]) != {0xFF}:
         raise SystemExit("디버그 창: 꼬리 빈 자리가 비어 있지 않다")
@@ -1510,7 +1552,11 @@ def _menu_debug_rows(rom, cs) -> None:
         + pick
         + lab
         + b"\xff" * (tbl_at - lab_at - len(lab))
-        + tbl,
+        + tbl
+        + b"\xff" * (g_at - tbl_at - len(tbl))
+        + lea_stub
+        + copy_stub
+        + flags_stub,
     )
     ltbl = _list_table(rom)
     slen = len(_debug_list(0, 0, 1))
@@ -1601,12 +1647,12 @@ def _menu_debug_rows(rom, cs) -> None:
         rom.allowed[lbl] = (site, site + 6)
         rom.write(lbl, site, bytes.fromhex("4ef9") + at2.to_bytes(4, "big"))
     for lbl, site, old, new in (
-        ("debug-lea", DBG_LEA_SITE, DBG_DESC_SRC.to_bytes(4, "big"), desc_at.to_bytes(4, "big")),
+        ("debug-lea", DBG_LEA_SITE - 2, bytes.fromhex("41f9") + DBG_DESC_SRC.to_bytes(4, "big"), bytes.fromhex("4eb9") + lea_at.to_bytes(4, "big")),
         (
             "debug-flagrows",
-            DBG_FLAG_ROWS_SITE,
-            bytes.fromhex("6600001a"),
-            bytes.fromhex("6000001a"),
+            DBG_FLAG_ROWS_SITE - 8,
+            bytes.fromhex("0c39006200ff01b2"),
+            bytes.fromhex("4eb9") + flags_at.to_bytes(4, "big") + bytes.fromhex("4e71"),
         ),
         (
             "debug-pick",
@@ -1621,7 +1667,7 @@ def _menu_debug_rows(rom, cs) -> None:
             bytes.fromhex("4ef9") + lab_at.to_bytes(4, "big"),
         ),
         ("debug-exp-col", 0x27312, bytes.fromhex("4eb90001e878"), bytes.fromhex("4e714e714e71")),  # 파티 창의 경험치 숫자 열을 안 그린다
-        ("debug-copylen", 0x26CCA, DBG_DESC_LEN.to_bytes(4, "big"), len(desc).to_bytes(4, "big")),
+        ("debug-copylen", 0x26CC8, bytes.fromhex("203c") + DBG_DESC_LEN.to_bytes(4, "big"), bytes.fromhex("4eb9") + copy_at.to_bytes(4, "big")),
     ):
         if bytes(rom.buf[site : site + len(old)]) != old:
             raise SystemExit(f"{lbl}: {site:#x} 의 원본 명령이 다르다")
