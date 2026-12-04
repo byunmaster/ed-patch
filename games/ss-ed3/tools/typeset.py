@@ -325,36 +325,63 @@ DESC_COLS = 9
 DESC_ROWS = 4
 DESC_ENGINE_WRAP = 16  # 엔진이 실제로 접는 자리 — **넘으면 잘린다는 걸 아는 용도**다
 DESC_NL = "＄"  # 화면 개행 — 제어코드가 아니라 **전각 문자**다
-# 🔴 **어절 공백은 전각이다.** 반각 공백(0x20)을 섞으면 **개행 파싱이 깨진다** — `＄` 가
-#    개행되지 않고 `$` 글자로 찍히고 줄이 통째로 어긋난다(2026-08-25 실기 실측).
-#    원문 설명문에 반각이 **한 자도 없는** 이유이기도 하다.
-DESC_SPACE = "　"
+# 🔴 **어절 공백은 반각이다**(마스터 12-04 — 공백·ASCII 부호 반각). 설명 루틴(`0x06027E44`)은 조각을 **2바이트 단위**로 읽어 `＄`·NUL 을 찾으므로
+#    한 줄의 반각 수가 홀수면 그 뒤가 어긋난다(`＄` 가 글자로 찍히고 줄이 밀린다 — 2026-08-25 실측). 그래서 `wrap_desc` 가 줄마다 반각 수를 짝수로 맞춘다
+#    (홀수면 줄 끝에 반각 공백 하나 — 화면엔 안 보인다). 글자는 `DRAW`(`0x060417AC`)가 전각·반각을 갈라 그린다.
+DESC_SPACE = " "
+DESC_SPACE_SPELL = "　"  # 주문 설명(전투 마법 창)은 반각 화면 확인 전이라 전각 그대로 둔다
 
 
-def wrap_desc(text, width=DESC_COLS):
-    """한국어를 설명 창 폭으로 접는다 — **어절 단위**.
+def wrap_desc(text, width=DESC_COLS, space=None):
+    """한국어를 설명 창 폭으로 접는다 — **어절 단위 · 고르게**.
 
-    일본어 원문은 공백이 없어 손으로 `＄` 를 넣었지만, 한국어는 어절로 끊어야 읽힌다.
-    ⚠ 한 어절이 폭보다 길면 그 어절만 강제로 자른다 — 안 그러면 줄이 통째로 사라진다.
+    `|` = 문장 경계의 강제 줄바꿈(「…단검|통행증 대신으로도 쓴다」). 문장 조각마다 **가장 적은 줄 수**로 접되, 그 줄 수 안에서 줄 길이가 고르고
+    한 어절만 있는 줄(특히 3자 이하)이 가장 적은 나눔을 고른다(마스터 12-04 — 「적을」 혼자 한 줄 금지). 폭보다 긴 어절은 잘라 넣는다.
+    줄마다 반각 수는 짝수로 맞춘다(`DESC_SPACE` 주석).
     """
-    rows, cur = [], ""
-    for w in text.split():
-        while cols(w) > width:  # 폭보다 긴 어절 — 잘라 넣는다
-            if cur:
-                rows.append(cur)
-                cur = ""
-            rows.append(w[: int(width)])
-            w = w[int(width) :]
-        if not cur:
-            cur = w
-        elif cols(cur + DESC_SPACE + w) <= width:
-            cur += DESC_SPACE + w
-        else:
-            rows.append(cur)
-            cur = w
-    if cur:
-        rows.append(cur)
-    return rows
+    sp = DESC_SPACE if space is None else space
+    out = []
+    for seg in text.split("|"):
+        words = []
+        for w in seg.split():
+            while cols(w) > width:
+                words.append(w[: int(width)])
+                w = w[int(width) :]
+            words.append(w)
+        if not words:
+            continue
+        n = len(words)
+        fits = lambda a, b: cols(sp.join(words[a:b])) <= width  # noqa: E731
+        #   가장 적은 줄 수(탐욕)
+        need, a = 0, 0
+        while a < n:
+            b = a + 1
+            while b < n and fits(a, b + 1):
+                b += 1
+            a, need = b, need + 1
+        best = None
+
+        def walk(a, cuts):
+            nonlocal best
+            if len(cuts) == need - 1:
+                if not fits(a, n):
+                    return
+                rows = [words[x:y] for x, y in zip([0, *cuts], [*cuts, n], strict=True)]
+                cost = sum((width - cols(sp.join(r))) ** 2 for r in rows)
+                for k, r in enumerate(rows):  # 한 어절 줄 벌점 — 짧을수록 · 가운데 줄일수록 크다(끝 줄의 3자 명사는 가볍게)
+                    if len(r) == 1 and len(rows) > 1:
+                        c = cols(r[0])
+                        cost += 20 if c > 3 else 12 if c == 3 and k == len(rows) - 1 else 40
+                if best is None or cost < best[0]:
+                    best = (cost, rows)
+                return
+            ends = [b for b in range(a + 1, n) if fits(a, b)]
+            for b in reversed(ends):  # 값이 같으면 앞줄이 찬 나눔을 먼저 잡는다
+                walk(b, [*cuts, b])
+
+        walk(0, [])
+        out += [sp.join(r) for r in best[1]]
+    return [r + " " if r.count(" ") % 2 else r for r in out]
 
 
 def desc_overflows(text, width=DESC_COLS, rows=DESC_ROWS):

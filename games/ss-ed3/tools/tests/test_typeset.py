@@ -130,18 +130,22 @@ class DescWindow(unittest.TestCase):
     """설명 창(9전각 × 4행) — 대사창(17×3) 과 **다른 창**이다."""
 
     def test_wraps_on_word_boundaries(self):
-        # 일본어 원문엔 공백이 없어 손으로 끊었지만 한국어는 어절로 끊어야 읽힌다.
-        # 🔴 어절 공백은 **전각**이다 — 반각(0x20)을 섞으면 화면에서 개행이 깨진다.
+        # 한국어는 어절로 끊는다. 어절 공백은 반각(0.5칸)이다.
         S = T.DESC_SPACE
-        # 「아주 평범한 단검」은 글자 8 + 전각공백 2 = **9 칸**이라 한 줄에 딱 들어간다.
+        self.assertEqual(S, " ")
+        # 글자 8 + 반각 공백 2 = 9칸 — 한 줄
         self.assertEqual(T.wrap_desc("아주 평범한 단검"), [f"아주{S}평범한{S}단검"])
-        # 한 칸만 넘겨도 **어절 단위로** 접힌다 — 글자 단위로 끊으면 안 읽힌다.
-        self.assertEqual(T.wrap_desc("아주 평범한 단검이다"), [f"아주{S}평범한", "단검이다"])
+        # 폭을 넘으면 어절 단위로, 줄 길이가 고르게 접힌다
+        self.assertEqual([r.rstrip() for r in T.wrap_desc("아주 평범한 낡은 단검이다")], [f"아주{S}평범한", f"낡은{S}단검이다"])
+        # 가운데 줄에 짧은 어절 하나만 남기지 않는다
+        self.assertEqual([r.rstrip() for r in T.wrap_desc("유성처럼 순식간에 적을 쓰러뜨린다는 창")], ["유성처럼", f"순식간에{S}적을", f"쓰러뜨린다는{S}창"])
 
-    def test_never_emits_a_halfwidth_space(self):
-        # 🔴 실측: 반각 공백이 섞이면 `＄` 가 개행되지 않고 `$` 글자로 찍힌다.
-        for s in ("아주 평범한 단검", "체력을 조금 회복하는 약", "가나 다라 마바 사아 자차"):
-            self.assertNotIn(" ", T.DESC_NL.join(T.wrap_desc(s)))
+    def test_each_row_has_even_halfwidth_count(self):
+        # 🔴 설명 루틴은 2바이트 단위로 `＄`·NUL 을 찾는다 — 줄의 반각 수가 홀수면 뒤가 어긋난다. 홀수 줄은 끝에 반각 공백 하나를 더한다
+        for s in ("평범한 단검", "체력을 조금 회복하는 약", "가나 다라 마바 사아 자차", "몸놀림이 빨라지는 반지"):
+            for r in T.wrap_desc(s):
+                self.assertEqual(r.count(" ") % 2, 0, (s, r))
+        self.assertEqual(T.wrap_desc("평범한 단검"), ["평범한 단검 "])
 
     def test_long_word_is_split_not_dropped(self):
         # ⚠ 폭보다 긴 어절을 그냥 두면 줄이 통째로 사라진다.

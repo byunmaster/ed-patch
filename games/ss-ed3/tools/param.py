@@ -39,7 +39,7 @@ ITEM = (0x1CD0, 0x44, 151)
 SPELL = (0x6F8C, 0x50, 48)
 DESC_ITEM = (0x60D0, 0x6F8C)  # 아이템 설명 — NUL 구분 (start, end)
 DESC_SPELL = (0x838C, 0x85F1)  # 마법·적기술 설명 — 같은 규약
-GAP = (0x44EC, 0x60D0)  # ⚠ 전부 0 — 쓰지 않는다
+GAP = (0x44EC, 0x60D0)  # 전부 0(실행 중에도 0 — 전투 3,000프레임 실측). 끝 `reinsert_desc.ITEM_GROW` 바이트는 아이템 설명이 쓴다
 
 # 표의 끝·빈 칸을 나타내는 표식. 이름이 아니므로 목록에서 뺀다.
 MARKS = ("reserve", "Sentinel", "Sentinel.")

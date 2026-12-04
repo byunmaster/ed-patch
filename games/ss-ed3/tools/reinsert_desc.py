@@ -28,6 +28,7 @@ import param as P
 import typeset as T
 
 AREAS = (("desc_item", P.DESC_ITEM), ("desc_spell", P.DESC_SPELL))
+ITEM_GROW = 512  # 아이템 설명 영역을 앞의 빈 칸(`param.GAP` 7,140B 전부 0 — 아이템 표와 설명 사이)으로 넓힌 크기
 
 
 def _only():
@@ -64,7 +65,7 @@ def table():
     return out
 
 
-def _area_free(b, area, kr, tbl, items=P.ITEM):
+def _area_free(b, area, kr, tbl, items=P.ITEM, ptr_off=0x40, space=None, grow=0):
     """아이템 설명 영역 — **조각 길이가 자유**다. `(bytes, 바꾼 수, 문제, 예산초과, 새 레코드 포인터 {색인: 값})`.
 
     🔴 **조각 시작은 아이템 레코드 끝의 BE32(`+0x40`, 아이템 표 시작 `0x1CD0` 기준 상대값)가 정한다**(10-08 읽기 BP 로 확인 —
@@ -73,12 +74,16 @@ def _area_free(b, area, kr, tbl, items=P.ITEM):
     그래서 조각을 **빽빽이 다시 놓고** 모든 레코드의 포인터를 새 시작으로 고쳐 쓴다. 조각 순서·빈 조각(포인터가 가리키는
     빈 칸 포함)·끝 더미(`quux`…`Sentinel`)는 그대로, 길이만 자유 — 총량이 영역을 넘지 않으면 된다.
     """
-    size = area[1] - area[0]
+    #   `grow` — 영역 앞의 빈 칸(전부 0, `param.GAP` 끝)을 그만큼 더 쓴다: 조각을 `area[0] - grow` 부터 빽빽이 놓는다(포인터가 가리키므로 자리는 자유)
+    start = area[0] - grow
+    assert not any(b[start : area[0]]), "설명 영역 앞 칸이 비어 있지 않다"
+    size = area[1] - start
     parts = b[area[0] : area[1]].split(b"\x00")
     tail = parts[-1]
     out = bytearray()
     bad, over = [], []
     moved = {}  # 옛 조각 시작(영역 상대) → 새 시작
+    emitted = {}  # 넣은 조각 바이트 → 새 시작 — **같은 문안은 한 번만 넣고 포인터를 같이 쓴다**(12-03: 줄였던 설명을 되살리니 영역이 136B 넘쳤다. 반지 계열처럼 같은 설명이 여럿이다)
     n = idx = 0
     old = 0
     for raw in parts[:-1]:
@@ -100,7 +105,7 @@ def _area_free(b, area, kr, tbl, items=P.ITEM):
         if s is None:
             out += raw + b"\x00"
             continue
-        rows = T.wrap_desc(s)
+        rows = T.wrap_desc(s, space=space)
         want = len(txt.split(T.DESC_NL))
         #   줄 수는 원문 이하로 채워 두되(옛 계약 3 — 모자라면 끝 빈 줄), 넘는 건 창 높이(`DESC_ROWS`)까지 허용한다 —
         #   「줄 수를 원문과 같게」도 포인터를 못 찾은 때의 우회였다(밀림의 원인은 줄이 아니라 시작 포인터).
@@ -115,8 +120,12 @@ def _area_free(b, area, kr, tbl, items=P.ITEM):
             bad.append(f"{idx - 1}: 반각 문자가 섞였다(홀수 바이트) — {s}")
             out += raw + b"\x00"
             continue
-        out += enc + b"\x00"
         n += 1
+        if enc in emitted:
+            moved[old - len(raw) - 1] = emitted[enc]
+            continue
+        emitted[enc] = moved[old - len(raw) - 1]
+        out += enc + b"\x00"
     moved[old] = len(out)  # 꼬리 시작
     out += tail
     if len(out) > size:
@@ -128,13 +137,13 @@ def _area_free(b, area, kr, tbl, items=P.ITEM):
     base = items[0]
     ptr = {}
     for i in range(cnt):
-        at = off + i * st + 0x40
+        at = off + i * st + ptr_off
         v = int.from_bytes(b[at : at + 4], "big")
         rel = base + v - area[0]
         if rel not in moved:
             bad.append(f"레코드 {i}: 포인터 {v:#x} 가 조각 시작이 아니다(영역 상대 {rel:#x})")
             continue
-        ptr[i] = area[0] + moved[rel] - base
+        ptr[i] = start + moved[rel] - base
     return bytes(out), n, bad, over, ptr
 
 
@@ -236,15 +245,20 @@ def patch(b, tbl, kr_tables=None, want_over=False):
         if not kr:
             continue
         if name == "desc_item":
-            seg, n, e, o, ptr = _area_free(b, area, kr, tbl)
+            seg, n, e, o, ptr = _area_free(b, area, kr, tbl, grow=ITEM_GROW)
         else:
-            seg, n, e, o = _area(b, area, kr, tbl)
+            #   🔴 12-03: 마법 설명도 같은 길이다 — 마법 레코드(80B × 48) 끝 `+0x4C` 의 BE32(마법 표 시작 기준)가 조각 시작을 가리킨다(48 레코드 전부 실측).
+            #     옛 「조각별 같은 칸」 계약은 걷는다 — 조각 길이는 자유, 영역 총량(613B)만 지킨다.
+            seg, n, e, o, sptr = _area_free(b, area, kr, tbl, items=P.SPELL, ptr_off=0x4C, space=T.DESC_SPACE_SPELL)
             ptr = {}
+            if seg is not None:
+                for i, v in sptr.items():
+                    new[P.SPELL[0] + i * P.SPELL[1] + 0x4C : P.SPELL[0] + i * P.SPELL[1] + 0x50] = v.to_bytes(4, "big")
         bad += e
         over += [(name, *x) for x in o]
         if seg is None:
             continue
-        new[area[0] : area[1]] = seg
+        new[area[1] - len(seg) : area[1]] = seg
         for i, v in ptr.items():
             new[P.ITEM[0] + i * P.ITEM[1] + 0x40 : P.ITEM[0] + i * P.ITEM[1] + 0x44] = v.to_bytes(4, "big")
         total += n
