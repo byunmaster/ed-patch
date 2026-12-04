@@ -25,17 +25,23 @@ sys.path.insert(
     0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 )
 import book_cover as BCV
+import book_pages as BPG
 import build_font
+import choice_tail as CT
 import codearea as CA
 import common as C
+import dev_options as DEV
 import hangul_map as H
+import hold
 import map_plates as MP
 import movie_hardsub as MV
 import patch_book_half as PBH
+import patch_debug_menu as PDM
 import patch_josa_hook as JOSA
 import patch_notice_x as NX
-import patch_qa_debug as QAD
+import patch_savelist as PSL
 import patch_ui_center as UIC
+import patch_victory_josa as PVJ
 import reinsert as R
 import reinsert_battle as RBT
 import reinsert_book as RB
@@ -45,11 +51,9 @@ import reinsert_param as RP
 import reinsert_sys as RS
 import relocate as RL
 import subtitle_stub as SS
-import voicecheck as VCK
-import dev_options as DEV
 import voice_credits as VC
 import voice_sub as VS
-import choice_tail as CT
+import voicecheck as VCK
 
 from shared.disc import mode1
 
@@ -193,11 +197,16 @@ def patched(disc, lay=None):
             #   안내 화면 줄을 줄마다 화면 정중앙에 — 그리기 호출의 x 즉값을 줄마다 다시 쓴다(`patch_notice_x`).
             new = NX.patch(new)
             cnt["notice_x"] = 1
-            #   🔴 QA 전용 디버그 개조 — `ED_DEBUG_QA=1` 일 때만(꼬리표 qa-*). 꺼져 있으면 입력 그대로.
-            new_qa = QAD.patch(new)
-            if new_qa is not new:
-                new = new_qa
-                cnt["qa_debug"] = 1
+            #   🔴 디버그 메뉴 확장 — 원판 15항목 메뉴에 전투 없음(조우 끄기) · 벽 통과 · 이동 속도 토글 셋(`patch_debug_menu`, 마스터 11-27). 제품 롬에 들어간다.
+            new = PDM.patch(new)
+            cnt["debug_menu"] = 1
+            #   승리 문구 조사 — 홀몸이면 「쥬리오는」(`patch_victory_josa`, 마스터 12-02)
+            new = PVJ.patch(new)
+            cnt["victory_josa"] = 1
+            #   세이브/로드 목록 이름 줄 1px 아래(`patch_savelist`, 마스터 12-02 「세이브 목록만」)
+            if not hold.held("savelist"):  # 마스터 OK 전엔 뺀다(hold_for_master.json)
+                new = PSL.patch(new)
+                cnt["savelist"] = 1
             #   🔴 **음성 자막 렌더러** — 컷신 위에 우리 창을 그리는 스텁과 훅.
             if voicetbl:
                 #   🔴 크레딧 자막(V20)도 이 파일에 든다 — 코드·표를 폰트 RAM 코드 예약 칸에 얹고
@@ -208,6 +217,12 @@ def patched(disc, lay=None):
             if os.environ.get("ED_VOICECHECK"):
                 new = VCK.patch(new)
                 cnt["voicecheck"] = 1
+            elif PDM.VOICE_ON:
+                #   🔴 디버그 「음성 이벤트」(12-03 「VOICE TEST」 → 12-04 이름 변경)용 **대기 깃발이 든** 스텁. 깃발이 꺼져 있으면 원래 이벤트 시작 루틴으로 곧장 뛰므로 평소 동작은 같다.
+                new = VCK.patch_gated(new)
+                cnt["voicecheck_gated"] = 1
+            #   🔴 12-03 이벤트(자동이동) 중엔 고속이동·벽통과 끔 — 이벤트가 끝난 뒤 첫 필드 프레임에 고속 복귀(`patch_debug_menu`). 음성 훅 뒤에 건다.
+            new = PDM.hook_tick(new)
         return b, new, cnt, bad
 
     with C.open_disc(disc) as d:
@@ -269,16 +284,27 @@ def patched(disc, lay=None):
             elif name.startswith("/SYSTEM/BOOK") and name.endswith(".BIN"):
                 stem = os.path.basename(name)[:-4]
                 booktbl = RB.table(stem)
-                if not booktbl:
+                #   🔴 본문 번역이 없는 책(33·34 순례자 명부 · 36 기념 노트)도 **표지 정본에 있으면 표지는 다시 그린다**(마스터 12-02 「책 33·34 번역안됨」 —
+                #     종전엔 본문 표가 없으면 파일을 통째로 건너뛰어 표지가 일본어로 남았다).
+                if not booktbl and stem not in covertbl:
                     continue
                 b = d.read_extent(lba, size)
-                new, k, bad, _sq, _cut = RB.patch(b, stem, booktbl, booktable)
+                if booktbl:
+                    new, k, bad, _sq, _cut = RB.patch(b, stem, booktbl, booktable)
+                else:
+                    new, k, bad = b, 0, []
                 cnt = {"book": k}
                 #   🔴 **표지는 글자가 아니라 그림이다** — 폰트로는 안 바뀐다.
                 #     정본(`script/book/covers.json`)에 적힌 것만 다시 그린다.
                 new, kc = BCV.patch(new, stem, covertbl)
                 if kc:
                     cnt["cover"] = kc
+                #   본문 쪽 그림(책 33·34·36) — `script/book/pages/<책>-p<쪽>.png` 가 있는 쪽만(마스터가 그린 PNG 또는 `book_names.py` 가 그린 한글판)
+                kp = 0
+                if not hold.held("bookpages"):  # 마스터 OK 전엔 뺀다(hold_for_master.json)
+                    new, kp = BPG.patch(new, stem)
+                if kp:
+                    cnt["pages"] = kp
             elif name in movietbl:
                 #   🔴 **하드섭이다** — 자막을 영상에 태워 굽는다(`movie_hardsub.py`).
                 #     엔진에 그리게 하려던 소프트섭은 접었다: 엔진의 텍스트 그리기가
@@ -302,7 +328,17 @@ def patched(disc, lay=None):
                 src = DEV.patch_param(
                     b
                 )  # 개발용: 환경변수로 켤 때만(ED_DEV_ISABEL_HP) — 이름이 일본어일 때(번역 전)에 찾는다
-                new, k, bad = (src, 0, []) if not desctbl else RD.patch(src, table, desctbl)
+                #   🔴 12-03: 설명 영역이 넘치거나 줄 수가 창을 넘으면 재삽입기는 그 영역(또는 조각)을 **원문 그대로 둔다** — 예전엔 그 목록(`over`)을 버려
+                #     빌드가 rc 0 으로 끝났고, 아이템 설명 151개가 통째로 일본어로 남았다(실화면에서야 잡힘). 조용한 탈락은 빌드 실패다(CLAUDE.md 빌드 규율).
+                if not desctbl:
+                    new, k, bad = src, 0, []
+                else:
+                    new, k, bad, over = RD.patch(src, table, desctbl, want_over=True)
+                    if over:
+                        raise SystemExit(
+                            "설명문이 칸을 넘어 원문으로 남는다(조용한 탈락 금지) — "
+                            + " / ".join(f"{o[0]}#{o[1]}: {o[2]}>{o[3]} {str(o[4])[:20]}" for o in over[:6])
+                        )
                 new, k2, bad2 = RP.patch(new, None, paramtbl)
                 bad = bad + bad2
                 cnt = {"desc": k, "name": k2}

@@ -16,7 +16,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import build
+import built
 import codearea as CA
 import common as C
 import font as F
@@ -35,6 +35,13 @@ def allowed_spans(b0):
         a = st["off"]
         z = b0.find(b"\x00", a)
         spans.append((a, z + 1 if z >= 0 else a))
+    #   🔴 디버그 메뉴 확장(`patch_debug_menu`) — 메뉴 함수의 풀 리터럴 둘(라벨 배열 · 처리기 표 주소)만 새 자리로 바꾼다. 메뉴 코드는 원판 그대로.
+    import patch_debug_menu as PDM
+
+    spans += [(a - BASE, a - BASE + 4) for a in (PDM.LIT_LAB, PDM.LIT_HND, PDM.LIT_PICK, PDM.BOOK_PICK_LIT, *PDM.PRINT_LITS, *PDM.FRAME_LITS)]
+    spans += [(a - BASE, a - BASE + 2) for a, _o, _n in PDM.imms()]  # 배치 즉치값·다시 그리기 분기
+    if os.environ.get("ED_DEBUG_CURSOR_TOP") == "1":  # 시험 스위치(test-cursortop) — 커서 복원 명령 둘만 선언된 예외
+        spans += [(a - BASE, a - BASE + 2) for a, _o, _n in PDM.CURSOR_TOP]
     return spans
 
 
@@ -54,7 +61,7 @@ def main():
     for disc in C.DISCS:
         fon = None
         b0_new = b0_old = None
-        for name, _lba, _size, old, new, _cnt in build.patched(disc):
+        for name, _lba, _size, old, new, _cnt in built.patched(disc):
             if name == "/SYSTEM/KANJI12.FON":
                 fon = new
             elif name == "/0.BIN":

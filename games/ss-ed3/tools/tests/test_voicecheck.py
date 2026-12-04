@@ -41,6 +41,25 @@ class Voicecheck(unittest.TestCase):
         self.assertEqual(len(CA.SIDE), 1)  # 스텁은 폰트 쪽에만 쓴다
         CA.reset()
 
+    def test_gated_stub_flag(self):
+        """제품용 gated 스텁 — 대기 깃발이 풀 뒤 4B(처음 0)에 있고 표는 그 바로 뒤, 방 안에 든다. 깃발 주소는 `pend_addr`."""
+        b = VC.build(CA.VOICE, True)
+        tb = VC.table_bytes()
+        pa = VC.pend_addr(CA.VOICE)
+        self.assertEqual(b[pa - CA.VOICE : pa - CA.VOICE + 4], b"\0\0\0\0")
+        self.assertEqual(b[pa - CA.VOICE + 4 :], tb)
+        self.assertLessEqual(len(b), CA.VOICE_STUB_ROOM)
+        base = bytearray(0x7F000)
+        off = VC.CALL_LIT - VC.BASE
+        base[off : off + 4] = struct.pack(">I", VC.CALL_LIT_ORIG)
+        zo = VC.ZONE_LIT - VC.BASE
+        base[zo : zo + 4] = struct.pack(">I", VC.ZONE_FN)
+        CA.reset()
+        out = VC.patch_gated(bytes(base))
+        self.assertEqual(struct.unpack(">I", out[off : off + 4])[0], CA.VOICE)
+        self.assertEqual(struct.unpack(">I", out[zo : zo + 4])[0], VC.tick_addr(CA.VOICE))
+        CA.reset()
+
 
 if __name__ == "__main__":
     unittest.main()

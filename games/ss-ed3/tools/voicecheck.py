@@ -22,6 +22,7 @@ import subtitle_stub as SS
 BASE = SS.BASE
 CALL_LIT = 0x0600A518  # `FDC0` 호출의 풀 리터럴(맵 입장 이벤트)
 CALL_LIT_ORIG = 0x0600FDC0
+ZONE_LIT, ZONE_FN = 0x0600A548, 0x0600CA10  # 필드 루프(0x0600A476)가 매 프레임 부르는 구역 검사 호출의 풀 리터럴 · 그 함수 — 12-03 「VOICE TEST」 틱 훅
 KEYPTR = 0x20200074  # 적재된 맵 헤더 #25(이벤트 표) 포인터 칸 — 값이 맵마다 다르다
 FLAGS = 0x002FFCE4  # 타입 0 진행 깃발 바이트열 — 깃발 N = +(N>>3) 비트 N&7 · 🔴 타입 1·2 는 다른 배열(타입 2 = 0x2FFD64 = FLAGS + 0x80, 평가기 `0x0600D6F4` 실측)
 
@@ -54,7 +55,22 @@ TABLE = [
 #     색인 칸이 `0x80` 이면 나머지 세 바이트(깃발 오프셋·켜기·끄기 칸)는 「열쇠 − 시작 오프셋」 24비트이고, 스텁은 이벤트 시작 루틴을 안 부르고 VM 시작 포인터
 #     (`*(0x0609408C)`)에 `열쇠 − 그 값` 을 직접 쓰고 돌아온다. 후크 자리는 원본 옵코드 낱말 경계(`FD 00` 점프가 놓인 자리)라 안전하다.
 #     앞 대사·연출이 빠져 배경에 인물이 없을 수 있다 — 음성·자막만 보는 용도다. 후크는 열쇠(표 시작)보다 앞에 있다(넷 다).
-ABS = {"V17": 0x1436E, "V18": 0x13CFE, "V19": 0x145A4}  # 맵 파일 안 오프셋(`script/voice.json` 첫 후크)
+#   🔴 12-03 디버그 「음성 이벤트」(옛 이름 VOICE TEST) — 장면마다 **파티 구성**(원판 `0x06005AFC` 구성표의 색인)을 원판 함수 `0x06007414(색인, 0)` 로 정식 편입한 뒤 워프한다(파티 배열 직접 쓰기 금지 — 멤버 구조가 비어 멈춘다, 실측).
+#   색인은 그 장면 화자(`script/voice.json`) 중 전역 인물(<14)을 가장 많이 담은 구성(같으면 작은 쪽). 구성표 = 0 [쥬리오] · 1 [쥬리오 크리스] · 2 [+6] · 3 [+6 4] · 4 [+4] · 5 [+4 13] · 7 [+7 3] · 9 [쥬리오 2 5 11] · 10 [+5 11] · 16 [+9 8] · 17 [+9 12] · 21 [6 4].
+#   🔴 12-03 마스터 「서장 초록고원 이런 식으로」 — 목록 줄 이름 「V## 장 지명」(열 폭 112px: 한글 12 · 반각 6 — 넘치는 지명은 띄어쓰기를 붙였다).
+#   장 소속은 lore(`shared/lore/ed3.json` chapters·places)로 확정: V01~V04 서장 · V05~V08 1장 · V09·V10 4장(미궁의 숲 · 북히츠) · V11·V12 5장(홀크) · V13·V14 7장 · V15~V19 종장.
+NAMES = {
+    "V01": "서장 라그픽", "V02": "서장 초록고원", "V03": "서장 디네", "V04": "서장 라그나",
+    "V05": "1장 테그라탄광", "V06": "1장 치타", "V07": "1장 토파즈해안", "V08": "1장 쌍룡곡관문",
+    "V09": "4장 미혹의 숲", "V10": "4장 북히츠가도", "V11": "5장 홀크 요새", "V12": "5장 홀크 요새",
+    "V13": "7장 돌페스의탑", "V14": "7장 추억의가도", "V15": "종장 루드 성", "V16": "종장 지하미궁",
+    "V17": "종장 루드 성", "V18": "종장 루데라", "V19": "종장 라그픽",
+}  # fmt: skip
+PARTY = {
+    "V01": 1, "V02": 1, "V03": 1, "V04": 5, "V05": 1, "V06": 2, "V07": 3, "V08": 4, "V09": 9, "V10": 10,
+    "V11": 1, "V12": 7, "V13": 16, "V14": 17, "V15": 17, "V16": 4, "V17": 5, "V18": 21, "V19": 1,
+}  # fmt: skip
+ABS = {"V17": 0x1436E, "V18": 0x13CFE, "V19": 0x145A4, "V01": 0x1BC1A}
 VMPTR = 0x0609408C  # 스크립트 VM 의 현재 스크립트 포인터
 ROW = 8  # 열쇠(u32) · 색인 · 깃발 오프셋 · 켜기 · 끄기
 
@@ -71,9 +87,58 @@ def table_bytes():
     return out + b"\x00\x00\x00\x00"
 
 
-def build(at):
-    """`(코드+풀 bytes, 라벨)` — `at` 에 앉는다."""
+def build(at, gated=False):
+    """코드+풀+표 bytes — `at` 에 앉는다.
+
+    🔴 `gated=True`(12-03 제품 빌드의 디버그 「음성 이벤트」): **대기 깃발 바이트**가 켜져 있을 때만 일하고 곧바로 끈다 — 평소엔 원래 루틴으로 곧장 뛴다.
+    깃발은 풀 뒤 4B(`pend_addr`)이며 코드 예약 칸이라 RAM 에서 0 으로 올라온다.
+    """
     a = SS.Asm(at)
+    pos_bf_e = pos_bf_t1 = pos_bf_t2 = None
+    if gated:
+        #   🔴 12-03 마스터 「캐릭터가 깨져서 나오네」 — 맵 입장 이벤트(0번)를 **건너뛰고** 바로 그 장면 이벤트를 시작하면 입장 이벤트가 올리는 인물 그래픽이 없어 흰 네모가 된다.
+        #   그래서 둘로 나눈다: ① 입구(E) — 깃발 1 이면 2 로 올리고 **원래대로** 입장 이벤트를 돌린다 ② 매 프레임 필드 루프의 구역 검사 호출(T) — 깃발 2 이고 스크립트 VM 이 놀고 있으면
+        #   (= 입장 이벤트가 끝났으면) 깃발을 끄고 아래 본체(표 찾기 → 깃발 맞추기 → 그 장면 이벤트 시작)를 부른 뒤 원래 구역 검사로 간다.
+        a.movl_pc(0, "pend")
+        a.movb_at(1, 0)
+        a.movi(2, 1)
+        a.cmp_eq(1, 2)
+        a._e(0x8B00)  # bf eend
+        pos_bf_e = len(a.w) - 1
+        a.movi(1, 2)
+        a._e(0x2010)  # mov.b r1,@r0
+        a.label("eend")
+        a.movl_pc(0, "orig")
+        a._e(0x402B)  # jmp @r0
+        a._e(0x0009)
+        a.label("tick")
+        a.sts_pr()
+        a.push(4)
+        a.push(5)
+        a.movl_pc(0, "pend")
+        a.movb_at(1, 0)
+        a.movi(2, 2)
+        a.cmp_eq(1, 2)
+        a._e(0x8B00)  # bf tout
+        pos_bf_t1 = len(a.w) - 1
+        a.movl_pc(2, "vmptr")
+        a.movl_at(3, 2)
+        a.tst(3, 3)
+        a._e(0x8B00)  # bf tout (스크립트가 아직 돈다)
+        pos_bf_t2 = len(a.w) - 1
+        a.movi(1, 0)
+        a._e(0x2010)  # mov.b r1,@r0 — 깃발 끔
+        a.movl_pc(0, "body")
+        a._e(0x400B)  # jsr @r0
+        a._e(0x0009)
+        a.label("tout")
+        a.pop(5)
+        a.pop(4)
+        a.lds_pr()
+        a.movl_pc(0, "ca10")
+        a._e(0x402B)  # jmp @r0
+        a._e(0x0009)
+        a.label("body")
     a.movl_pc(1, "keyptr")  # r1 = 0x00200074
     a.movl_at(1, 1)  # r1 = 헤더 #25 절대 주소(맵마다 다르다)
     a.movl_pc(2, "tab")
@@ -111,6 +176,10 @@ def build(at):
     a.movl_pc(0, "orig")
     a._e(0x402B)  # jmp @r0
     a._e(0x0009)  # nop
+    if gated:
+        a.label("none")
+        a._e(0x000B)  # rts — 표에 없는 맵(아무것도 안 한다). 🔴 `done` 뒤에 둔다 — 앞에 두면 찾은 길이 떨어져 들어와 이벤트를 안 시작한다(12-03 실측)
+        a._e(0x0009)
     a.label("abs")
     a._e(0x5021)  # mov.l @(4,r2),r0   0x80·dd·dd·dd
     a._e(0x4018)  # shll8 r0
@@ -127,7 +196,11 @@ def build(at):
         d = (target - (here + 4)) // 2
         return d
 
-    a.w[pos_bt_done] = 0x8900 | (disp(pos_bt_done, a.lbl["done"]) & 0xFF)
+    if gated:
+        a.w[pos_bf_e] = 0x8B00 | (disp(pos_bf_e, a.lbl["eend"]) & 0xFF)
+        a.w[pos_bf_t1] = 0x8B00 | (disp(pos_bf_t1, a.lbl["tout"]) & 0xFF)
+        a.w[pos_bf_t2] = 0x8B00 | (disp(pos_bf_t2, a.lbl["tout"]) & 0xFF)
+    a.w[pos_bt_done] = 0x8900 | (disp(pos_bt_done, a.lbl["none" if gated else "done"]) & 0xFF)
     a.w[pos_bt_found] = 0x8900 | (disp(pos_bt_found, a.lbl["found"]) & 0xFF)
     a.w[pos_bt_abs] = 0x8900 | (disp(pos_bt_abs, a.lbl["abs"]) & 0xFF)
     a.w[pos_bra] = 0xA000 | (disp(pos_bra, a.lbl["L"]) & 0xFFF)
@@ -135,11 +208,19 @@ def build(at):
     while a.at() % 4:
         a._e(0x0009)
     pool = {}
-    tab_at = a.at() + 5 * 4  # 풀 다섯 칸(keyptr · flags · orig_lit · vmptr · tab 주소) 바로 뒤에 표가 온다
-    for name, val in (("keyptr", KEYPTR), ("flags", FLAGS), ("orig", CALL_LIT_ORIG), ("vmptr", VMPTR), ("tab", tab_at)):
+    npool = 8 if gated else 5
+    tab_at = a.at() + npool * 4 + (4 if gated else 0)  # 풀(keyptr · flags · orig_lit · vmptr · tab 주소[· pend · body · ca10]) [+ 깃발 4B] 바로 뒤에 표가 온다
+    pend_at = a.at() + npool * 4
+    pool_items = [("keyptr", KEYPTR), ("flags", FLAGS), ("orig", CALL_LIT_ORIG), ("vmptr", VMPTR), ("tab", tab_at)]
+    if gated:
+        pool_items += [("pend", pend_at), ("body", a.lbl["body"]), ("ca10", ZONE_FN)]
+    for name, val in pool_items:
         pool[name] = a.at()
         a._e(val >> 16)
         a._e(val & 0xFFFF)
+    if gated:
+        a._e(0)
+        a._e(0)  # 깃발 4B(처음 0)
     assert a.at() == tab_at
     tb = table_bytes()
     for i in range(0, len(tb), 2):
@@ -151,8 +232,54 @@ def build(at):
         assert 0 <= d < 256 and (pool[name] - ((here & ~3) + 4)) % 4 == 0, (name, d)
         a.w[idx] |= d
     blob = b"".join(struct.pack(">H", w) for w in a.w)
-    assert len(blob) <= CA.VCHK_ROOM, len(blob)
+    assert len(blob) <= (CA.VOICE_STUB_ROOM if gated else CA.VCHK_ROOM), len(blob)
     return blob
+
+
+def tick_addr(at):
+    a = _last_asm(at)
+    return a.lbl["tick"]
+
+
+def _last_asm(at):
+    """gated 스텁의 라벨 표를 얻으려고 한 번 더 짠다."""
+    import types
+
+    box = types.SimpleNamespace()
+    orig = SS.Asm
+
+    class Spy(orig):
+        def __init__(self, org):
+            super().__init__(org)
+            box.a = self
+
+    SS.Asm = Spy
+    try:
+        build(at, True)
+    finally:
+        SS.Asm = orig
+    return box.a
+
+
+def pend_addr(at):
+    """gated 스텁의 대기 깃발 주소(= 풀 여섯 칸 바로 뒤 4B 의 첫 바이트)."""
+    a = SS.Asm(at)
+    n = len(build(at, True))
+    tb = len(table_bytes())
+    return at + n - tb - 4
+
+
+def patch_gated(data):
+    """제품 빌드용 — 대기 깃발이 든 스텁을 `CA.VOICE` 에 두고 이벤트 시작 호출 리터럴을 거기로(깃발이 꺼져 있으면 원래 루틴으로 곧장 뛴다)."""
+    out = bytearray(data)
+    CA.put(out, BASE, CA.VOICE, build(CA.VOICE, True))
+    off = CALL_LIT - BASE
+    assert out[off : off + 4] == struct.pack(">I", CALL_LIT_ORIG), "호출 리터럴이 예상과 다르다"
+    out[off : off + 4] = struct.pack(">I", CA.VOICE)
+    zo = ZONE_LIT - BASE
+    assert out[zo : zo + 4] == struct.pack(">I", ZONE_FN), "구역 검사 리터럴이 예상과 다르다"
+    out[zo : zo + 4] = struct.pack(">I", tick_addr(CA.VOICE))
+    return bytes(out)
 
 
 def patch(data):
