@@ -22,6 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build
+import built
 import check_build_discs as B
 import check_sys_coverage as SC
 import choice_tail as CT
@@ -144,51 +145,17 @@ def check_maps(disc, img, files, rev):
     return n, bad
 
 
-def check_desc(img, files, rev):
-    """설명문 — `PARAM.BIN` 두 영역을 NUL 로 갈라 색인대로 견준다."""
-    lba, size = files[P.PATH]
-    got = B.read_extent(img, lba, size)
-    src = P.load()
-    tables = RD.table()
-    bad, n = [], 0
-    for name, area in RD.AREAS:
-        kr = tables.get(name) or {}
-        parts_src = src[area[0] : area[1]].split(b"\x00")
-        parts_got = got[area[0] : area[1]].split(b"\x00")
-        idx = 0
-        for raw, now in zip(parts_src[:-1], parts_got[:-1], strict=False):
-            if not raw:
-                continue
-            try:
-                if raw.decode("shift_jis").isascii():
-                    continue
-            except UnicodeDecodeError:
-                continue
-            s = kr.get(str(idx))
-            idx += 1
-            if s is None:
-                continue
-            n += 1
-            txt = decode(now, rev).replace(T.DESC_NL, "")
-            if glyphs(txt) != glyphs(s):
-                bad.append((f"{name}[{idx - 1}]", s, txt))
-    return n, bad
+def _check_ptr(img, files, rev, name, area, table, ptr_off, grow=0):
+    """설명 영역 하나를 **레코드 포인터로 따라가서** 본다 — 레코드마다 원판 포인터가 가리키던 조각의 번역 키를 찾고, 새 이미지의 포인터가 그 문안을 가리키는지 견준다.
 
-
-def check_item_ptr(img, files, rev):
-    """아이템 설명 — **레코드 포인터로 따라가서** 본다(`reinsert_desc._area_free` 가 모든 포인터를 다시 쓴다).
-
-    조각 순서로 견주는 `check_desc` 는 포인터가 틀려도 통과한다 — 엔진은 순서가 아니라 레코드 `+0x40` 를 읽는다
-    (10-08: 조각을 밀었더니 뒤 아이템 설명이 빈 창이 됐다). 그래서 아이템마다 옛 포인터가 가리키던 원문 조각의 색인으로
-    우리 문안을 정하고, 새 포인터가 가리키는 조각을 풀어 견준다.
+    12-03: 같은 문안 조각은 한 번만 넣고 포인터를 같이 쓰므로(`reinsert_desc._area_free`) 조각 **순서**로는 더 견줄 수 없다 — 엔진이 읽는 길(포인터)로만 본다.
     """
     lba, size = files[P.PATH]
     got = B.read_extent(img, lba, size)
     src = P.load()
-    kr = RD.table().get("desc_item") or {}
-    off, st, cnt = P.ITEM
-    area = P.DESC_ITEM
-    base = P.ITEM[0]
+    kr = RD.table().get(name) or {}
+    off, st, cnt = table
+    base = table[0]
     # 옛 조각 시작 → 색인(번역 대상인 것만, 순서대로)
     idx_of, pos, k = {}, 0, 0
     for raw in src[area[0] : area[1]].split(b"\x00")[:-1]:
@@ -201,21 +168,37 @@ def check_item_ptr(img, files, rev):
                 idx_of[pos] = k
                 k += 1
         pos += len(raw) + 1
-    bad, n = [], 0
+    bad, n, seen = [], 0, set()
     for i in range(cnt):
-        a_old = (
-            int.from_bytes(src[off + i * st + 0x40 : off + i * st + 0x44], "big") + base - area[0]
-        )
-        a_new = int.from_bytes(got[off + i * st + 0x40 : off + i * st + 0x44], "big") + base
-        want = kr.get(str(idx_of.get(a_old)))
+        a_old = int.from_bytes(src[off + i * st + ptr_off : off + i * st + ptr_off + 4], "big") + base - area[0]
+        a_new = int.from_bytes(got[off + i * st + ptr_off : off + i * st + ptr_off + 4], "big") + base
+        key = idx_of.get(a_old)
+        want = kr.get(str(key))
         if want is None:
             continue
         n += 1
+        seen.add(key)
+        if not (area[0] - grow <= a_new < area[1]):
+            bad.append((f"{name}#{i}(ptr)", want, f"포인터가 영역 밖 {a_new:#x}"))
+            continue
         end = got.find(b"\x00", a_new)
         txt = decode(got[a_new:end], rev).replace(T.DESC_NL, "")
-        if glyphs(txt) != glyphs(want):
-            bad.append((f"item#{i}(ptr)", want, txt))
+        if glyphs(txt) != glyphs(want.replace("|", "")):  # `|` = 문장 경계 강제 줄바꿈 표식(`typeset.wrap_desc`) — 화면에 안 나가는 글자
+            bad.append((f"{name}#{i}(ptr)", want, txt))
+    #   번역 키인데 어느 레코드도 안 가리키는 조각 — 화면에 안 나가니 소실은 아니지만 수를 알린다
     return n, bad
+
+
+def check_desc(img, files, rev):
+    """설명문 — 아이템·마법 두 영역을 레코드 포인터로 따라가 견준다."""
+    n1, b1 = _check_ptr(img, files, rev, "desc_item", P.DESC_ITEM, P.ITEM, 0x40, RD.ITEM_GROW)
+    n2, b2 = _check_ptr(img, files, rev, "desc_spell", P.DESC_SPELL, P.SPELL, 0x4C)
+    return n1 + n2, b1 + b2
+
+
+def check_item_ptr(img, files, rev):
+    """아이템 설명 포인터(옛 이름 — `check_desc` 가 같은 길로 둘 다 본다)."""
+    return _check_ptr(img, files, rev, "desc_item", P.DESC_ITEM, P.ITEM, 0x40, RD.ITEM_GROW)
 
 
 def check_sys(img, files):
@@ -277,7 +260,7 @@ def main():
         if not os.path.exists(img):
             print(f"  ⏭ disc{disc} 이미지 없음 — 건너뛴다")
             continue
-        files = {name: (lba, size) for name, lba, size, *_ in build.patched(disc)}
+        files = {name: (lba, size) for name, lba, size, *_ in built.patched(disc)}
         for what, (n, bad) in (
             ("대사", check_maps(disc, img, files, rev_desc)),  # 지명 배너는 내려앉은 글리프다
             ("설명", check_desc(img, files, rev_desc)),

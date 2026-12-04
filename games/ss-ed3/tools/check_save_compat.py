@@ -31,7 +31,7 @@ import hangul_map as H
 
 
 def main():
-    table = H.load()
+    table = H.load_raw()
     fresh = H.assign(F.free_slots(F.used_indices()))
     same = table == fresh
     print(f"   배정 {len(table):,}자 · 세이브에 이 코드가 적힌다(파티 이름·지명)")

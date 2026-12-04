@@ -1,0 +1,9 @@
+{
+ "_doc": "true 면 제품 롬에서 뺀다. 시험 빌드는 ED_HOLD_RELEASE=<열쇠> 로 풀어 굽는다. 마스터 확정으로 뺀 것: voice(디버그 「음성 이벤트」 줄 전체 — 12-04 「다 하던가 다 빼던가」, 스텁·목록 자료도 안 싣는다) · voice_v04(풀어 구울 때 V04 줄 — 첫 음성에서 스트림이 서고 리셋뿐). warp(디버그 「워프」 줄 — 12-04 「스토리가 일직선이라 워프는 빼는 게 좋겠다」, 목록 자료도 안 싣는다) · 엔딩(GRP) 줄은 12-04 확정으로 코드에서 뺐다(이 표에 없음). savelist·raise1px·bookpages 는 12-02 「원판위치로 하자」로 제품 포함.",
+ "bookpages": false,
+ "savelist": false,
+ "raise1px": false,
+ "voice_v04": true,
+ "voice": true,
+ "warp": true
+}

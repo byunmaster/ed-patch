@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build
+import built
 import check_build_discs as B
 import common as C
 
@@ -26,7 +27,7 @@ def changed(disc=1):
     img = build.out_paths(disc)[0]
     if not os.path.exists(img):
         return None
-    files = {n: (lba, size) for n, lba, size, *_ in build.patched(disc)}
+    files = {n: (lba, size) for n, lba, size, *_ in built.patched(disc)}
     out = {}
     with C.open_disc(disc) as d:
         for n, lba, size in d.files():

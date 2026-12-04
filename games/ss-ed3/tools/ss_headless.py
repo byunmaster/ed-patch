@@ -67,13 +67,14 @@ class Harness:
         self.frame, self.fmt, self.held = None, 0, set()
         self._keep = []
         ENV = C.CFUNCTYPE(C.c_bool, C.c_uint, C.c_void_p)
+        self.audio = None  # bytearray 를 두면 소리(s16 스테레오)를 모은다
         VID = C.CFUNCTYPE(None, C.c_void_p, C.c_uint, C.c_uint, C.c_size_t)
         AUD = C.CFUNCTYPE(C.c_size_t, C.c_void_p, C.c_size_t)
         AUS = C.CFUNCTYPE(None, C.c_int16, C.c_int16)
         POLL = C.CFUNCTYPE(None)
         INP = C.CFUNCTYPE(C.c_int16, C.c_uint, C.c_uint, C.c_uint, C.c_uint)
         self._cbs = [
-            ENV(self._env), VID(self._vid), AUD(lambda d, n: n), AUS(lambda a, b: None),
+            ENV(self._env), VID(self._vid), AUD(self._aud), AUS(lambda a, b: None),
             POLL(lambda: None), INP(self._inp),
         ]  # fmt: skip
         c = self.core
@@ -142,6 +143,11 @@ class Harness:
         return 1 if (port == 0 and dev == 1 and id_ in self.held) else 0
 
     # ── 조작
+    def _aud(self, data, frames):
+        if self.audio is not None:
+            self.audio += C.string_at(data, frames * 4)
+        return frames
+
     def run(self, n):
         for _ in range(n):
             self.core.retro_run()

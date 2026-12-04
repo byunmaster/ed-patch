@@ -113,6 +113,7 @@ def untouched_blocks(o_blocks, n_blocks):
 def residual():
     """`[(디스크, 파일, 원본 수, 구움 수, 예)]` — 구운 이미지에 가나가 남은 파일."""
     import build
+    import built
     import check_build_discs as B
     import mapfile as M
 
@@ -123,7 +124,7 @@ def residual():
         if not os.path.exists(img):
             print(f"  ⏭ disc{disc} 이미지 없음 — 건너뛴다")
             continue
-        new = {n: (lba, size) for n, lba, size, *_ in build.patched(disc)}
+        new = {n: (lba, size) for n, lba, size, *_ in built.patched(disc)}
         with C.open_disc(disc) as d:
             for n, lba, size in d.files():
                 if size == 0 or n.endswith(_SKIP):

@@ -109,7 +109,7 @@ def pairs_bytes(table=None):
 def bit_table():
     """슬롯 번호 → 종성 1 비트. 표는 최소~최대 슬롯을 덮는다(바이트마다 LSB 먼저)."""
     global SLOT0, NBITS
-    t = H.load()
+    t = H.load_raw()  # 책 칸이 가린 음절도 든다 — 조사표를 안 흔든다(책 글리프 칸은 조사 훅이 안 읽는다)
     #   🔴 **내린 판(`lowered_map`) 슬롯도 든다**(11-10) — 아이템 이름은 한 행 내린 판으로 나가서 끝 글자가 다른 슬롯이다
     #     (`적` 본 4567 · 내린 5711). 본 판만 보면 「신앙의 부적」이 받침 없음으로 떨어졌다.
     pairs = [(k, v) for k, v in t.items() if len(k) == 1 and "가" <= k <= "힣"]
