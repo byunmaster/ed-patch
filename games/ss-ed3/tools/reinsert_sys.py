@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import codearea as CA
 import common as C
 import hangul_map as H
+import hold
 import strtab as S
 import system_src as SS
 
@@ -52,8 +53,29 @@ def chapter_keys():
 #     챕터 바는 0 행을 안 자르니 기본 글리프(위 2·아래 1)로 두었는데(09-03), 그 뒤 전투 배너 글자를
 #     1px 올린 패치(`patch_ui_center.TEXT_Y`, 09-30)가 **같은 그리기 함수라 챕터 바도 1px 올렸다.**
 #     ⇒ 챕터 바 글자를 내린 판으로 보내 그 1px 을 상쇄한다(위 2·아래 1 로 복귀).
+#   🔴 세이브 화면 풍선 라벨(`본체RAM` · `카트리지RAM`)은 **기본 글리프**로 — 내린 판이면 옆 라틴(RAM)보다 한글이 1px 낮아 보인다(마스터 12-02 「본체RAM은 1px 올리고」).
+#   🔴 12-03 마스터 「본체만 (RAM 은 그대로) · 카트리지는 손대지 마」 — `본체RAM` 풍선은 한글 「본체」만 **내린 판**(NORMAL_KEYS 에서 뺀다 — 라틴 RAM 은 글리프가 같아 그대로), `카트리지RAM` 은 기본 글리프를 그대로 둔다.
+#   (12-03 시도: 빈 칸 「없음」을 `nothing` 열쇠의 기본 글리프로 — 그 열쇠는 이 문자열이 아니라 효과가 없었다. 높이는 `patch_savelist` 깃발 5 로 맞춘다.)
+NORMAL_KEYS = frozenset() if hold.held("savelist") else frozenset({"カートリッジＲＡＭ"})  # 세이브 목록 보류 중엔 비운다
+#   🔴 상태 창 능력치 라벨 8 — 기본(올린) 글리프로 내보내 원판 자리에 맞춘다(마스터 12-02 「올려서 맞춰보자」). 보류 중엔 비운다.
+if not hold.held("raise1px"):
+    NORMAL_KEYS = NORMAL_KEYS | frozenset({"攻撃力", "耐久力", "耐魔力", "素早さ", "知性", "精神力", "運", "経験値"})
+
+
+#   원판 디버그 메뉴 라벨 — 기본 판(마스터 12-04, `patch_debug_menu._low` 와 같은 판)
+NORMAL_KEYS = NORMAL_KEYS | frozenset(
+    {"パーティ構成", "本を読むテスト", "ＦＬＧ設定", "ルーレット", "ブラックジャック", "タイトル", "エフェクト", "エンディング(GRP)", "セーブ・ロード", "ムービー", "ＭＡＰ設定", "セレクトマップ", "エンディング"}
+)  # copyright:ok 메뉴 라벨 열쇠(낱말)
+
+
 def encoder(jp, low=None, chapters=None):
-    """그 문자열을 인코딩하는 함수 — 시스템 표 전부 내린 판(챕터 바 포함)."""
+    """그 문자열을 인코딩하는 함수 — 시스템 표 전부 내린 판(챕터 바 포함), `NORMAL_KEYS` 만 기본 글리프."""
+    if jp.strip() in NORMAL_KEYS:
+        return H.encode_kr
+    if low and jp.strip() == "本体ＲＡＭ":
+        #   말풍선 「본체RAM」 — 영문 석 자를 「카트리지RAM」 그림 스트립의 RAM 두 칸(글리프 506·507 = SJIS 83C3·83C4, 한 행 내려 구운 것)으로 찍는다:
+        #   두 말풍선의 RAM 이 같은 그림·같은 행이 된다(마스터 12-04 — 반각 RAM 은 한글보다 1px 위로 떠 보였다)
+        return lambda t: H.encode_kr(t, table={**H.load(), **low}).replace(b"RAM", bytes.fromhex("83c383c4"))
     if low:
         return lambda t: H.encode_kr(t, table={**H.load(), **low})
     return H.encode_kr
