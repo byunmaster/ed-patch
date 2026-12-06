@@ -61,7 +61,9 @@ def main():
     br = subprocess.run(
         ["git", "branch", "--show-current"], cwd=REPO, capture_output=True, text=True
     ).stdout.strip()
-    if not br.startswith("game/"):
+    # 🔴 `tidy/<게임>-<꼬리>`(머지 전 정리 가지)도 게임 가지다 — 빼면 정리 가지에서 정본 사전을
+    #   고쳐도 안 운다(12-06 which_game 과 같은 구멍).
+    if not br.startswith(("game/", "tidy/")):
         print(f"  ⏭ 게임 브랜치가 아니다({br or 'detached'}) — 건너뜀")
         return 0
     r = subprocess.run(
@@ -85,7 +87,9 @@ def main():
     hit = [f for f in files if f.startswith(CODE) and not f.startswith(DATA)]
     prose = [f for f in files if f.startswith(PROSE)]
     game = [f for f in files if f.startswith("games/")]
-    tag = br[len("game/") :]
+    tag = br.split("/", 1)[1]
+    while not os.path.isdir(os.path.join(REPO, "games", tag)) and "-" in tag and br.startswith("tidy/"):
+        tag = tag.rsplit("-", 1)[0]  # tidy/ps1-ed3-1205-flat → ps1-ed3
     # 기종 브랜치(`game/md` → `games/md-ed1/`·`games/md-ed2/`, 마스터 11-28)는 그 기종 게임이 전부 자기 것
     own = (f"games/{tag}/",) if "-" in tag else (f"games/{tag}/", f"games/{tag}-ed")
     other = [f for f in game if not f.startswith(own)]

@@ -52,7 +52,7 @@ def game_of(br):
     같은 파일 안의 `game_dirs()` 가 이미 같은 규율을 목록 쪽에 적어 뒀는데, 브랜치 쪽엔
     안 따랐던 것이다. **4-D — 같은 지식이 두 곳에 있으면 갈린다.**
     """
-    g = br[len("game/") :]
+    g = br.split("/", 1)[1]  # game/<게임> · tidy/<게임>-<꼬리>(12-06) 둘 다
     # 기종 브랜치(`game/md` → `md-ed1`·`md-ed2`, 마스터 11-28) — 정본과 같은 규칙
     if "-" not in g and not os.path.isdir(os.path.join(ROOT, "games", g)):
         plat = [x for x in game_dirs() if x.startswith(f"{g}-ed")]
@@ -60,7 +60,7 @@ def game_of(br):
             return plat
     while "-" in g and not os.path.isdir(os.path.join(ROOT, "games", g)):
         g = g.rsplit("-", 1)[0]
-    return [g if os.path.isdir(os.path.join(ROOT, "games", g)) else br[len("game/") :]]
+    return [g if os.path.isdir(os.path.join(ROOT, "games", g)) else br.split("/", 1)[1]]
 
 
 class TestWhichGame(unittest.TestCase):
@@ -76,8 +76,8 @@ class TestWhichGame(unittest.TestCase):
         self.assertEqual(run("--why", "ss-ed3"), ["explicit"])
 
     def test_why_가_지금_브랜치와_맞는다(self):
-        """게임 브랜치면 `branch`, 그 밖(main·detached)이면 `fallback`."""
-        want = "branch" if branch().startswith("game/") else "fallback"
+        """게임 브랜치(`game/*` · 정리 가지 `tidy/*`)면 `branch`, 그 밖(main·detached)이면 `fallback`."""
+        want = "branch" if branch().startswith(("game/", "tidy/")) else "fallback"
         self.assertEqual(run("--why"), [want])
 
     def test_why_와_목록이_같은_판단을_쓴다(self):
@@ -158,6 +158,12 @@ class TestWorktreeSuffix(unittest.TestCase):
     def test_꼬리표를_벗겨_실재하는_게임을_낸다(self):
         root = sandbox(self.tmp, "game/ps1-ed1+2-re", ["ps1-ed1+2", "ss-ed3"])
         self.assertEqual(run_in(root), ["ps1-ed1+2"])
+        self.assertEqual(run_in(root, "--why"), ["branch"])
+
+    def test_정리_가지도_게임_가지다(self):
+        """🔴 12-06: `tidy/<게임>-<꼬리>` 가 fallback 으로 떨어져 게임 게이트 없이 ✅ 를 찍었다."""
+        root = sandbox(self.tmp, "tidy/ps1-ed3-1205-flat", ["ps1-ed3", "ps1-ed4"])
+        self.assertEqual(run_in(root), ["ps1-ed3"])
         self.assertEqual(run_in(root, "--why"), ["branch"])
 
     def test_꼬리표가_여러_칸이어도_벗긴다(self):

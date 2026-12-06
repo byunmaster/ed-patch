@@ -29,12 +29,15 @@ case "${1:-}" in
   "")
     br=$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
     case "$br" in
-      game/*)
+      game/*|tidy/*)
+        # 🔴 `tidy/<게임>-<꼬리>`(머지 전 정리 가지)도 게임 가지로 본다 — 안 그러면 아래 fallback
+        #   으로 떨어져 check.sh 가 「main — 게임 게이트 건너뜀」 ✅ 를 찍는다(12-06 ps1-ed4 실측:
+        #   정리 가지의 「rc 0」 여럿이 게임 게이트를 안 돈 초록이었다).
         # ⚠ **워크트리 꼬리표를 벗긴다.** 한 게임을 두 세션이 나눠 맡으면 브랜치가
         #   `game/<타이틀>-re` 처럼 꼬리를 단다(`worktree.sh --as`). 그대로 쓰면
         #   `games/<타이틀>-re` 를 찾다 못 찾고 **「게이트 없음」으로 넘어가며 ✅ 를 찍는다**
         #   — 초록이 「깨끗하다」가 아니라 **「아무도 안 돌렸다」**가 된다(2026-09-14 실측).
-        g="${br#game/}"
+        g="${br#game/}"; g="${g#tidy/}"; orig="$g"
         # 🔴 **기종 브랜치**(`game/md` — 마스터 11-28 「md-ed1, md-ed2 를 md 워커가 통합」):
         #   `games/md` 는 없고 `games/md-ed1`·`games/md-ed2` 가 있다 → 그 기종의 게임 **전부**.
         #   ⚠ 이걸 안 하면 아래 루프가 원래 이름으로 떨어져 「그런 게임이 없다」가 되고,
@@ -51,7 +54,7 @@ case "${1:-}" in
         while [ ! -d "$ROOT/games/$g" ]; do
           case "$g" in
             *-*) g="${g%-*}" ;;                # 꼬리를 한 칸씩 벗긴다
-            *)   g="${br#game/}"; break ;;     # 못 찾으면 원래 이름으로 — 아래가 경고한다
+            *)   g="$orig"; break ;;           # 못 찾으면 원래 이름으로 — 아래가 경고한다
           esac
         done
         echo "$g" | say branch
