@@ -31,6 +31,7 @@ RESERVE = 200  # 새 색인 구간 몫 — 표 뒤에 비워 두는 항목 수
 BLANK_ROW_PATCH = (0x8003FA3C, 0x34028001, 0x34028010)  # (주소, 원판 명령, 새 명령)
 MAX_LINES = 4  # 본문 최대 줄 수(행 1~4, 보상 줄은 행 5)
 CELLS = 16  # 줄 칸 수 — 공백·부호도 한 칸
+HAND = {113: ["에이프 동굴에서 금 목걸이를", "찾아 주시기 바람."]}  # 손 줄 구분(문안 불변) — {의뢰: [줄…]}, 낱말 이음이 같고 줄마다 16칸 이내여야 한다
 
 
 def enabled():
@@ -62,7 +63,12 @@ def generate():
                 main, merged = [*body[:-1], body[-1][: -len(sg)].rstrip()], True  # 서명이 본문 줄에 붙어 있다 → 떼어 별도 줄로
         words = " ".join(x for x in main if x)
         fits = B.reflow(t[0], list(main))[0] is not None
-        if fits and not merged and not B.bad_break(main):
+        if fits and not merged and not B.bad_break(main) and all(len(x) <= CELLS for x in main):  # 줄이 한 칸이라도 넘치면 다시 짠다(문안 불변 — 12-06 의뢰 113 「주시기」 통일이 17칸이 됐다)
+            continue
+        hand = HAND.get(q)
+        if hand is not None:  # 손 줄 구분 — 낱말 하나가 줄 머리·끝에 고아로 남는 자리(자동 구분이 「금 / 목걸이를」로 갈랐다)
+            assert " ".join(hand) == words and all(len(x) <= CELLS for x in hand), (q, hand, words)
+            out[str(q)] = {"lines": list(hand), "sig": sg, "sig_sep": sep}
             continue
         for n in range(1, MAX_LINES + 1):
             lines, _why = B.reflow(t[0], [words] + [""] * (n - 1))
