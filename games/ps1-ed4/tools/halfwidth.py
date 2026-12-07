@@ -396,11 +396,13 @@ CAVE2 = 0x80060308  # 호출자 없는 라이브러리 함수(디버그 문자�
 CAVE2_SIZE = 1088  # 0x80060308~0x80060747
 CAVE2_SHA1 = "f72b6cc81e69e327cd27907f613a43fdabe2f0f3"
 HX_FLAG_SIZE = 4
+HX_FRAME = 0x58 + 56  # 커서 줄 훅 스택 틀 — 뒤 56B(0x58~)는 합성 상태 저장 칸
+HX_STATE_WORDS = 14  # 합성 상태(자료 블록 0x00~0x37: 줄 위치·타일·조사 직전 글자) 워드 수
 # 🔴 아이템 메뉴 구조체(표 0xA38) 사용처 패치 — 함수 `0x800256BC` 가 원판 `0x80010238` 의 0x52B 를 스택(sp+0x60)에 복사해 두고 `s5`·`a1` 로 가리켜 읽는다(표 항목 = 그 구조체 시작 기준 u16 오프셋).
 #    번역이 70B 칸을 넘으니 구조체를 둘째 동굴(`ITEM_STRUCT`)로 통째로 옮기고 ① 복사 원본 ② 읽는 기준 둘(`s5`·`a1`)을 새 자리로 돌린다. 복사본(앞 0x52B)은 표 u16 만 읽히고 문자열은 새 자리에서 읽는다.
-ITEM_STRUCT = CAVE2 + 0x370
-ITEM_STRUCT_MAX = CAVE2_SIZE - 0x370
-ITEM_STUBS = CAVE2 + 0x350
+ITEM_STRUCT = CAVE2 + 0x3D0
+ITEM_STRUCT_MAX = CAVE2_SIZE - 0x3D0
+ITEM_STUBS = CAVE2 + 0x3B0
 ITEM_COPY_LUI, ITEM_COPY_ADD = 0x800256C4, 0x800256C8  # lui v0,0x8001 · addiu a2,v0,0x238 (복사 원본)
 ITEM_SITE_A, ITEM_SITE_B = 0x80025BA0, 0x80026618  # addiu s5,sp,0x60 · addiu a1,sp,0x60
 # 아이템 사용 결과 메시지 창(`0x80015B20(x, y, 열, 줄)`)의 열 수·x — 원문 길이에 맞춘 값이라 번역이 길면 잘린다. 창의 **가운데 x 는 원판 그대로**(A 158 · B 152, 폭 = 열×12+16).
@@ -477,10 +479,11 @@ ITEM_WORDS = {ITEM_COPY_LUI: 0x3C028001, ITEM_COPY_ADD: 0x24460238, ITEM_SITE_A:
 
 
 def hx_text(h1, data, flag):
+    HXF = HX_FRAME
     hi, lo = _lo_hi(data)
     fhi, flo = _lo_hi(flag)
     return f"""
-    addiu sp, sp, -0x58
+    addiu sp, sp, -{HXF:#x}
     sw ra, 0x20(sp)
     sw s0, 0x24(sp)
     sw s1, 0x28(sp)
@@ -497,7 +500,7 @@ def hx_text(h1, data, flag):
     j cmp
     move k1, zero
 hxq:
-    addiu sp, sp, -0x58
+    addiu sp, sp, -{HXF:#x}
     sw ra, 0x20(sp)
     sw s0, 0x24(sp)
     sw s1, 0x28(sp)
@@ -511,12 +514,17 @@ hxq:
     sll a1, s2, 16
     sra a1, a1, 16
     sw a1, 0x48(sp)
-    addiu a0, sp, 0x68
+    addiu a0, sp, {0x68 + HXF - 0x58:#x}
     move s3, s7
-    lhu s4, 0xa8(sp)
+    lhu s4, {0xa8 + HXF - 0x58:#x}(sp)
     j cmp
     li k1, 1
 cmp:
+    lui t0, {hi:#x}
+    ori t0, t0, {lo:#x}
+    addiu t1, sp, 0x58
+    jal hxcopy
+    nop
     lhu t0, 0x22(s3)
     nop
     addu s6, t0, s4
@@ -649,6 +657,11 @@ nospill:
     nop
     sh t1, 0(t0)
 fin:
+    addiu t0, sp, 0x58
+    lui t1, {hi:#x}
+    ori t1, t1, {lo:#x}
+    jal hxcopy
+    nop
     bne k1, zero, qend
     nop
     lw a0, 0x44(sp)
@@ -669,7 +682,7 @@ fin:
     lw s5, 0x38(sp)
     lw s6, 0x3c(sp)
     lw s7, 0x40(sp)
-    addiu sp, sp, 0x58
+    addiu sp, sp, {HXF:#x}
     jr ra
     nop
 qend:
@@ -683,7 +696,7 @@ qend:
     lw s5, 0x38(sp)
     lw s6, 0x3c(sp)
     lw s7, 0x40(sp)
-    addiu sp, sp, 0x58
+    addiu sp, sp, {HXF:#x}
     j {EXPAND_TILE_FN:#x}
     nop
 hx2:
@@ -698,6 +711,18 @@ hx2:
     addiu v0, a1, 78
 orig:
     j {EXPAND_FN:#x}
+    nop
+hxcopy:
+    addiu t2, zero, {HX_STATE_WORDS}
+cpl:
+    lw t3, 0(t0)
+    addiu t0, t0, 4
+    sw t3, 0(t1)
+    addiu t2, t2, -1
+    bgtz t2, cpl
+    addiu t1, t1, 4
+    jr ra
+    nop
     nop
 """
 
