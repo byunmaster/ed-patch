@@ -31,6 +31,7 @@ import common
 import josa_build
 import reinsert
 import rigidflow
+import sameline
 import textenc
 import typeset
 
@@ -176,6 +177,7 @@ def page_plan(mem, rows, *, table=None):
     """({조각 색인: 새 문안}, [사유…]) — 쪽 단위로 조판한 결과. 번역이 덜 된 쪽은 건너뛴다."""
     segs = reinsert.member_segments(mem)
     out, notes = {}, []
+    rigid = set()
     for mi, msg in enumerate(typeset.windows(mem)):
         for pi, pg in enumerate(msg):
             texts = []
@@ -188,13 +190,20 @@ def page_plan(mem, rows, *, table=None):
                 else:
                     ok = False
                     break
-            if not ok or not any(t.strip() for t in texts):
+            if not ok:
+                continue
+            if not any(t.strip() for t in texts):
+                # 공백만인 쪽 — 표지판 이어지는 줄 들여쓰기(원판 빈 칸 세 개)는 그대로 쓴다(빈 쪽은 건너뛴다)
+                for i, t in zip(pg, texts, strict=True):
+                    if t:
+                        out[i] = t
                 continue
             try:
                 if getattr(pg, "rigid", False) or any(rows.get(i, {}).get("fix") for i in pg):
                     new = typeset.rigid_segments(josa_build.rigid(texts))
+                    rigid.update(pg)
                 else:
-                    flex = josa_build.flex(texts)
+                    flex = josa_build.flex(texts, lead=True)
                     rules = not typeset.is_listish(texts)
                     new = typeset.page_segments(flex, len(pg), rules=rules)
                     # 🔴 2-17: 원문이 둘 이상의 창이었는데 한국어가 짧아 한 창으로 합쳐졌으면 **창마다 따로 조판**한다(원문 창 내용을 창 사이로 옮기지 않는다)
@@ -220,7 +229,7 @@ def page_plan(mem, rows, *, table=None):
     for i, row in rows.items():
         if i in seen or row.get("kr") is None or i >= len(segs):
             continue
-        kr = josa_build.flex([row["kr"]])[0]
+        kr = josa_build.flex([row["kr"]], lead=True)[0]
         if len(kr) > max(
             len(segs[i]) + 4, 24
         ):  # 쪽 밖 조각은 어디 그려지는지 모른다 — 원문 길이 + 4 와 한 줄(24)
@@ -236,6 +245,8 @@ def page_plan(mem, rows, *, table=None):
     for i, row in rows.items():
         if row.get("pad") and i in out:
             out[i] = out[i] + " " * row["pad"]
+    # 🔴 같은 줄로 이어지는 조각(출력 사이 연산 없음)의 누적 폭 — 낱말 속 접힘·접힌 줄 머리 공백·앞 조각과 붙음을 공백으로 고친다(`sameline`, 12-05 정적 전수)
+    sameline.fix(mem, out, rigid)
     return out, notes
 
 

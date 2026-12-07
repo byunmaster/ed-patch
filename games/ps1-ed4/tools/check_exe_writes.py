@@ -1,6 +1,6 @@
 """실행파일 쓰기 감사 — 원판과 제품 실행파일의 **바뀐 바이트 전수**를 「선언한 쓰기 자리」와 대조한다(마스터 공지 11-08 「포인터 바이트 패턴 치환이 남의 데이터까지 고친다」 부류).
 
-선언한 자리 = ① 글자 표·문자열 단위가 든 구역(`exetab.scan_tables` 청크 + 옮긴 새 자리 + 글리프 arena) ② 반각 훅·아이템 스텁 동굴 ③ `halfwidth.*_PATCH` 명령 목록 · 훅 `jal` 자리
+선언한 자리 = ① 글자 표·문자열 단위가 든 구역(`exetab.scan_tables` 청크 + 옮긴 새 자리 + 글리프 arena) ② 반각 훅·아이템 스텁 동굴 ③ 디버그 메뉴 죽은 구역 셋·진입 자리(`qa_patch.declared`) · `halfwidth.*_PATCH` 명령 목록 · 훅 `jal` 자리
 ④ 옮긴 표의 기준 상수 참조(`find_base_refs` 의 `lui`·`use` 워드). **그 밖에서 바뀐 워드가 있으면 실패** — 우연히 같은 바이트열이라 남의 코드·데이터가 고쳐진 것이다.
     python3 tools/check_exe_writes.py
 """
@@ -16,6 +16,7 @@ import common
 import exetab
 import font
 import halfwidth
+import qa_patch
 import hangul
 import slots
 import textenc
@@ -73,6 +74,9 @@ def declared(orig):
     for tbl in uitext.RELOC:
         for r in exetab.find_base_refs(orig, tbl - H + T):
             words.update((T + r["lui"] * 4 - H, T + r["use"] * 4 - H))
+        for k in exetab.DERIVED_REFS.get(tbl - H + T, ()):  # 파생 기준 상수(표+k)
+            for r in exetab.find_base_refs(orig, tbl - H + T + k):
+                words.update((T + r["lui"] * 4 - H, T + r["use"] * 4 - H))
     # 글리프 배열(코드 0~arena 끝) — 한글·반각 글리프를 굽고 arena 가 표 단위를 받는다
     a_lo, a_hi = slots.arena_range()
     base0 = a_lo - slots.ARENA[0] * font.GLYPH_BYTES
@@ -91,6 +95,9 @@ def declared(orig):
             0x80010768 + 0x20,
         ),  # 옛 아이템 구조체(죽은 사본 — 새 자리 `ITEM_STRUCT` 로 옮김)
     ]
+    qr, qw = qa_patch.declared()  # 디버그 메뉴(제품 기본 포함, 11-27)
+    ranges += qr
+    words |= qw
     return ranges, words
 
 

@@ -199,6 +199,11 @@ def main(argv):
     if cmd == "status":
         status()
         return 0
+    if cmd == "check":  # 🔴 게이트용 — 문안에 쓰는데 자리 정본에 없는 글자가 있으면 실패(그 줄은 화면에 일본어·빈 칸으로 나간다, ps1-ed3 「굽」 사고)
+        miss = status()
+        if miss:
+            print(f"🔴 자리 정본에 없는 글자 {len(miss)}: {''.join(miss)} — `slots.py assign` 으로 배정")
+        return 1 if miss else 0
     if cmd == "assign":
         return assign()
     if cmd == "repack":

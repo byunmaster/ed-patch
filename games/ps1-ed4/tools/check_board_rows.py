@@ -17,6 +17,11 @@ import common
 BASELINE = os.path.join(common.ROOT, "board_rows_baseline.json")
 
 
+# 이름과 「씨」 를 한 줄에 못 두는 의뢰 — 4줄(줄당 16칸) 안에 낱말이 정확히 안 들어찬다(의뢰 41: 45자+공백 15 = 60칸, 줄 끝 맞춤이 불가). 문안을 줄이는 판정(마스터) 전까지의 예외.
+SSI_EXC = {41}
+# 목록 제목이 10칸을 넘는 의뢰 — 정본 이름 「마수 조련사의 지팡이」(11칸)를 줄이려면 이름 검사 예외(마스터 승인)가 필요하다(의뢰 124).
+LIST_EXC = {124}
+LIST_COLS = 10  # 목록 창(왼쪽) 제목 칸 수 — 12-03 실화면(의뢰 124 「마수 조련사의 지팡」 에서 잘림)
 VERB_END = ("다", "요", "오", "까", ".", "!", "?")
 
 
@@ -36,6 +41,36 @@ def main():
     for q, t in form:
         print(f"  🔴 요약이 명사형이 아님 — 의뢰 {q}: 「{t}」")
     if form:
+        return 1
+    total = len(board.quests())
+    # 분모 — 의뢰 표 원본의 의뢰 수와 검사기가 센 수가 같아야 한다(옛 `a1 <= 560` 이 117~124 를 통째로 빠뜨린 채 116/124 를 「전부」로 쟀다 — 12-03)
+    if total != B.N_QUESTS:
+        print(f"  🔴 검사기가 센 의뢰 {total} ≠ 원판 의뢰 표 {B.N_QUESTS} — 거르는 조건이 의뢰를 빠뜨린다")
+        return 1
+    dup = []  # 이웃 줄 끝·머리의 같은 어절 — 조각 이음에서 낱말이 두 번 찍힌 것(「앤디 / 앤디 씨를」 · 「급히 급히」)
+    for q, a1, a2, _b in board.quests():
+        t = board.final(q, a1, a2)
+        for k in range(len(t) - 1):
+            x, y = t[k].split(), t[k + 1].split()
+            if x and y and x[-1] == y[0] and len(x[-1]) > 1:
+                dup.append((q, t[k], t[k + 1]))
+        for k, ln in enumerate(t):
+            w = ln.split()
+            if any(w[i] == w[i + 1] for i in range(len(w) - 1)):
+                dup.append((q, ln, ""))
+    for q, x, y in dup:
+        print(f"  🔴 같은 낱말이 겹쳐 찍혔다 — 의뢰 {q}: 「{x}」 / 「{y}」")
+    if dup:
+        return 1
+    long_t = [(q, board.slot(a1 - 1)[2]) for q, a1, _a2, _b in board.quests() if len(board.slot(a1 - 1)[2]) > LIST_COLS and q not in LIST_EXC]
+    bb = [(q, board.final(q, a1, a2)) for q, a1, a2, _b in board.quests() if B.bad_break(board.final(q, a1, a2)[1:]) and q not in SSI_EXC]
+    for q, tt in bb:
+        print(f"  🔴 줄 머리가 「씨」 — 이름과 떨어졌다: 의뢰 {q} {tt}")
+    if bb:
+        return 1
+    for q, x in long_t:  # 목록 창 제목 칸(10칸) — 넘으면 오른쪽이 가려진다(「마수 조련사의 지팡…」)
+        print(f"  🔴 목록 제목이 {LIST_COLS}칸을 넘는다 — 의뢰 {q}: 「{x}」")
+    if long_t:
         return 1
     bad = B.violations(board)
     qs = sorted({q for q, _w in bad})

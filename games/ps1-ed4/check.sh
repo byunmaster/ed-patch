@@ -16,12 +16,15 @@ fail=0
 # ⚠ 파이프는 종료 코드를 먹는다 — 출력을 먼저 받고 종료 코드를 따로 본다.
 run() {
   _tail=$1; shift
+  _t0=$(date +%s)
   _out=$("$@" 2>&1) && _rc=0 || _rc=$?
+  _dt=$(( $(date +%s) - _t0 ))
   _n=$(printf '%s\n' "$_out" | wc -l)
   if [ "$_tail" -gt 0 ] && [ "$_n" -gt "$_tail" ]; then
     printf '%s\n' "$_out" | head -n $((_n - _tail)) | grep '🔴' | sed 's/^/   /' || true
     printf '%s\n' "$_out" | tail -"$_tail" | sed 's/^/   /'
   else printf '%s\n' "$_out" | sed 's/^/   /'; fi
+  printf '   ⏱ %ss\n' "$_dt"
   [ "$_rc" -eq 0 ] || fail=1
 }
 
@@ -51,10 +54,9 @@ run 0 "$PY" "$G/tools/check_determinism.py" --probe
 echo "  ── 쓰기 가드 (무변경 구간·선언 안 된 파일·없는 조각은 막히고 *.failed 가 남는다)"
 run 0 "$PY" "$G/tools/check_guard.py"
 
-echo "  ── 재삽입 시험 (같은 크기 · 길이 변경 — 되읽기·안 건드린 조각·글리프)"
-run 3 env ED_BUILD_TAG=test-gate-same "$PY" "$G/tools/probe.py" --mode same
+echo "  ── 재삽입 시험 (길이 변경 — 되읽기·안 건드린 조각·글리프. 같은 크기 모드는 위 결정성 --probe 가 두 번 굽는 그 빌드다 — 같은 입력을 또 굽지 않는다)"
 run 3 env ED_BUILD_TAG=test-gate-resize "$PY" "$G/tools/probe.py" --mode resize
-rm -rf "$G/work/build/test-gate-same" "$G/work/build/test-gate-resize"
+rm -rf "$G/work/build/test-gate-resize"
 
 echo "  ── 화면 일본어 잔존 (대본, 기준선 래칫)"
 run 0 "$PY" "$G/tools/check_jp_left.py"
@@ -75,8 +77,16 @@ run 0 "$PY" "$G/tools/check_ctrl_codes.py"
 run 0 "$PY" "$G/tools/check_exe_writes.py"
 echo "  ── 삽입 칸 앞 띄어쓰기 (이름·아이템·수가 끼는 자리 바로 앞 조각이 공백 없이 한글로 끝나면 「차서스톤」으로 나간다 · 양성 대조)"
 run 0 "$PY" "$G/tools/check_spacing.py"
+echo "  ── 아이템 설명 표 (줄 24코드 · 한 창 글자 합 63 · 라벨 콜론 뒤 공백 — 화면에서만 틀리는 접힘·끝 글자 잘림)"
+run 0 "$PY" "$G/tools/check_item_desc.py"
+echo "  ── 글리프 자리 정본 ⊇ 문안에 쓰는 글자 (없는 음절은 화면에 일본어·빈 칸으로 나간다 — 경고가 아니라 실패)"
+run 0 "$PY" "$G/tools/slots.py" check
+echo "  ── 옮긴 표의 코드 참조 (표±k 파생 기준 상수 미선언 · 부호 있는 오프셋 읽기 + 0x7FFF 초과 — 옛 자리·쓰레기를 읽는 조용한 사고)"
+run 0 "$PY" "$G/tools/check_reloc_refs.py"
 echo "  ── 조판 결과 전수 (첫 칸 공백 · 고아 부호 · 빈 줄 · 부호 앞뒤 공백 · …뒤 공백 · ?… 순서 · 낱말 속 접힘 · 넘침 · 한 줄 문장 갈림 2-10 · 쉼표 2-13 남김 래칫 · 양성 대조)"
 run 0 "$PY" "$G/tools/check_typeset.py"
+echo "  ── 같은 줄 이음 조각 누적 폭 (낱말 속 접힘 · 접힌 줄 머리 공백 · 앞 조각과 공백 없이 붙음 · 줄 안 긴 공백 = 0 · 양성 대조)"
+run 0 "$PY" "$G/tools/check_sameline.py"
 echo "  ── 전수 촬영 「빈 줄」 (한글에만 나온 본문 뒤 이름 줄 앞 빈 줄 · 촬영 폴더가 있으면 — 원판과 같은 곳은 기준선)"
 run 0 "$PY" "$G/tools/check_sweep_blank.py"
 echo "  ── 말투 게이트 (규칙 4-16 ③④ — 대사 「그대」 0 · 반말 줄 듣는 이 「-시-」 래칫 · 원문 대비 길이 급감 래칫 · 양성 대조)"

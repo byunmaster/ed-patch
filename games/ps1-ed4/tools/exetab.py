@@ -9,6 +9,7 @@ UI 문자열을 출력하는 함수(`0x80017334`)의 호출자 60곳은 대부�
    다음 문자열로 이어 읽는 순차 스캔 목록」이 빈 문자열을 목록 끝으로 읽어 줄이 잘린다(ED3 실측 09-26).
 """
 
+import hashlib
 import struct
 
 TERM_ZERO = 0x0000
@@ -116,11 +117,60 @@ def table_at(data, base, cm, min_n=4):
     return n if good >= n * 0.5 else None
 
 
+_SCAN_MEMO = {}
+_SELF_SHA = hashlib.sha1(open(__file__, "rb").read()).hexdigest()  # 이 파일 코드가 바뀌면 메모는 다른 입력이다(스캔 규격이 전부 이 파일 안에 있다)
+
+
+def _memo_path(key):
+    import os
+
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "work", "memo")
+    return os.path.join(root, "scan_tables-" + key.hex()[:40] + ".json")
+
+
 def scan_tables(data, cm, min_n=4):
     """실행파일 전체에서 규격에 맞는 표를 찾는다 — 구역 라벨에 기대지 않는다.
 
     ⚠ 짧은 표는 우연히 맞을 수 있어 `min_n` 아래는 안 본다.
+    게이트는 같은 원판 실행파일로 프로세스마다 이 스캔(~11초)을 되풀이하므로, 입력 지문(바이트 sha1 · 코드표 내용 · min_n · 이 파일 코드 sha1)이
+    같을 때만 결과를 재사용한다 — 프로세스 안 메모 + 워크트리 `work/memo/` 디스크 메모(지워도 된다 — 다시 계산한다). 호출마다 사본을 돌려준다.
     """
+    key = hashlib.sha1(
+        b"|".join(
+            [
+                hashlib.sha1(bytes(data)).digest(),
+                hashlib.sha1(repr(sorted(cm.items())).encode()).digest(),
+                str(min_n).encode(),
+                _SELF_SHA.encode(),
+            ]
+        )
+    ).digest()
+    if key not in _SCAN_MEMO:
+        import json
+        import os
+
+        path = _memo_path(key)
+        got = None
+        try:
+            with open(path, encoding="utf-8") as f:
+                got = json.load(f)
+        except (OSError, ValueError):
+            got = None
+        if got is None:
+            got = _scan_tables(data, cm, min_n)
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                tmp = f"{path}.{os.getpid()}.tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(got, f)
+                os.replace(tmp, path)
+            except OSError:
+                pass  # 메모는 덤이다 — 못 써도 결과는 같다
+        _SCAN_MEMO[key] = got
+    return [dict(t) for t in _SCAN_MEMO[key]]
+
+
+def _scan_tables(data, cm, min_n):
     out = []
     base = 0
     while base + 2 <= len(data):
@@ -359,7 +409,7 @@ def write_in_place(data, off, old_codes, term, new_codes, pad_code=None):
 # ⚠ 단위를 어디까지로 보나는 규칙이다(추정): 머리 종결이 0 이면 `0x8000`/`0x8002` 가 나올 때까지 이어 보고, 안 나오면 머리 하나로 본다
 #   (이름 표처럼 종결이 늘 0 인 표 뒤 빈틈 문자열을 단위로 삼키지 않으려는 안전장치). 다음 표 항목 시작을 만나면 거기서 끊는다.
 LIST_END = 0x8002
-LIST_CONT = (0x0000, 0x8000)
+LIST_CONT = (0x0000, 0x8000, 0xEEEE)  # 0xEEEE = 수 그리기 연산 — 다음 두 워드(값)가 같은 문자열이다. 단위를 여기서 끊으면 재배치 때 연산과 값 사이에 빈 칸이 끼어 값이 0xF0000 으로 읽힌다(12-03 의뢰 118 제목 「983040세부터」)
 
 
 def unit_at(data, off, entry_starts, limit=40):
@@ -459,7 +509,7 @@ def _w(data, i):
 
 
 def find_base_refs(data, ram, window=16):
-    """[{lui, use, rt, rd, op, shared}] — `ram`(RAM 주소) 상수를 만드는 `lui+addiu/ori` 쌍. `shared` = 같은 `lui` 값을 **다른** 명령도 읽는다(`lui` 를 못 바꾼다)."""
+    """[{lui, use, rt, rd, op, shared}] — `ram`(RAM 주소) 상수를 만드는 `lui+addiu/ori` 쌍 · **`lui` 뒤 메모리 명령(`lhu 0x6774(t2)` 꼴 — 오프셋이 곧 기준 주소 하위)** 도 같이(12-01: 소드 길드 화자가 옛 자리 값을 읽어 「치브리 마을까지」가 떴다). `shared` = 같은 `lui` 값을 **다른** 명령도 읽는다(`lui` 를 못 바꾼다)."""
     hi = ((ram >> 16) + (1 if (ram & 0xFFFF) >= 0x8000 else 0)) & 0xFFFF
     lo = ram & 0xFFFF
     n = len(data) // 4
@@ -477,7 +527,7 @@ def find_base_refs(data, ram, window=16):
             v = _w(data, i + k)
             op, rs, rd_t = v >> 26, (v >> 21) & 31, (v >> 16) & 31
             reads = rs == rt or (op == 0 and ((v >> 16) & 31) == rt)
-            if op in (9, 0xD) and rs == rt and (v & 0xFFFF) == lo:
+            if op in (9, 0xD, 0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B) and rs == rt and (v & 0xFFFF) == lo:
                 # 🔴 같은 `lui` 뒤 **여러 번** 쓰일 수 있다 — 분기 앞뒤 두 길(`bne` 지연 슬롯의 `lui` + 두 `addiu`)이면 둘째를 놓쳐 옛 표를 읽는다(11-07 실측, 0x8004A0A0·0x8004A388)
                 uses.append({"lui": i, "use": i + k, "rt": rt, "rd": rd_t, "op": op})
                 continue  # 분기 뒤 길은 줄 순서로 이어지지 않는다 — rt 가 덮일 때까지 같은 상수 사용을 다 모은다
@@ -502,7 +552,7 @@ def patch_base_refs(data, refs, new_ram):
         lw = _w(out, r["lui"])
         uw = _w(out, r["use"])
         imm = new_ram - ((lw & 0xFFFF) << 16)
-        ok = (-0x8000 <= imm <= 0x7FFF) if r["op"] == 9 else (0 <= imm <= 0xFFFF)
+        ok = (0 <= imm <= 0xFFFF) if r["op"] == 0xD else (-0x8000 <= imm <= 0x7FFF)
         if not ok:
             raise ExeTextError(
                 f"기준 상수(코드 0x{0x80010000 + r['use'] * 4 - 0x800:08X}): 새 주소 0x{new_ram:08X} 가 `lui` 0x{(lw & 0xFFFF):04X} 의 16비트 범위 밖이다"
@@ -520,8 +570,13 @@ def _unit_bytes(u, edits):
     return out
 
 
+# 🔴 파생 기준 상수 — 표 시작이 아니라 **시작+k**(k 음수 가능) 를 만드는 `lui+addiu`(12-03: 마법 설명 창 분기 `0x80023F2C` 가 `표+6`(항목 3 자리)을 만들고 delay 슬롯에서 `-6` 으로 표 시작을 되찾는다).
+# 마법 종류별 설명 줄 고르기: id<10 → 표+6(줄 id+3) · id≥70 → 표−0x60(줄 id−48, 이어서 +0x60 으로 표 시작을 되찾는다). 표 시작 상수만 고치면 이 길은 옛 자리(죽은 사본)를 읽는다 — 컨퓨전 등 「특수마법」 설명이 앞 12글자 없이 「빠뜨린다.」만 보였다(원판은 전문). {옛 표 RAM: (k, …)}
+DERIVED_REFS = {0x8007DA50: (6, -0x60)}
+
+
 def relocate_units(
-    data, tbl, base, n, edits, dest_off, pad_code=None, units_off=None, force_all=False, patch_refs=True, reserve=0
+    data, tbl, base, n, edits, dest_off, pad_code=None, units_off=None, force_all=False, patch_refs=True, reserve=0, max_off=0xFFFF
 ):
     """표를 `dest_off`(파일 오프셋)로 옮긴다 — **넘치는 칸에서 필요한 만큼의 단위만** 새 자리로 빼고 나머지는 제자리에서 다시 싼다.
 
@@ -585,7 +640,7 @@ def relocate_units(
     vals = []
     for x in ents:
         v = placed[base + x] - new_base
-        if not 0 <= v <= 0xFFFF:
+        if not 0 <= v <= max_off:  # 🔴 엔진이 오프셋을 **부호 있는 16비트**로 읽는 표(마법 설명 0x6E250 — `sll 16; sra 16`)는 0x7FFF 까지만 — 넘으면 음수가 돼 엉뚱한 자리를 읽는다(12-03: 줄 12·14 가 쓰레기)
             raise ExeTextError(
                 f"표 0x{tbl:X}: 새 기준에서 0x{placed[base + x]:X} 까지 {v} 바이트 — u16 을 넘는다"
             )
@@ -594,7 +649,11 @@ def relocate_units(
     if not patch_refs:
         return bytes(out), cur, moved
     res = patch_base_refs(bytes(out), refs, ram_new)
+    for k in DERIVED_REFS.get(ram_old, ()):
+        res = patch_base_refs(res, find_base_refs(res, ram_old + k), ram_new + k)
     left = find_base_refs(res, ram_old) if ram_new != ram_old else []
+    for k in DERIVED_REFS.get(ram_old, ()):
+        left += find_base_refs(res, ram_old + k) if ram_new != ram_old else []
     if left:  # 🔴 게이트 — 옛 표 기준 상수가 코드에 남으면 그 길은 죽은 배열(다른 표의 단위가 앉는다)을 읽는다(11-07: 분기 뒤 둘째 `addiu` 둘을 놓쳤다)
         raise ExeTextError(
             f"표 0x{tbl:X}: 옛 기준 상수가 코드에 남았다 {[hex(x['use'] * 4 - 0x800 + 0x80010000) for x in left[:4]]}"

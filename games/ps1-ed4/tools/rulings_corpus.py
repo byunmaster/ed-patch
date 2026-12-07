@@ -23,4 +23,8 @@ def corpus():
     with open(UI, encoding="utf-8") as fh:
         for k, v in json.load(fh)["strings"].items():
             out.append((f"UI@{k}", "ui", v.get("kr") or ""))
+    with open(os.path.join(common.ROOT, "ui_frag_ed4.json"), encoding="utf-8") as fh:  # 조각 표(「예/아니요」 선택 창 등)도 같은 갈래
+        for k, v in json.load(fh)["rows"].items():
+            if isinstance(v, dict) and v.get("kr"):
+                out.append((f"UI@{k}", "ui", v["kr"]))
     return out

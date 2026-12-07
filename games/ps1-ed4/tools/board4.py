@@ -31,6 +31,7 @@ RESERVE = 200  # 새 색인 구간 몫 — 표 뒤에 비워 두는 항목 수
 BLANK_ROW_PATCH = (0x8003FA3C, 0x34028001, 0x34028010)  # (주소, 원판 명령, 새 명령)
 MAX_LINES = 4  # 본문 최대 줄 수(행 1~4, 보상 줄은 행 5)
 CELLS = 16  # 줄 칸 수 — 공백·부호도 한 칸
+HAND = {113: ["에이프 동굴에서 금 목걸이를", "찾아 주시기 바람."]}  # 손 줄 구분(문안 불변) — {의뢰: [줄…]}, 낱말 이음이 같고 줄마다 16칸 이내여야 한다
 
 
 def enabled():
@@ -62,7 +63,12 @@ def generate():
                 main, merged = [*body[:-1], body[-1][: -len(sg)].rstrip()], True  # 서명이 본문 줄에 붙어 있다 → 떼어 별도 줄로
         words = " ".join(x for x in main if x)
         fits = B.reflow(t[0], list(main))[0] is not None
-        if fits and not merged:
+        if fits and not merged and not B.bad_break(main) and all(len(x) <= CELLS for x in main):  # 줄이 한 칸이라도 넘치면 다시 짠다(문안 불변 — 12-06 의뢰 113 「주시기」 통일이 17칸이 됐다)
+            continue
+        hand = HAND.get(q)
+        if hand is not None:  # 손 줄 구분 — 낱말 하나가 줄 머리·끝에 고아로 남는 자리(자동 구분이 「금 / 목걸이를」로 갈랐다)
+            assert " ".join(hand) == words and all(len(x) <= CELLS for x in hand), (q, hand, words)
+            out[str(q)] = {"lines": list(hand), "sig": sg, "sig_sep": sep}
             continue
         for n in range(1, MAX_LINES + 1):
             lines, _why = B.reflow(t[0], [words] + [""] * (n - 1))
@@ -93,6 +99,9 @@ def _str_span(exe, a):
     while _u16(exe, a) != 0xFFFF:
         a += 2
     return s, a + 2
+
+
+FREE_LEFT = []  # `apply` 뒤 남은 빈자리 [(시작, 끝)] — 파일 오프셋
 
 
 def apply(exe, table):
@@ -151,6 +160,7 @@ def apply(exe, table):
             struct.pack_into("<H", exe, T + 2 * (nxt + i), off)
         struct.pack_into("<H", exe, qoff, (nxt & 0xFFF) | (len(run) << 12))  # 구간 시작(= 목록 제목 색인, 요약은 +1) | (본문 수+2)<<12, 본문 수 = 제목·요약 뺀 항목 수
         nxt += len(run)
+    FREE_LEFT[:] = [(fr[0], fr[1]) for fr in free if fr[1] - fr[0] >= 8]  # 4줄 안이 쓰고 남은 죽은 자료·arena 자리(파일 오프셋) — 디버그 코드가 쓴다
     a, want, new = BLANK_ROW_PATCH
     o = halfwidth._off(a)
     got = int.from_bytes(exe[o : o + 4], "little")
@@ -207,6 +217,20 @@ def _is_sig_slot(exe, T, ents, idx, sig, table):
     return txt.strip() == sig
 
 
+def _read_text(exe, a, inv):
+    """0xFFFF 까지 글자로 푼다 — 0 은 공백, 수 그리기 연산 `0xEEEE 하위 상위` 는 그 수(십진)."""
+    out = ""
+    while _u16(exe, a) != 0xFFFF:
+        w = _u16(exe, a)
+        if w == 0xEEEE:
+            out += str(_u16(exe, a + 2) + (_u16(exe, a + 4) << 16))
+            a += 6
+            continue
+        out += " " if w == 0 else inv.get(w, "?")
+        a += 2
+    return out
+
+
 def readback(exe, table):
     """{의뢰 번호: [요약, 본문 줄…]} — 구운 실행파일에서 의뢰 표와 문자열 표를 다시 읽어 글자로 푼다(0 채움은 공백)."""
     import halfwidth
@@ -225,11 +249,7 @@ def readback(exe, table):
         lines = []
         for k in range(a2 + 1):
             a = base + _u16(exe, base + 2 * (a1 + k))
-            ws = []
-            while _u16(exe, a) != 0xFFFF:
-                ws.append(_u16(exe, a))
-                a += 2
-            lines.append("".join(" " if w == 0 else inv.get(w, "?") for w in ws))
+            lines.append(_read_text(exe, a, inv))
         out[q] = lines
     return out
 
@@ -250,11 +270,7 @@ def readback_titles(exe, table):
         if not (1 <= a2 <= 8 and a0 <= N_ORIG + RESERVE):
             continue
         a = base + _u16(exe, base + 2 * a0)
-        ws = []
-        while _u16(exe, a) != 0xFFFF:
-            ws.append(_u16(exe, a))
-            a += 2
-        out[q] = "".join(" " if w == 0 else inv.get(w, "?") for w in ws)
+        out[q] = _read_text(exe, a, inv)
     return out
 
 

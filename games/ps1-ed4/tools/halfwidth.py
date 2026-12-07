@@ -396,23 +396,26 @@ CAVE2 = 0x80060308  # 호출자 없는 라이브러리 함수(디버그 문자�
 CAVE2_SIZE = 1088  # 0x80060308~0x80060747
 CAVE2_SHA1 = "f72b6cc81e69e327cd27907f613a43fdabe2f0f3"
 HX_FLAG_SIZE = 4
+HX_FRAME = 0x58 + 56  # 커서 줄 훅 스택 틀 — 뒤 56B(0x58~)는 합성 상태 저장 칸
+HX_STATE_WORDS = 14  # 합성 상태(자료 블록 0x00~0x37: 줄 위치·타일·조사 직전 글자) 워드 수
 # 🔴 아이템 메뉴 구조체(표 0xA38) 사용처 패치 — 함수 `0x800256BC` 가 원판 `0x80010238` 의 0x52B 를 스택(sp+0x60)에 복사해 두고 `s5`·`a1` 로 가리켜 읽는다(표 항목 = 그 구조체 시작 기준 u16 오프셋).
 #    번역이 70B 칸을 넘으니 구조체를 둘째 동굴(`ITEM_STRUCT`)로 통째로 옮기고 ① 복사 원본 ② 읽는 기준 둘(`s5`·`a1`)을 새 자리로 돌린다. 복사본(앞 0x52B)은 표 u16 만 읽히고 문자열은 새 자리에서 읽는다.
-ITEM_STRUCT = CAVE2 + 0x370
-ITEM_STRUCT_MAX = CAVE2_SIZE - 0x370
-ITEM_STUBS = CAVE2 + 0x350
+ITEM_STRUCT = CAVE2 + 0x3D0
+ITEM_STRUCT_MAX = CAVE2_SIZE - 0x3D0
+ITEM_STUBS = CAVE2 + 0x3B0
 ITEM_COPY_LUI, ITEM_COPY_ADD = 0x800256C4, 0x800256C8  # lui v0,0x8001 · addiu a2,v0,0x238 (복사 원본)
 ITEM_SITE_A, ITEM_SITE_B = 0x80025BA0, 0x80026618  # addiu s5,sp,0x60 · addiu a1,sp,0x60
 # 아이템 사용 결과 메시지 창(`0x80015B20(x, y, 열, 줄)`)의 열 수·x — 원문 길이에 맞춘 값이라 번역이 길면 잘린다. 창의 **가운데 x 는 원판 그대로**(A 158 · B 152, 폭 = 열×12+16).
 # 🔴 열 수는 창 폭만이 아니라 **그릴 수 있는 글자 수도 정한다**(11-05 헤드리스 실측 — 코드 명령을 꽂아: B 13열 「…않았」에서 잘림 · 14열 끝 「.」 잘림 · 15열 전체): 열×12px−18px 까지만 그린다(`check_center.ENGINE_CLIP_PX`).
-#   그래서 가운데 맞춤(규칙 2-8)은 **앞 반각 공백**으로 맞춘다 — A 앞 공백 4개·11열·x 0x54(좌 32 = 우 32) · B 앞 공백 3개·16열·x 0x30(좌 26 · 우 32, 반각 단위 한계 6px).
+#   🔴 12-07 마스터 캡처(「…않았」 · 「지금은 못 쓴」 — 끝 「다.」 잘림): **앞 공백을 둔 문안은 열×12−18 보다 일찍 잘린다**(앞 반각 공백이 모델보다 넓게 그려진다 — 헤드리스로 열 13~16·앞 공백 0~3 을 바꿔 가며 확인: 앞 공백 0 이면 B 15열에서 전부, 14열은 끝 「.」 잘림 · 앞 공백 2~3 은 열을 24 까지 늘려도 「않았」 에서 잘림).
+#   그래서 앞 공백을 걷고 **열 수·x 로** 맞춘다 — A 9열·x 0x60 · B 15열·x 0x36(창 가운데는 원판 그대로, 좌우 여백 차 18·24px).
 ITEM_MSG_PATCH = [  # (주소, 원판 명령, 새 명령) — `addiu a0/a2,zero,imm`
-    (0x80026578, 0x2404006C, 0x24040054),  # 창 A(「今は使えない。」) x 0x6c → 0x54
-    (0x800265A8, 0x2404006C, 0x24040054),  # 창 A 재시도
-    (0x80026580, 0x24060007, 0x2406000B),  # 창 A 열 7 → 11
-    (0x800265AC, 0x24040054, 0x24040030),  # 창 B(「何も起こらなかった。」) x 0x54 → 0x30
-    (0x800265DC, 0x24040054, 0x24040030),  # 창 B 재시도
-    (0x800265B4, 0x2406000A, 0x24060010),  # 창 B 열 10 → 16
+    (0x80026578, 0x2404006C, 0x24040060),  # 창 A(「今は使えない。」) x 0x6c → 0x60
+    (0x800265A8, 0x2404006C, 0x24040060),  # 창 A 재시도
+    (0x80026580, 0x24060007, 0x24060009),  # 창 A 열 7 → 9
+    (0x800265AC, 0x24040054, 0x24040036),  # 창 B(「何も起こらなかった。」) x 0x54 → 0x36
+    (0x800265DC, 0x24040054, 0x24040036),  # 창 B 재시도
+    (0x800265B4, 0x2406000A, 0x2406000F),  # 창 B 열 10 → 15
 ]
 # 알선소 의뢰 게시판(연산 0x62) 창 배치 — 목록 창 열 8 은 한글 제목(96~114px)을 자른다(「데이지 양의 의」). 목록 10열(최장 108px+6)로 넓히고
 # 상세 창은 14열·줄 8 로 줄여 화면 폭 320 을 나눠 쓴다(원판도 목록·상세가 11px 겹치는 배치). 보상 「0 Rose」는 숫자 x(칸)·라벨 x(칸)를 같이 2칸 당긴다.
@@ -450,7 +453,7 @@ TITLE_PATCH = [  # (주소, 원판 명령, 새 명령)
 # EXE 목록·메뉴 창 폭 맞춤(마스터 11-06 「가장 긴 항목에 맞춰서 가로길이 조절」) — 열 수가 상수인 창을 최장 항목 px 에 맞춘다(표: docs/window-fit.md).
 # 기본 켬(마스터 미리보기 OK 11-07) — `ED_WIN_FIT=0` 이면 끈다. 열 = 올림((최장 px+6)/12) — `choice.need_cols_for_px` 와 같은 공식(엔진 자르기 6px).
 WIN_PATCH = [  # (주소, 원판 명령, 새 명령)
-    (0x80025824, 0x2406000B, 0x24060009),  # 도구 목록 창 열 11 → 9 (최장 「오르마즈드의 역린」 102px)
+    (0x80025824, 0x2406000B, 0x2406000A),  # 도구 목록 창 열 11 → 10 (최장 「성스러운 크리스탈」 102px + 이름 앞 아이콘 12px = 114px = 10열×12−6 — 9열이면 「크리스」에서 끊겼다, 12-03 qa)
     (0x8003770C, 0x2406000A, 0x24060009),  # 전투 도구 목록 창(0x80037710) 열 10 → 9 (이름만 그린다 — wintrace 로 확인, 최장 102px). 전투 마법 목록(0x800378A4, 108px)은 10열 그대로
 ]
 
@@ -477,10 +480,11 @@ ITEM_WORDS = {ITEM_COPY_LUI: 0x3C028001, ITEM_COPY_ADD: 0x24460238, ITEM_SITE_A:
 
 
 def hx_text(h1, data, flag):
+    HXF = HX_FRAME
     hi, lo = _lo_hi(data)
     fhi, flo = _lo_hi(flag)
     return f"""
-    addiu sp, sp, -0x58
+    addiu sp, sp, -{HXF:#x}
     sw ra, 0x20(sp)
     sw s0, 0x24(sp)
     sw s1, 0x28(sp)
@@ -497,7 +501,7 @@ def hx_text(h1, data, flag):
     j cmp
     move k1, zero
 hxq:
-    addiu sp, sp, -0x58
+    addiu sp, sp, -{HXF:#x}
     sw ra, 0x20(sp)
     sw s0, 0x24(sp)
     sw s1, 0x28(sp)
@@ -511,12 +515,17 @@ hxq:
     sll a1, s2, 16
     sra a1, a1, 16
     sw a1, 0x48(sp)
-    addiu a0, sp, 0x68
+    addiu a0, sp, {0x68 + HXF - 0x58:#x}
     move s3, s7
-    lhu s4, 0xa8(sp)
+    lhu s4, {0xa8 + HXF - 0x58:#x}(sp)
     j cmp
     li k1, 1
 cmp:
+    lui t0, {hi:#x}
+    ori t0, t0, {lo:#x}
+    addiu t1, sp, 0x58
+    jal hxcopy
+    nop
     lhu t0, 0x22(s3)
     nop
     addu s6, t0, s4
@@ -649,6 +658,11 @@ nospill:
     nop
     sh t1, 0(t0)
 fin:
+    addiu t0, sp, 0x58
+    lui t1, {hi:#x}
+    ori t1, t1, {lo:#x}
+    jal hxcopy
+    nop
     bne k1, zero, qend
     nop
     lw a0, 0x44(sp)
@@ -669,7 +683,7 @@ fin:
     lw s5, 0x38(sp)
     lw s6, 0x3c(sp)
     lw s7, 0x40(sp)
-    addiu sp, sp, 0x58
+    addiu sp, sp, {HXF:#x}
     jr ra
     nop
 qend:
@@ -683,7 +697,7 @@ qend:
     lw s5, 0x38(sp)
     lw s6, 0x3c(sp)
     lw s7, 0x40(sp)
-    addiu sp, sp, 0x58
+    addiu sp, sp, {HXF:#x}
     j {EXPAND_TILE_FN:#x}
     nop
 hx2:
@@ -698,6 +712,18 @@ hx2:
     addiu v0, a1, 78
 orig:
     j {EXPAND_FN:#x}
+    nop
+hxcopy:
+    addiu t2, zero, {HX_STATE_WORDS}
+cpl:
+    lw t3, 0(t0)
+    addiu t0, t0, 4
+    sw t3, 0(t1)
+    addiu t2, t2, -1
+    bgtz t2, cpl
+    addiu t1, t1, 4
+    jr ra
+    nop
     nop
 """
 

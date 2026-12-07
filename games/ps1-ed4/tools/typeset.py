@@ -56,7 +56,9 @@ COST_SHORT = 6  # 너무 짧은 줄(조각 하나만 남은 줄)
 
 # 앞낱말에 붙어야 하는 말 — 줄머리에 오면 어색하다(의존명사) · 뒷말에 붙어야 하는 말(관형사·수)은 줄 끝에 오면 어색하다
 _BOUND_NEXT = {"때", "것", "수", "줄", "데", "뿐", "번", "듯", "채", "적", "리", "바", "분", "만큼", "대로", "정도", "쪽", "곳", "중", "뒤", "앞"}
-_DET_PREV = {"한", "두", "세", "네", "이", "그", "저", "어떤", "무슨", "어느", "새", "온", "모든", "이런", "그런", "저런", "다른", "큰", "작은", "아무"}
+_DET_PREV = {"한", "두", "세", "네", "이", "그", "저", "어떤", "무슨", "어느", "새", "온", "모든", "이런", "그런", "저런", "다른", "큰", "작은", "아무", "옛", "헌", "각", "여러", "첫", "딴", "웬", "몇"}
+# 줄 끝 고아 부사(문안 재검수 3, 마스터 12-05 「제법 벌었으니 / 또 팔려고」) — 뒷말을 꾸미는 부사가 줄 끝에 홀로 남지 않게 관형사와 같은 값
+_ADV_PREV = {"또", "더", "잘", "꼭", "좀", "다", "안", "못", "덜", "곧", "늘", "너무", "아주", "매우", "꽤", "조금", "어서", "제법", "무척", "몹시", "가장", "제일", "다시", "같이", "함께", "빨리"}
 SHORT_GLYPHS = 4  # 공백 뺀 글자가 이만큼 이하인 줄은 짧은 줄
 
 
@@ -64,7 +66,7 @@ def _break_cost(prev, word, nxt):
     """낱말 `word` 뒤에서 줄을 끊는 값(낮을수록 좋다). `prev` = 그 앞 낱말(없으면 ""), `nxt` 가 닫는 부호로 시작하면 못 끊는다(None)."""
     if nxt[:1] and nxt[:1] in _CLOSERS:
         return None
-    if word in _DET_PREV or nxt in _BOUND_NEXT:
+    if word in _DET_PREV or word in _ADV_PREV or nxt in _BOUND_NEXT:
         return COST_INTERJ
     if _END_RE.search(word):
         return COST_END
@@ -384,6 +386,38 @@ def balance(text, lines, nseg, *, cols=COLS):
     return None
 
 
+def splits(lines):
+    """굳은 명사 구 쪼갬(2-16 e) + 줄 끝 고아 부사·관형사 수 — 꾸미는 말·짝이 다음 줄로 떨어진 자리."""
+    n = 0
+    for a, b in zip(lines, lines[1:], strict=False):
+        if not a or not b or len(a.split(" ")) < 2:
+            continue
+        w = a.split(" ")[-1]
+        if is_nounphrase_split(a, b) or ((w in _ADV_PREV or w in _DET_PREV) and re.match(r"[가-힣]", b)):
+            n += 1
+    return n
+
+
+def unsplit(text, lines, nseg, *, cols=COLS):
+    """쪼갬(`splits`)이 남으면 **줄 폭을 좁혀** 다시 나눈다 — 줄이 늘어도 창(쪽) 수가 같고 조각 수 안이면 받는다(마스터 12-05 「칸을 안넘치면 줄이 느는건 상관없지 않아?」).
+    나쁜 자리 수(`_score`)·지표 역행(`regressions`)이 안 늘고 쪼갬이 줄 때만. 못 하면 None."""
+    n0 = splits(lines)
+    if not n0:
+        return None
+    pc = page_counts(lines)
+    for w in range(cols - 1, 13, -1):
+        try:
+            new = rows(text, cols=w, paged=True, nseg=nseg)
+        except TypesetError:
+            continue
+        if len(page_counts(new)) != len(pc) or not _pieces_fit(len(new), nseg):
+            continue
+        if splits(new) >= n0 or _score(new) > _score(lines) or regressions(lines, new):
+            continue
+        return new
+    return None
+
+
 def _pieces_fit(nlines, nseg):
     """줄 `nlines` 개를 조각 `nseg` 개에 놓을 수 있나 — 줄마다 한 조각, 남는 줄은 마지막 조각에 패딩으로(`page_segments` 와 같은 셈). 쪽 한도 안에서 줄이 안 사라져야 한다."""
     if nseg < 1:
@@ -666,6 +700,8 @@ def page_segments(texts, nseg, *, cols=COLS, page_lines=PAGE_LINES, rules=True):
         return [""] * nseg
     rws = rows(text, cols=cols, paged=rules, nseg=nseg)
     if rules and RULES_216 and (b := balance(text, rws, nseg, cols=cols)):
+        rws = b
+    if rules and RULES_216 and (b := unsplit(text, rws, nseg, cols=cols)):
         rws = b
     if len(rws) <= nseg:
         out = rws + [""] * (nseg - len(rws))
