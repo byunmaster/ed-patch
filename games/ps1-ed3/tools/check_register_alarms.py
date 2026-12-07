@@ -22,6 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common
+import ratchet_exceptions
 
 BASELINE = os.path.join(common.ROOT, "register_alarms_baseline.json")
 
@@ -110,9 +111,17 @@ def main():
         return 1
     common.verify_source(a.disc)
     h, d = scan(a.disc)
-    cur = {"honor_in_plain": len(h), "length_drop": len(d)}
+    ex = ratchet_exceptions.apply(
+        "register_alarms",
+        {"length_drop": len(d)},
+        {"length_drop": [w for w, _t in d]},
+    )
+    cur = {"honor_in_plain": len(h), "length_drop": len(d) - ex}
     base = json.load(open(BASELINE, encoding="utf-8")) if os.path.exists(BASELINE) else None
-    print(f"{a.disc}: 말투 경보 — 반말 줄 속 -시- {len(h)} · 원문 대비 길이 급감 {len(d)}", end="")
+    print(
+        f"{a.disc}: 말투 경보 — 반말 줄 속 -시- {len(h)} · 원문 대비 길이 급감 {len(d) - ex} (예외 창 {ex})",
+        end="",
+    )
     print(f" (기준선 {base['honor_in_plain']} · {base['length_drop']})" if base else " (기준선 없음)")
     if a.show:
         for tag, rows in (("-시-", h), ("길이", d)):
