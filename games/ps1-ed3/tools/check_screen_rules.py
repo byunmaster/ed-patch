@@ -21,6 +21,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_baked_layout as bl
+import ratchet_exceptions
 import script as script_canon
 import typeset
 
@@ -135,7 +136,14 @@ def main():
         print(f"한 줄 문장·쉼표 전수 — 안 쟀다(원판 디스크를 못 읽음: {e})")
         return 1
     cnt = {k: len(v) for k, v in found.items()}
-    print("한 줄 문장·쉼표 전수 [ed3] — " + " · ".join(f"{k} {n}" for k, n in cnt.items()))
+    excused = ratchet_exceptions.apply(
+        "screen_rules", cnt, {k: [f"{m}@{p}" for m, p, _r in v] for k, v in found.items()}
+    )
+    print(
+        "한 줄 문장·쉼표 전수 [ed3] — "
+        + " · ".join(f"{k} {n}" for k, n in cnt.items())
+        + f" (예외 창 {excused})"
+    )
     if a.show:
         for k, v in found.items():
             for member, p, rs in v:

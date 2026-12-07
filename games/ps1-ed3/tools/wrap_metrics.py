@@ -33,6 +33,7 @@ import common
 import josa_rt
 import script as script_canon
 import scriptmap
+import ratchet_exceptions
 import typeset
 
 from shared.text import krwrap
@@ -169,9 +170,12 @@ def main():
         "--show", action="store_true", help="자리를 지표별로 최대 20개 찍는다(원문 없음)"
     )
     a = ap.parse_args()
-    tot, n, shown = measure("ed3", a.show)
+    tot, n, shown = measure("ed3", True)
+    excused = ratchet_exceptions.apply("wrap_metrics", tot, shown)
+    if not a.show:
+        shown = {}
     line = " · ".join(f"{k} {tot.get(k, 0)}" for k in KEYS)
-    print(f"   줄·쪽 나눔 지표 — 창 {n:,} · {line} (퇴행이라 거부한 창 {len(typeset.REJECTED)})")
+    print(f"   줄·쪽 나눔 지표 — 창 {n:,} · {line} (퇴행이라 거부한 창 {len(typeset.REJECTED)} · 예외 창 {excused})")
     for k, v in shown.items():
         for w in v[:20]:
             print(f"     {k}: {w}")
