@@ -1788,29 +1788,48 @@ class _PackBudget(Exception):
     pass
 
 
-def _pack_seeded(order, free, tries=400000):
-    """깊이 우선이 한도를 넘으면 시드 고정 무작위 최적맞춤으로 배치한다 — 결정적(같은 입력 = 같은 배치)."""
-    import random
+def _pack_seeded(order, free):
+    """깊이 우선이 한도를 넘으면 정수계획(scipy HiGHS)으로 배치한다 — 목적 없이 「들어가는 배치」만 찾는다(결정적: 같은 입력 = 같은 배치). 자리 합계가 남아도 조각이 흩어져 있으면 깊이 우선·무작위는 못 찾는다(12-07 실측: 항목 31 · 자리 22 · 여유 87B). 칸마다 4정렬 항목을 먼저 놓고 2·1정렬 항목을 뒤에 둔다."""
+    import numpy as np
+    from scipy.optimize import Bounds, LinearConstraint, milp
 
-    rnd = random.Random(0x4ED4)
-    for _ in range(tries):
-        fr = {k: v[0] for k, v in free.items()}
-        acc = {}
-        shuf = sorted(order, key=lambda x: -x[1] * rnd.uniform(0.7, 1.3))
-        for nm, n, al in shuf:
-            c = [
-                (free[r][1] - _align(fr[r], al) - n, r)
-                for r in fr
-                if _align(fr[r], al) + n <= free[r][1]
-            ]
-            if not c:
-                break
-            _, r = rnd.choice(sorted(c)[:2])
-            acc[nm] = _align(fr[r], al)
-            fr[r] = acc[nm] + n
-        else:
-            return acc
-    return None
+    bins = [(k, v[0], v[1]) for k, v in free.items() if v[1] > v[0]]
+    items = list(order)
+    ni, nb = len(items), len(bins)
+    rows, lo, hi = [], [], []
+    for i in range(ni):
+        r = np.zeros(ni * nb)
+        r[i * nb : (i + 1) * nb] = 1
+        rows.append(r)
+        lo.append(1)
+        hi.append(1)
+    for b, (_k, a, e) in enumerate(bins):
+        r = np.zeros(ni * nb)
+        for i, (_nm, n, al) in enumerate(items):
+            r[i * nb + b] = (n + 3) // 4 * 4 if al == 4 else n
+        rows.append(r)
+        lo.append(0)
+        hi.append(e - _align(a, 4))
+    res = milp(
+        np.zeros(ni * nb),
+        constraints=LinearConstraint(np.array(rows), lo, hi),
+        integrality=np.ones(ni * nb),
+        bounds=Bounds(0, 1),
+        options={"time_limit": 120},
+    )
+    if res.x is None:
+        return None
+    acc = {}
+    cur = {k: a for k, a, _e in bins}
+    for b, (k, _a, e) in enumerate(bins):
+        mine = [items[i] for i in range(ni) if res.x[i * nb + b] > 0.5]
+        for nm, n, al in sorted(mine, key=lambda x: (-x[2], -x[1], x[0])):
+            st = _align(cur[k], al)
+            if st + n > e:
+                return None
+            acc[nm] = st
+            cur[k] = st + n
+    return acc if len(acc) == ni else None
 
 
 def _core(exe, lst, tabs, extra, wfn=(0x80000000,) * 6):
@@ -1982,9 +2001,10 @@ def apply(exe):
         pkey=dummy,
         descfn=dummy,
         descwrap=dummy,
+        lpage=dummy,
     )
     sizes = {}
-    for nm, t in zip(("LISTIN", "LISTFILL", "LGIVE", "LPARTY", "LCELL", "NTH"), srcs, strict=True):
+    for nm, t in zip(("LISTIN", "LISTFILL", "LGIVE", "LPARTY", "LCELL", "NTH", "LPAGE"), srcs, strict=True):
         w, _l = Q.asm(t, dummy)
         sizes[nm] = 4 * len(w)
     w, _l = Q.asm(_wall_sync_fn(dummy), dummy)
@@ -2041,7 +2061,7 @@ def apply(exe):
     order = sorted(items, key=lambda x: -x[1])
 
     dead_states = set()
-    budget = [300_000]  # 깊이 우선 탐색 한도 — 맞는 배치가 없으면 끝없이 돈다(12-07 27분)
+    budget = [20_000]  # 깊이 우선 탐색 한도 — 맞는 배치가 없으면 끝없이 돈다(12-07 27분)
 
     def pack(i, fr, acc):
         """크기 순 깊이 우선 배치 — 탐욕(가장 꼭 맞는 자리)이 놓치는 짜맞춤도 찾는다. 안 되는 상태(항목 번호 + 자리별 남은 칸)는 외워 다시 안 찾는다(안 맞는 배치에서 끝없이 도는 것을 막는다)."""
@@ -2101,6 +2121,7 @@ def apply(exe):
         place["PKEY"],
         descfn=place["DESCFN"],
         descwrap=place["DESCFN"],
+        lpage=place["LPAGE"],
     )
     nd = kc(NODESC)
     extra = [
@@ -2110,7 +2131,7 @@ def apply(exe):
         (place["WARG"], bytes(buf_off) + wrg),
         (place["MISS"], idbytes),
     ]
-    for nm, t in zip(("LISTIN", "LISTFILL", "LGIVE", "LPARTY", "LCELL", "NTH"), srcs, strict=True):
+    for nm, t in zip(("LISTIN", "LISTFILL", "LGIVE", "LPARTY", "LCELL", "NTH", "LPAGE"), srcs, strict=True):
         w, _l = Q.asm(t, place[nm])
         Q.verify(w, place[nm])
         extra.append((place[nm], b"".join(x.to_bytes(4, "little") for x in w)))

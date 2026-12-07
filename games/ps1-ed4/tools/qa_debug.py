@@ -156,10 +156,8 @@ HOOK:
     lw $t5, 12($s1)
     nop
     addiu $t5, $t5, -1
-    bgez $t5, UPOK
+    bltz $t5, NOUP
     nop
-    addiu $t5, $zero, {nrows - 1}
-UPOK:
     sw $t5, 12($s1)
     addiu $t7, $zero, 1
 NOUP:
@@ -170,25 +168,11 @@ NOUP:
     nop
     addiu $t5, $t5, 1
     slti $t6, $t5, {nrows}
-    bne $t6, $zero, DNOK
+    beq $t6, $zero, NODN
     nop
-    move $t5, $zero
-DNOK:
     sw $t5, 12($s1)
     addiu $t7, $zero, 1
 NODN:
-    andi $t4, $s2, 0x8000
-    beq $t4, $zero, NOLT
-    nop
-    sw $zero, 12($s1)
-    addiu $t7, $zero, 1
-NOLT:
-    andi $t4, $s2, 0x2000
-    beq $t4, $zero, NORT
-    addiu $t5, $zero, {nrows - 1}
-    sw $t5, 12($s1)
-    addiu $t7, $zero, 1
-NORT:
     beq $t7, $zero, NOMV
     nop
     jal SE

@@ -202,6 +202,7 @@ def lst_source(
     pkey=0,
     descfn=0,
     descwrap=0,
+    lpage=0,
 ):
     """목록 모드 코드 — (LISTIN, LISTFILL, LGIVE, LPARTY, LCELL, NTH) 소스 여섯. 함수마다 따로 어셈블해 빈 구역에 흩어 놓는다(서로는 절대 주소로 부른다)."""
     ROWS_SHOWN = nrows
@@ -257,23 +258,8 @@ LNUP:
     nop
     move $t1, $t0
 LNDN:
-    andi $t3, $s2, 0x8000
-    beq $t3, $zero, LNLF
+    jal {lpage:#x}
     nop
-    addiu $t1, $t0, -{ROWS_SHOWN}
-    bgez $t1, LNLF
-    nop
-    move $t1, $zero
-LNLF:
-    andi $t3, $s2, 0x2000
-    beq $t3, $zero, LNRT
-    nop
-    addiu $t1, $t0, {ROWS_SHOWN}
-    slt $t3, $t1, $s3
-    bne $t3, $zero, LNRT
-    nop
-    addiu $t1, $s3, -1
-LNRT:
     beq $t1, $t0, LNOMOVE
     sw $t1, 12($s1)
     slt $t3, $t1, $t2
@@ -541,10 +527,47 @@ NL:
 NR:
     jr $ra
     nop
+LPAGE:
+    andi $t3, $s2, 0x8000
+    beq $t3, $zero, LNLF
+    nop
+    addiu $t1, $t0, -{ROWS_SHOWN}
+    bgez $t1, LNLA
+    nop
+    move $t1, $zero
+LNLA:
+    addiu $t2, $t2, -{ROWS_SHOWN}
+    bgez $t2, LNLF
+    nop
+    move $t2, $zero
+LNLF:
+    andi $t3, $s2, 0x2000
+    beq $t3, $zero, LNRT
+    nop
+    addiu $t1, $t0, {ROWS_SHOWN}
+    slt $t3, $t1, $s3
+    bne $t3, $zero, LNRA
+    nop
+    addiu $t1, $s3, -1
+LNRA:
+    addiu $t2, $t2, {ROWS_SHOWN}
+    addiu $t4, $s3, -{ROWS_SHOWN}
+    bgez $t4, LNRB
+    nop
+    move $t4, $zero
+LNRB:
+    slt $t3, $t4, $t2
+    beq $t3, $zero, LNRT
+    nop
+    move $t2, $t4
+LNRT:
+    jr $ra
+    nop
 """
     a, rest = text.split("\nLISTFILL:\n")
     b, rest = rest.split("\nLGIVE:\n")
     c, rest = rest.split("\nLPARTY:\n")
     d, rest = rest.split("\nLCELL:\n")
     e, f = rest.split("\nNTH:\n")
-    return a, "LISTFILL:\n" + b, "LGIVE:\n" + c, "LPARTY:\n" + d, "LCELL:\n" + e, "NTH:\n" + f
+    f, g = f.split("\nLPAGE:\n")
+    return a, "LISTFILL:\n" + b, "LGIVE:\n" + c, "LPARTY:\n" + d, "LCELL:\n" + e, "NTH:\n" + f, "LPAGE:\n" + g
