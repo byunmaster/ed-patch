@@ -116,6 +116,8 @@ OVERRIDDEN = {
         0xA120E, 0xA121E, 0xA1248, 0x10BC,
         # 상점·소지품 낱말(`build.item_verbs`): 사기·팔기 칸 채우기 · 읽는다(0x9D190 + 0x9D194 한 줄)
         0x10DC, 0x10E6, 0x9D190, 0x9D194,
+        # 메모리 카드 「빈 블록 부족」 셋째·넷째 줄(`build.memcard_full_lines` — 셋째 줄을 채우지 않고 붙여 써 넷째 줄 마침표 자리를 만든다)
+        0xA15CE, 0xA15F6,
     }
 }
 

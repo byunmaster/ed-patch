@@ -547,6 +547,32 @@ def item_verbs(exe, exe_orig, disc, enc, report):
     report["item_verbs"] = len(ITEM_VERBS.get(disc, []))
 
 
+# 메모리 카드 「빈 블록 부족」 메시지 — 넷 줄(0xA157A 표 항목, 줄 사이 종결 0x8000, 끝 0x8002)을 엔진이 종결로 이어 읽는다(`0x8002C350` 이 한 줄 그리고 다음 코드를 보고
+# 0x8000 이면 이어 그린다 — 하위 창과 같은 순차 읽기). 우리 한글은 원문 칸보다 짧아 셋째 줄이 한 칸 남는데 `pack_fixed` 는 칸을 빈칸으로 채워 넷째 줄을 못 늘린다 —
+# 셋째 줄을 채우지 않고 붙여 쓰면 넷째 줄이 한 칸 일찍 시작해 마침표(마스터 qa H18 「불필요한 데이터를 지우십시오」)가 들어간다. 넷째 줄 끝 = 다음 표 항목(0xA1616)은 안 움직인다.
+MEMCARD_FULL = {"ed3": (0xA15CE, 0xA15F6, 0xA1616)}  # (셋째 줄, 넷째 줄, 다음 항목) — uitext.OVERRIDDEN 에도 있다
+
+
+def memcard_full_lines(exe, exe_orig, disc, enc, report):
+    if disc not in MEMCARD_FULL:
+        return
+    a3, a4, end = MEMCARD_FULL[disc]
+    c3o, t3 = exetext.raw_string(bytes(exe_orig), a3)
+    c4o, t4 = exetext.raw_string(bytes(exe_orig), a4)
+    assert (t3, t4) == (0x8000, 0x8002), f"메모리 카드 메시지 종결이 다르다 — {t3:#x} {t4:#x}"
+    assert a4 == a3 + 2 * (len(c3o) + 1) and a4 + 2 * (len(c4o) + 1) == end, "메모리 카드 메시지 자리가 다르다"
+    ui = uitext.load(disc)
+    w3 = list(uitext.ui_codes(enc, ui[a3]["kr"])) + [0x8000]
+    c4 = list(uitext.ui_codes(enc, ui[a4]["kr"]))
+    total = (end - a3) // 2
+    assert len(w3) + len(c4) + 1 <= total, f"메모리 카드 메시지가 자리({total}워드)를 넘는다 — {len(w3) + len(c4) + 1}"
+    c4 += [enc(" ")[0]] * (total - len(w3) - len(c4) - 1)  # 남는 칸은 보이지 않는 채움 — 끝(다음 표 항목) 위치를 지킨다
+    words = w3 + c4 + [0x8002]
+    assert len(words) == total
+    struct.pack_into(f"<{total}H", exe, a3, *words)
+    report["memcard_full"] = total
+
+
 def submenu_center(exe, exe_orig, disc, enc, report):
     import engine_patch
 
@@ -1022,6 +1048,7 @@ def main():
     yes_label_center(exe, exe_orig, a.disc, enc, report)
     submenu_center(exe, exe_orig, a.disc, enc, report)
     item_verbs(exe, exe_orig, a.disc, enc, report)
+    memcard_full_lines(exe, exe_orig, a.disc, enc, report)
     if a.disc == "ed3" and not NO_DM:  # 디버그 메뉴 본체 — UI 글 검증이 끝난 뒤에 심는다(그래야 5번째 줄 라벨이 정본 검사에 안 걸린다)
         import debug_menu
 
