@@ -118,6 +118,7 @@ SPEED_RET = 0x8003BB38
 MAP2_BODY = 0x801F1AA0  # 필드형 맵의 배치표(`Map2`) 본문이 RAM 에 놓이는 자리(네 맵에서 디스크 값과 2560B 일치 실측)
 FORCED_OFF = 41  # ctl+41 = 주인공이 원판 기준으로 설 수 없는 자리(벽·건물 속·공중)에 있다 — 이때만 맨 앞에 그린다. 프레임마다 `_clamp_fn` 의 `CPRE` 가 현재 자리로 판정한다(원판이 설 수 있는 칸·높이면 0 — 계단 난간·기둥·나무 지붕에 원판처럼 가려진다, 마스터 12-04)
 STEPF_OFF = 42  # ctl+42 = 마지막으로 통과한 방향키 걸음이 강제 걸음(원판이 지형 때문에 막은 걸음)이었다 — 맨 앞 그리기는 이 값과 「발밑에 바닥 없음」이 함께일 때만(원판 걸음으로 오르내리는 계단에선 발밑 조회가 순간 비어도 안 튄다)
+IDLE_OFF = 43  # ctl+43 = 벽 통과 켬 · 서 있는 채 방향키를 안 누른 연속 프레임 수 — 12 가 되면 한 번 그 자리 원판 땅 높이(높이가 둘이면 위쪽)로 맞춘다(마스터 12-06 밤 「설 수 있는 칸에 서면 높이는 원판 값」 — 계단 밑 이탈·절벽 왕복 뒤 대화 끊김, 망루에서 끄면 바닥 이동)
 PADF_OFF = 40  # ctl+40 = 「지금 부른 이동이 방향키 걸음인가」 표시(보간 함수 입구가 주인공(a0=0) 호출 때만 갈무리 — 1 이면 방향키, 0 이면 이벤트 스크립트. NPC 호출은 건드리지 않는다: 같은 프레임 안에서 NPC 가 주인공 사이에 끼면 표시가 지워져 벽 통과가 샜다). 벽 통과는 1 일 때만 듣는다(마스터 12-03 「이벤트 중엔 다 off」)
 SPEED_OFF = 30  # ctl+30 = 이동 속도 2배(1 이면 플레이어(개체 0) 걸음의 프레임당 진행량을 두 배로)
 CAM_SITE, CAM_ORIG, CAM_RET = (
@@ -469,7 +470,7 @@ WGO:
 """
 
 
-def _clamp_fn(pst, ent):
+def _clamp_fn(cnt, ent):
     """`CLAMPFN` = 프레임 훅 사슬의 자리(a0 = 상태구역, 걸음 뒤 좌표 보정은 없다) — `CPRE`(벽 통과 켬이고 **걸음이 끝나 서 있는 프레임**(개체 +0x18 = 걸음 진행 셈이 0)에만 — 걸음·낙하 도중엔 좌표가 칸 사이라 발밑 조회가 빈 칸을 읽어 계단에서 순간적으로 맨 앞으로 튀었다, 마스터 12-04): **지금 선 칸·지금 높이가 원판 기준으로 설 수 있는 자리인가**를 원판 높이 조회(제자리 dx=dy=0)로 묻고, 발밑 여섯 층 안에 바닥이 없고(벽·건물 속, 공중) 마지막 걸음이 강제 걸음(`STEPF_OFF`)이었으면 「맨 앞 그리기」(`FORCED_OFF`)를 켜고 아니면 끈다(낙하 중에도 착지 뒤와 같은 그림) — 강제 걸음을 기억하는 대신 현재 자리로 판정하므로 계단 전환·낙하·맵 전환 뒤에 남지 않는다(마스터 12-04 두 캡처). 그 뒤 `_post_fn` 으로 넘긴다.
     `WFCHK`(CLAMPFN+8) = 도착 칸 검사 앞 절반. 틀은 `_wall_stub` 것, t3 = 고른 높이 h, s0 = 개체. 거부는 0xFFFF 를 돌려주고 틀을 걷는다(`FREF`).
     ① 방향: 누른 방향 성분이 하나도 없는 걸음(엔진이 막힌 걸음 대신 시도하는 옆·뒤 미끄러짐)은 거부 — 켬에선 곧장 가는 걸음이 지형에 안 막히므로 미끄러짐은 한계에 닿았을 때만 나오고, 그게 맵 끝을 따라 오가는 흔들림이었다.
@@ -579,8 +580,116 @@ CPRE:
     nop
     addiu $sp, $sp, 40
 CJ:
+    j {cnt:#x}
+    nop
+"""
+
+
+def _count_fn(pst, snap):
+    """`CNTFN` — 프레임 훅 사슬 끝(`CLAMPFN` 이 넘긴다, a0 = 상태구역). 벽 통과 켬 · 서 있음(걸음 셈 0) · 방향키 안 누름이 12프레임 이어지면 한 번 `SNAPFN`(그 자리 원판 땅 높이로 맞춤), 아니면 세기를 0 으로. 그 뒤 `_post_fn` 으로."""
+    return f"""
+CNTFN:
+    lbu $t0, {WALL_OFF}($a0)
+    lui $t1, {HERO_ENT >> 16:#x}
+    ori $t1, $t1, {HERO_ENT & 0xFFFF:#x}
+    beq $t0, $zero, CSX
+    lh $t2, 0x18($t1)
+    lui $t7, 0x801f
+    bne $t2, $zero, CSX
+    lw $t2, 0x250($t7)
+    lbu $t3, {IDLE_OFF}($a0)
+    andi $t2, $t2, 0xf000
+    bne $t2, $zero, CSX
+    addiu $t3, $t3, 1
+    addiu $t4, $t3, -12
+    bne $t4, $zero, CSP
+    sb $t3, {IDLE_OFF}($a0)
+    j {snap:#x}
+    nop
+CSX:
+    sb $zero, {IDLE_OFF}($a0)
+CSP:
     j {pst:#x}
     nop
+"""
+
+
+def _snap_fn(pst):
+    """`SNAPFN` — 벽 통과 켬이고 12프레임 서 있으면(`CLAMPFN` 의 `CPRE` 가 센다) 주인공 위쪽에서 가장 가까운 땅 높이로 올라선다(지금 높이 +6 부터 6 씩 +60 까지 지형 조회, 처음 잡힌 바닥이 지금 높이 +1 보다 높을 때만 — 이미 땅이면 그대로. 위에 바닥이 없으면 지금 높이 +1 부터 5 씩 내려 훑어 처음 잡히는 바닥으로 내려선다 = 높이만 높게 남아 뜬 경우). 계단 밑 층으로 벽을 빠져나온 뒤 높이가 낮게 남아 NPC 대화(높이 ±2)가 안 되던 것(마스터 12-06). 맞추면 맨 앞 표시를 끈다 = 원판 그리기 순서."""
+    return f"""
+SNAPFN:
+    addiu $sp, $sp, -48
+    sw $ra, 44($sp)
+    sw $a0, 40($sp)
+    sw $s0, 36($sp)
+    sw $s1, 32($sp)
+    sw $s3, 28($sp)
+    lui $s3, {HERO_ENT >> 16:#x}
+    ori $s3, $s3, {HERO_ENT & 0xFFFF:#x}
+    move $s1, $zero
+    lhu $t0, 0xa($s3)
+    nop
+    addiu $s0, $t0, 6
+CSL:
+    lhu $t0, 0xa($s3)
+    lhu $a0, 6($s3)
+    lhu $t1, 8($s3)
+    bne $s1, $zero, CSDN
+    nop
+    addiu $t2, $t0, 60
+    slt $t2, $t2, $s0
+    beq $t2, $zero, CSP
+    nop
+    addiu $s1, $zero, 1
+    j CSL
+    addiu $s0, $t0, 1
+CSDN:
+    slti $t2, $s0, 2
+    bne $t2, $zero, CSD
+    nop
+CSP:
+    addu $a1, $t1, $t0
+    subu $a1, $a1, $s0
+    sw $zero, 16($sp)
+    sw $zero, 20($sp)
+    move $a3, $zero
+    jal {WALL_FN:#x}
+    move $a2, $s0
+    andi $v0, $v0, 0xffff
+    ori $t0, $zero, 0xffff
+    beq $v0, $t0, CSN
+    sltiu $t1, $v0, 2
+    bne $t1, $zero, CSN
+    lhu $t0, 0xa($s3)
+    lhu $t1, 8($s3)
+    bne $s1, $zero, CSC
+    addiu $t2, $t0, 1
+    slt $t2, $t2, $v0
+    beq $t2, $zero, CSD
+    nop
+CSC:
+    addu $t1, $t1, $t0
+    subu $t1, $t1, $v0
+    sh $t1, 8($s3)
+    sh $v0, 0xa($s3)
+    lw $a0, 40($sp)
+    nop
+    sb $zero, {FORCED_OFF}($a0)
+    j CSD
+    nop
+CSN:
+    beq $s1, $zero, CSL
+    addiu $s0, $s0, 6
+    j CSL
+    addiu $s0, $s0, -11
+CSD:
+    lw $ra, 44($sp)
+    lw $a0, 40($sp)
+    lw $s0, 36($sp)
+    lw $s1, 32($sp)
+    lw $s3, 28($sp)
+    j {pst:#x}
+    addiu $sp, $sp, 48
 """
 
 
@@ -660,7 +769,7 @@ SOK:
 
 def _chk2_fn(tilefn, fref, ctl):
     """`WFCHK` 뒤 절반(자리 때문에 가른다) — 도착 칸(a0, a1)에 그림이 없으면(`tilefn`) 거부 갈래(`fref` = `_clamp_fn` 의 `FREF`, 한 번 되짚음), 있으면 고른 높이(틀 48)를 돌려주고, 이 걸음이 강제 걸음(틀 40 ≠ 0)인지 `STEPF_OFF` 에 적는다.
-    단 지금 칸이 이미 그림 밖이면 통과시킨다 — 밖에 놓였을 때 걸어서 돌아올 수 있어야 한다(계약: 「맵밖으로 밀려나더라도 되돌아올 수 있어야」). 안에서 밖으로 나가는 걸음만 막는다."""
+    단 지금 칸이 이미 그림 밖이면 통과시킨다 — 밖에 놓였을 때 걸어서 돌아올 수 있어야 한다(계약: 「맵밖으로 밀려나더라도 되돌아올 수 있어야」). 안에서 밖으로 나가는 걸음은 막고, **밖에서 밖으로** 가는 걸음 가운데 강제 걸음(원판이 막은 걸음 — 원판이 허용한 걸음은 그대로)은 그림 쪽으로 가는 것만 통과시킨다(그림이 걸음 방향 곧장 1·2·4 블록 앞에 있을 때 — 필드형이 아닌 맵(칸 배열 128×80)도 같은 거리(32·16칸 단위 1·2·4 앞)로 본다. 밖에서 아무 데로나 가면 맵 크기(맵 한계 = 512×256 칸 전체) 끝까지 흰 배경으로 걸어 나갔다, 마스터 12-06 「끝으로 가다보니 흰배경」)."""
     return f"""
 CHK2:
     jal {tilefn:#x}
@@ -669,11 +778,71 @@ CHK2:
     lhu $a0, 6($s0)
     jal {tilefn:#x}
     lhu $a1, 8($s0)
-    bne $v0, $zero, CACC
+    bne $v0, $zero, COUT
     nop
     j {fref:#x}
     nop
+COUT:
+    lui $t0, 0x801f
+    lbu $t1, -0x35f($t0)
+    lw $t2, 40($sp)
+    addiu $t1, $t1, -82
+    beq $t2, $zero, CACC
+    lw $t2, 44($sp)
+    lw $t3, 72($sp)
+    sll $t2, $t2, 16
+    sll $t3, $t3, 16
+    sra $t4, $t2, 31
+    sltu $t7, $zero, $t2
+    or $t7, $t7, $t4
+    sra $t4, $t3, 31
+    sltu $t5, $zero, $t3
+    or $t5, $t5, $t4
+    sll $t7, $t7, 5
+    sll $t5, $t5, 4
+    move $t6, $zero
+    addiu $t8, $zero, 128
+    bne $t1, $zero, CK
+    addiu $t9, $zero, 80
+    addiu $t8, $zero, 512
+    addiu $t9, $zero, 256
+CK:
+    lh $a0, 6($s0)
+    lh $a1, 8($s0)
+    sllv $t0, $t7, $t6
+    sllv $t1, $t5, $t6
+    addu $a0, $a0, $t0
+    addu $a1, $a1, $t1
+    sltu $t4, $a0, $t8
+    beq $t4, $zero, CNX
+    sltu $t4, $a1, $t9
+    beq $t4, $zero, CNX
+    nop
+    jal {tilefn:#x}
+    nop
+    beq $v0, $zero, CACC
+    nop
+CNX:
+    slti $t4, $t6, 2
+    bne $t4, $zero, CK
+    addiu $t6, $t6, 1
+    j {fref:#x}
+    nop
 CACC:
+    lw $t3, 48($sp)
+    lhu $t6, 0xa($s0)
+    andi $t3, $t3, 0xffff
+    sltiu $t0, $t3, 2
+    bne $t0, $zero, CLN
+    slt $t0, $t3, $t6
+    beq $t0, $zero, CLN
+    lhu $t1, 8($s0)
+    nop
+    addu $t1, $t1, $t6
+    subu $t1, $t1, $t3
+    sh $t1, 8($s0)
+    sh $t3, 0xa($s0)
+CLN:
     lw $t4, 40($sp)
     lui $t5, {Q.hi_adj(ctl + STEPF_OFF):#x}
     sltu $t4, $zero, $t4
@@ -1332,6 +1501,10 @@ def apply(exe):
     sizes["TILEFN"] = 4 * len(w)
     w, _l = Q.asm(_clamp_fn(dummy, dummy), dummy)
     sizes["CLAMPFN"] = 4 * len(w)
+    w, _l = Q.asm(_count_fn(dummy, dummy), dummy)
+    sizes["CNTFN"] = 4 * len(w)
+    w, _l = Q.asm(_snap_fn(dummy), dummy)
+    sizes["SNAPFN"] = 4 * len(w)
     w, _l = Q.asm(_ent_fn(dummy, dummy), dummy)
     sizes["ENTFN"] = 4 * len(w)
     w, _l = Q.asm(_chk2_fn(dummy, dummy, dummy), dummy)
@@ -1428,10 +1601,16 @@ def apply(exe):
     w, _l = Q.asm(_tile_fn(), place["TILEFN"])
     Q.verify(w, place["TILEFN"])
     extra.append((place["TILEFN"], b"".join(x.to_bytes(4, "little") for x in w)))
-    w, _l = Q.asm(_clamp_fn(place["PSTFN"], place["ENTFN"]), place["CLAMPFN"])
+    w, _l = Q.asm(_clamp_fn(place["CNTFN"], place["ENTFN"]), place["CLAMPFN"])
     Q.verify(w, place["CLAMPFN"])
     extra.append((place["CLAMPFN"], b"".join(x.to_bytes(4, "little") for x in w)))
     _fref = _l["FREF"]
+    w, _l2 = Q.asm(_count_fn(place["PSTFN"], place["SNAPFN"]), place["CNTFN"])
+    Q.verify(w, place["CNTFN"])
+    extra.append((place["CNTFN"], b"".join(x.to_bytes(4, "little") for x in w)))
+    w, _l2 = Q.asm(_snap_fn(place["PSTFN"]), place["SNAPFN"])
+    Q.verify(w, place["SNAPFN"])
+    extra.append((place["SNAPFN"], b"".join(x.to_bytes(4, "little") for x in w)))
     w, _l = Q.asm(_ent_fn(place["CHK2FN"], _fref), place["ENTFN"])
     Q.verify(w, place["ENTFN"])
     extra.append((place["ENTFN"], b"".join(x.to_bytes(4, "little") for x in w)))
