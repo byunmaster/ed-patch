@@ -128,7 +128,71 @@ def reflow_windows(mem, info, lines, disc):
     for ch, rows in zip(chains, typeset.reflow_member(texts, disc), strict=True):
         if rows is not None:
             out.update(zip(ch, rows))
+    _continuations(mem, info, chains, texts, out, disc)
     return out
+
+
+_GLUE = ""  # 이음 첫 줄 폭을 줄이는 자리표 — 첫 어절 앞에 붙여 재조판하고 떼어 낸다(폭 1칸, 공백·부호 아님)
+
+
+def continuation_pairs(mem, info, chains):
+    """[(앞 창, 이음 창)] 색인 — 앞 창 마지막 조각 바로 뒤가 `00 0F 90 <이음 창 첫 조각>`(같은 줄로 잇는 새 창)인 쌍."""
+    base = info["base"]
+    seg_at = {s: i for i, (s, _c) in enumerate(info["segments"])}
+    site = {}
+    for q, v in info["pointers"]:
+        t = base + (v & ~1)
+        if t in seg_at:
+            site.setdefault(seg_at[t], []).append(q)
+    head = {ch[0]: k for k, ch in enumerate(chains)}
+    pairs = []
+    for ka, ch in enumerate(chains):
+        qs = site.get(ch[-1], [])
+        if len(qs) != 1 or mem[qs[0] + 2 : qs[0] + 5] != bytes((0x00, 0x0F, scriptmap.PTR_OP)):
+            continue
+        qb = qs[0] + 5 + ((qs[0] + 5) & 1)
+        nxt = [i for i, ss in site.items() if qb in ss]
+        if nxt and nxt[0] in head:
+            pairs.append((ka, head[nxt[0]]))
+    return pairs
+
+
+def continuation_heads(mem, info):
+    """{조각 번호} — 앞 창 끝에 같은 줄로 이어 그려지는 창의 첫 조각(검사기가 줄 머리로 보지 않는다)."""
+    chains = scriptmap.window_pages(mem, info)
+    return {chains[kb][0] for _ka, kb in continuation_pairs(mem, info, chains)}
+
+
+def _continuations(mem, info, chains, texts, out, disc):
+    """같은 줄로 이어지는 창(`90 <앞> 00 0F 90 <이음>`)을 원판처럼 — 앞 창 마지막 조각(「역시」「그럼」 같은 머리말)은 그 줄에 혼자 두고,
+    이음 창 첫 줄은 그 조각의 글자 수 + 띄어쓰기 한 칸만큼 좁혀 다시 나누고 머리에 공백 한 칸을 둔다(마스터 12-05 「역시와 내 사이에 공백이 길어」). 엔진은 이음 글을 앞 조각 끝 칸에서
+    간격 없이 잇고 격자 24칸째에서 접으므로, 앞 조각을 윗줄 끝으로 끌어올리면 그 줄의 반 칸 공백만큼 틈이 벌어지고 넘친 이음은 낱말 가운데서 꺾인다.
+    문안은 안 바꾼다. 앞 창을 그 조각 없이 꽉 채우지 못하거나 이음을 좁힌 폭으로 못 나누면 건드리지 않는다."""
+    cols = typeset.COLS[disc] or 24
+    for ka, kb in continuation_pairs(mem, info, chains):
+        ch = chains[ka]
+        ta, tb = texts[ka], texts[kb]
+        if ta is None or tb is None or any(i not in out for i in ch + chains[kb]):
+            continue
+        last = ta[-1]
+        if len(ch) > 1:
+            sub = typeset.reflow(ta[:-1], disc)
+            if sub is None or "" in sub:
+                continue
+            rows_a = sub + [last]
+        else:
+            rows_a = [last]
+        g = len(last) + 1  # 이음 머리에 띄어쓰기 한 칸(엔진은 간격 없이 잇는다 — 「역시내」)
+        rows_b = [out[i] for i in chains[kb]]
+        if g + len(rows_b[0]) > cols:
+            alt = typeset.reflow([_GLUE * g + tb[0]] + tb[1:], disc)
+            if alt is None or not alt[0].startswith(_GLUE * g) or typeset.blank_page(alt):
+                continue
+            rows_b = [alt[0][g:]] + alt[1:]
+            rows_b += [""] * (len(chains[kb]) - len(rows_b))
+        rows_b[0] = " " + rows_b[0]
+        out.update(zip(ch, rows_a, strict=True))
+        out.update(zip(chains[kb], rows_b, strict=True))
 
 
 def encode_member(disc, path, nm, mem, lines, table, report):
@@ -481,6 +545,32 @@ def item_verbs(exe, exe_orig, disc, enc, report):
         assert len(words) == len(orig), f"상점·소지품 낱말이 칸({len(orig)}워드)과 다르다 — {off:#x} {len(words)}"
         struct.pack_into(f"<{len(words)}H", exe, off, *words)
     report["item_verbs"] = len(ITEM_VERBS.get(disc, []))
+
+
+# 메모리 카드 「빈 블록 부족」 메시지 — 넷 줄(0xA157A 표 항목, 줄 사이 종결 0x8000, 끝 0x8002)을 엔진이 종결로 이어 읽는다(`0x8002C350` 이 한 줄 그리고 다음 코드를 보고
+# 0x8000 이면 이어 그린다 — 하위 창과 같은 순차 읽기). 우리 한글은 원문 칸보다 짧아 셋째 줄이 한 칸 남는데 `pack_fixed` 는 칸을 빈칸으로 채워 넷째 줄을 못 늘린다 —
+# 셋째 줄을 채우지 않고 붙여 쓰면 넷째 줄이 한 칸 일찍 시작해 마침표(마스터 qa H18 「불필요한 데이터를 지우십시오」)가 들어간다. 넷째 줄 끝 = 다음 표 항목(0xA1616)은 안 움직인다.
+MEMCARD_FULL = {"ed3": (0xA15CE, 0xA15F6, 0xA1616)}  # (셋째 줄, 넷째 줄, 다음 항목) — uitext.OVERRIDDEN 에도 있다
+
+
+def memcard_full_lines(exe, exe_orig, disc, enc, report):
+    if disc not in MEMCARD_FULL:
+        return
+    a3, a4, end = MEMCARD_FULL[disc]
+    c3o, t3 = exetext.raw_string(bytes(exe_orig), a3)
+    c4o, t4 = exetext.raw_string(bytes(exe_orig), a4)
+    assert (t3, t4) == (0x8000, 0x8002), f"메모리 카드 메시지 종결이 다르다 — {t3:#x} {t4:#x}"
+    assert a4 == a3 + 2 * (len(c3o) + 1) and a4 + 2 * (len(c4o) + 1) == end, "메모리 카드 메시지 자리가 다르다"
+    ui = uitext.load(disc)
+    w3 = list(uitext.ui_codes(enc, ui[a3]["kr"])) + [0x8000]
+    c4 = list(uitext.ui_codes(enc, ui[a4]["kr"]))
+    total = (end - a3) // 2
+    assert len(w3) + len(c4) + 1 <= total, f"메모리 카드 메시지가 자리({total}워드)를 넘는다 — {len(w3) + len(c4) + 1}"
+    c4 += [enc(" ")[0]] * (total - len(w3) - len(c4) - 1)  # 남는 칸은 보이지 않는 채움 — 끝(다음 표 항목) 위치를 지킨다
+    words = w3 + c4 + [0x8002]
+    assert len(words) == total
+    struct.pack_into(f"<{total}H", exe, a3, *words)
+    report["memcard_full"] = total
 
 
 def submenu_center(exe, exe_orig, disc, enc, report):
@@ -958,6 +1048,7 @@ def main():
     yes_label_center(exe, exe_orig, a.disc, enc, report)
     submenu_center(exe, exe_orig, a.disc, enc, report)
     item_verbs(exe, exe_orig, a.disc, enc, report)
+    memcard_full_lines(exe, exe_orig, a.disc, enc, report)
     if a.disc == "ed3" and not NO_DM:  # 디버그 메뉴 본체 — UI 글 검증이 끝난 뒤에 심는다(그래야 5번째 줄 라벨이 정본 검사에 안 걸린다)
         import debug_menu
 

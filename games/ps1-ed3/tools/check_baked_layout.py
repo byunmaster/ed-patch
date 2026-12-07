@@ -47,7 +47,10 @@ AXES = (
 PUNCT_GLUE = re.compile(r"[,.!?][가-힣A-Za-z]")
 
 
-def window_problems(pieces, pre_ops, src, width):
+CONT = {}  # {멤버: {이음 창 첫 조각}} — `baked_pieces` 가 채운다(같은 줄로 이어 그려지는 창 — 첫 줄 머리 공백은 어절 경계)
+
+
+def window_problems(pieces, pre_ops, src, width, cont=False):
     """창 하나의 위반 [(축, 조각 순번, 글)].
 
     pieces: 구운 조각 글(`\\n` 포함 가능) · pre_ops: 조각 앞 opcode 열 · src: 원 문안 조각들 · width: 줄 칸 상한."""
@@ -83,7 +86,7 @@ def window_problems(pieces, pre_ops, src, width):
     for k, (t, pre) in enumerate(zip(pieces, pre_ops, strict=True)):
         after_var = bool(pre) and 4 <= pre[-1] <= 7
         for r, row in enumerate(t.split("\n")):
-            lead_ok = r == 0 and after_var
+            lead_ok = r == 0 and (after_var or (cont and k == 0))
             if row[:1] == " " and not lead_ok and row.strip():
                 out.append(("첫 칸 공백", k, row[:14]))
             body = row.lstrip(" ")
@@ -149,6 +152,7 @@ def baked_pieces(disc="ed3"):
             + "_"
             + nm.replace("\\", "/").split("/")[-1].split(".")[0]
         )
+        CONT[key] = build.continuation_heads(mem, info) if disc == "ed3" else set()
         d = {}
         for i, row in lines.items():
             if i in reflowed:
@@ -174,7 +178,15 @@ def windows(disc="ed3"):
         if any(p not in b for p in ids):
             continue
         pre = [head] + [ops for _p, ops in chain[:-1]]
-        out.append((member, ids, pre, [b[p] for p in ids], [josa_rt.convert(kr[p]) for p in ids if p in kr]))
+        out.append(
+            (
+                member,
+                ids,
+                pre,
+                [b[p] for p in ids],
+                [josa_rt.convert(kr[p]) for p in ids if p in kr],
+            )
+        )
     return out
 
 
@@ -184,7 +196,9 @@ def scan(disc="ed3"):
     for member, ids, pre, pieces, src in windows(disc):
         nwin += 1
         npiece += len(ids)
-        for axis, k, txt in window_problems(pieces, pre, src, width):
+        for axis, k, txt in window_problems(
+            pieces, pre, src, width, ids[0] in CONT.get(member, ())
+        ):
             bad.append((axis, member, ids[min(k, len(ids) - 1)], txt))
     return bad, nwin, npiece
 

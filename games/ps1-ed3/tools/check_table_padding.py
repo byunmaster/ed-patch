@@ -67,6 +67,14 @@ def compare(orig, new, tables):
                 continue
             if (len(co) == 0) != (len(cn) == 0):
                 out.append(f"표 0x{tbl:X} #{i}: 빈 항목 불일치(원본 {len(co)}자 → 구움 {len(cn)}자) — 빈 슬롯이 다른 항목을 읽게 된다")
+            if tn == 0x8000 and to == 0x8000:  # 줄바꿈으로 끝나는 문자열 — 원판에서 바로 뒤가 이어 읽을 문자열이면 구운 쪽도 채움(0xFFFF)이면 안 된다(주문 「소생」 설명창 프리징, 12-07)
+                ao = base + eo[i] + 2 * len(co) + 2
+                an = base + en[i] + 2 * len(cn) + 2
+                if ao + 2 <= len(orig) and an + 2 <= len(new):
+                    wo = struct.unpack_from("<H", orig, ao)[0]
+                    wn = struct.unpack_from("<H", new, an)[0]
+                    if wo not in (0, 0xFFFF) and wn in (0, 0xFFFF):
+                        out.append(f"표 0x{tbl:X} #{i}: 줄바꿈 문자열 뒤가 이어 읽을 문자열이 아니다(원본 0x{wo:04X} → 구움 0x{wn:04X}) — 설명창이 멈춘다")
             if to != tn and not (base + eo[i] in SPACE_FOR_ZERO and to == 0 and tn == 0xFFFF):
                 out.append(f"표 0x{tbl:X} #{i}: 종결이 바뀌었다(원본 0x{to:04X} → 구움 0x{tn:04X})")
         groups = {}

@@ -124,7 +124,7 @@ def load_font(path):
     return TtfFont(path) if path.lower().endswith(".ttf") else Bdf(path)
 
 
-def render_glyph_mask(g, ascent=21):
+def render_glyph_mask(g, ascent=23):
     """(마스크 h×w, 왼쪽 오프셋, 위 오프셋) — 기준선 위 `ascent` 행을 맨 위로 잡는다."""
     bits = len(f"{g['rows'][0]:0x}") * 4 if False else g.get("bits", 8 * ((g["w"] + 7) // 8))
     m = np.zeros((g["h"], g["w"]), bool)

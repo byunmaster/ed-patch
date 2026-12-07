@@ -90,6 +90,14 @@ class TestExeText(unittest.TestCase):
         out, _ = exetext.rebuild(mem, 0, 0, n, [[0x50], [0x51]])
         self.assertEqual(exetext.raw_string(out, struct.unpack_from("<H", out, 0)[0])[1], 0x8002)
 
+    def test_continuation_string_at_chunk_end_stays_adjacent(self):
+        """줄바꿈(0x8000)으로 끝나는 문자열이 칸 끝이고 원판에서 그 바로 뒤가 이어 읽을 문자열(미참조 빈틈)이면, 채움은 앞으로 옮겨 붙음을 지킨다 — 뒤가 0xFFFF 면 설명창이 멈춘다(주문 「소생」, 12-07)."""
+        mem = make([[0x40, 0x41, 0x42], [0x43, 0x44, 0x45], [0x46]], terms=[0xFFFF, 0x8000, 0xFFFF], gap=(2, [0x50]))
+        out, _ = exetext.rebuild(mem, 0, 0, 3, [[0x40], [0x43], [0x46]])
+        w = struct.unpack(f"<{len(out) // 2}H", out)
+        i = w.index(0x8000)
+        self.assertEqual(w[i + 1], 0x50)
+
     def test_rebuild_does_not_need_the_charmap(self):
         """미해독 한자가 낀 항목도 그대로 옮겨진다 — 코드표를 보면 그 자리를 빠뜨린다."""
         mem = make([[0x40], [0x7FF, 0x7FE]])

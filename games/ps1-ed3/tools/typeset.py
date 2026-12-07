@@ -326,6 +326,46 @@ def bind_runs(para):
     return " ".join(out)
 
 
+# 줄 끝 고아(마스터 12-05 「제법 벌었으니 / 또 팔려고」·「변신이라는 / 새 주문」) — 꾸미는 부사·관형사가 줄 끝에 홀로 남지 않게 뒤 어절과 묶는다.
+#   굳은 지명구(「루디아 / 마을의」) — 정본 지명(띄어쓰기 없는 것) 바로 뒤의 마을·성·항구 꼴 어절도 묶는다. 띄어 쓴 정본 이름은 `_bind_names` 가 이미 묶는다.
+ORPHAN_MODS = frozenset(
+    "또 더 잘 꼭 좀 다 안 못 제일 가장 아주 매우 너무 정말 참 늘 곧 막 딱 꽤 훨씬 함께 같이 다시 이미 아직 벌써 바로 먼저 조금 많이 모두 전부 그냥 계속 "
+    "새 헌 이 그 저 각 온 모든 한 두 세 네 몇 어느 무슨 어떤 웬 여러 온갖 다른 이런 그런 저런".split()
+)
+PLACE_HEADS = ("마을", "성", "항구", "왕국", "섬", "숲", "동굴", "산", "호수", "탑", "신전", "거리")
+_PLACES = None
+
+
+def _places():
+    global _PLACES
+    if _PLACES is None:
+        from shared import canon
+
+        _PLACES = frozenset(kr for kr in canon.table("place", "ed3").values() if kr and " " not in kr)
+    return _PLACES
+
+
+def bind_orphans(para):
+    ws = para.split(" ")
+    out, i = [], 0
+    while i < len(ws):
+        w = ws[i]
+        if i + 1 < len(ws) and ws[i + 1] and w in _places() and ws[i + 1].startswith(PLACE_HEADS):
+            out.append(w + BIND + ws[i + 1])
+            i += 2
+            continue
+        j = i
+        if w == "더" and i and ws[i - 1] in ("조금만", "조금", "좀만"):  # 「조금만 더」 — 앞말을 꾸미는 쪽이라 뒤로 안 묶는다
+            out.append(w)
+            i += 1
+            continue
+        while j + 1 < len(ws) and ws[j + 1] and ws[j] in ORPHAN_MODS:  # 「좀 더 공들인」처럼 꾸밈말이 이어지면 끝까지 한 덩이
+            j += 1
+        out.append(BIND.join(ws[i : j + 1]))
+        i = j + 1
+    return " ".join(out)
+
+
 def split_phrase(a, b):
     """줄 a 끝 어절과 줄 b 첫 어절이 갈린 굳은 구면 True."""
     aw, bw = a.split(), b.split()
@@ -422,7 +462,12 @@ def rebreak(rows, wrapfn, disc="ed3", cols=24):
             if tail is None:
                 continue
             new = rows[:i] + [head] + tail
-            if len(new) <= len(rows) and clause_violations(new, disc, cols) < n0:
+            n1 = clause_violations(new, disc, cols)
+            # 줄인 절 뒤에 쪼갠 절이 하나 남아도 그 자리가 뒤로 밀렸으면 이어서 내린다(「…없으니 / 이런 꼴이 된 게지만 / 마을 사람들이…」 12-05)
+            moved = n1 == n0 and min(
+                (k for k in range(len(new) - 1) if clause_split(new[k], new[k + 1], disc, cols)), default=-1
+            ) > i
+            if len(new) <= len(rows) and (n1 < n0 or moved):
                 rows = new
                 break
         else:
@@ -558,6 +603,7 @@ def _reflow(texts, disc="ed3", cols=None, rule216=True, glue=()):
     for name, bound in _BOUND:
         para = para.replace(name, bound)
     para = bind_runs(para)
+    para = bind_orphans(para)
     for x, y in glue:  # 굳은 명사구로 갈린 쌍은 한 덩이로 묶어 다시 나눈다
         para = para.replace(f"{x} {y}", x + BIND + y)
     rows, cur = [], ""

@@ -143,9 +143,11 @@ freal:
  nop
 """
 SNAP_STUB = 0x8000F260
-SAFE_STUB = 0x8000F200  # 마지막 정상 자리 기록(벽 뚫기 판정이 한 점도 손대지 않은 걸음에서 현재 칸을 적는다)  # 벽 뚫기 끈 직후 첫 이동 — 지금 서 있는 칸의 실제 높이로 되붙이고, 출구가 없으면 마지막 정상 자리로 돌려놓는다(M2 뒤 빈 자리)
-# 🔴 충돌 판정은 막히면 **방향 값(0x20($fp))을 미끄러짐 방향으로 바꿔 돌려준다**(실측 11-28: 울타리에 ↓ 를 누르면 옆으로 흘러갔다) — 호출 전에 원래 방향을 저장해(⚠ 0~15(sp) 는 피호출 함수가 a0~a3 를 저장하는 칸이라 16(sp) 부터 쓴다 — 4(sp) 에 두었다 덮여 벽 뚫기가 엉뚱한 쪽으로 갔다) 벽 뚫기 때 되돌려 놓고 그 방향으로 직진시킨다.
-# 벽 뚫기 스텁(맵 밖으로는 안 나간다 — 타일 질의 함수 0x80035904 의 경계 네 값 0x801D65D8·65F4·6602·65A0 으로 목표 칸을 먼저 본다, 11-27 mednafen 에서 맵 밖으로 나가는 것을 봤다) — 플레이어 충돌 판정 호출을 대신 부른다. 켜짐이고 판정이 이동량을 비워 둔 채(막힘: 반환 0 또는 -1) 끝났으면, 판정 함수가 비워 둔 이동량(엔티티 +0x12/+0x14/+0x16)을 방향표(0x800B45C4)로 채우고 0(통과)을 돌려준다.
+CHK_STUB = 0x8000CC40  # 걸음 검사의 단차 판정(0x80036B7C) 대리인 — 강제 걸음(H_STUB 이 표지를 세움)이면 단차 검사를 건너뛰고 통과
+CHK_SITE = 0x80036B7C
+SAFE_STUB = 0x8000F200  # 마지막 정상 자리 기록(벽 뚫기 판정이 손대지 않은 걸음에서 현재 칸을 적는다)
+# 벽 뚫기 스텁: 플레이어 방향키 걸음의 충돌 판정 호출(0x8003BC2C — 이벤트·NPC 걸음은 다른 자리에서 부른다)을 감싼다. 켜짐 + 주인공이면 표지(0x844C)를 세우고 누른 방향(0x8420)을 적은 뒤
+# 원판 판정을 그대로 부른다 — 걸음 판단은 H_SRC 가 한다. 걸음이 받아들여지면(−1 아님) H_SRC 가 세운 표지(0x8422 — 2 = 바닥이 안 그려진 칸으로 간 걸음(공중·벽 속), 0 = 그 밖)를 맨 앞 그리기 표지(0x8423)와 0x8424 로 옮긴다(0x8424 는 값 1 일 때만 옛 「땅에 서기」를 켠다 — 지금은 안 쓴다).
 WALL_SRC = f"""
  addiu sp,sp,-48
  sw ra,16(sp)
@@ -153,9 +155,6 @@ WALL_SRC = f"""
  sw a1,28(sp)
  sw a2,32(sp)
  sw a3,36(sp)
- lh t2,0x20(fp)
- nop
- sh t2,20(sp)
  lui t0,0x8000
  ori t0,t0,0x8448
  sw a2,0(t0)
@@ -169,23 +168,17 @@ WALL_SRC = f"""
  lw t2,0x38(fp)
  lui t4,0x800c
  addiu t4,t4,-0x19b8
- bne t2,t4,wclr
+ beq t2,t4,wk1
  nop
- lui t5,0x8001
- lw t6,{(KEYFLAG & 0xFFFF) - 0x10000:d}(t5)
- lui t7,0x800b
- lw t8,{TICK & 0xFFFF:#x}(t7)
- nop
- subu t8,t8,t6
- sltiu t8,t8,6
- bne t8,zero,wk1
- nop
-wclr:
  move t1,zero
 wk1:
  lui t0,0x8000
  ori t0,t0,0x844c
  sb t1,0(t0)
+ lh t3,0x20(fp)
+ nop
+ sb t3,-44(t0)
+ sb zero,-43(t0)
  sw t1,40(sp)
  sb zero,2(t0)
  bne t1,zero,wdirty
@@ -211,69 +204,29 @@ wcall:
  nop
  jal {SAFE_STUB:#x}
  nop
- lw ra,16(sp)
- lh t2,20(sp)
  lw t1,40(sp)
+ addiu t2,zero,-1
+ beq t1,zero,wend
+ lui t0,0x8000
+ beq v0,t2,wend
+ ori t0,t0,0x8420
+ lbu t3,2(t0)
+ nop
+ sb t3,3(t0)
+ sb t3,4(t0)
+wend:
+ lw ra,16(sp)
+ nop
  addiu sp,sp,48
- nop
- beq t1,zero,wout
- nop
- beq v0,zero,wout
- nop
- lw t3,0x38(fp)
- nop
- sh t2,0x20(fp)
- andi t2,t2,7
- sll t2,t2,2
- lui t4,0x800b
- addiu t4,t4,0x45c4
- addu t4,t4,t2
- lh v1,0(t4)
- lh t9,2(t4)
- lh t7,6(t3)
- lh t8,8(t3)
- addu t7,t7,v1
- addu t8,t8,t9
- lui v1,0x801d
- lh t9,0x65d8(v1)
- nop
- slt t9,t7,t9
- bne t9,zero,wout
- nop
- lh t9,0x65f4(v1)
- nop
- slt t9,t7,t9
- beq t9,zero,wout
- nop
- lh t9,0x6602(v1)
- nop
- slt t9,t8,t9
- bne t9,zero,wout
- nop
- lh t9,0x65a0(v1)
- nop
- slt t9,t8,t9
- beq t9,zero,wout
- nop
- lhu t5,0(t4)
- lhu t6,2(t4)
- sh t5,0x12(t3)
- sh t6,0x14(t3)
- sh zero,0x16(t3)
- addiu t5,zero,-1
- bne v0,t5,wout
- nop
- move v0,zero
-wout:
  jr ra
  nop
 """
 
-# 🔴 12-01 마스터 「밟을 수 있는 맵 최상단으로 한 번에」: 대리인이 **플레이어**(엔티티 0)의 목표 칸 기둥(맵 칸 배열의 기본 높이 하위 6비트 + 칸별 32비트 복셀 표의 2비트 코드 — bit1 = 단단함)에서 맨 위 단단한 복셀 위 높이를 계산해 엔티티 높이(+0xA)에 바로 넣고 같은 값을 돌려준다(높이차 0 → 원판 높이차 검사 통과). 다른 엔티티는 원판 그대로. 아래 옛 설명(한 칸씩 오름)은 이 규칙 전의 것.
-# 지형 높이 조회(충돌 안 `jal 0x80035904`, 0x80036B24) 대리인 — 벽 뚫기가 켜진 동안(플래그 0x8000844C) 엔티티 높이(+0xA)와의 차가 +3 이하 −5 이상이면(원판은 +1 까지 오르지만 벽 뚫기는 낮은 턱 +3 까지 올라가 선 자리를 그 높이로 맞춘다)
-# 실제 높이를 돌려줘 단은 올라가고, 못 오르는 벽·절벽·구멍(0xFFFF·0)은 제 높이를 돌려줘 평지처럼 지난다(PS1 IV 와 같은 방식, 마스터 11-30). 맵 밖은 그대로 막는다.
+# 지형 높이 대리인(걸음 검사 0x80036A50 안 `jal 0x80035904`, 0x80036B24) — 벽 통과 판정의 본체. 표지(0x844C)가 선 주인공 걸음만 탄다: 원판 조회가 통과(단차 −5~+1)면 그 값 그대로 · 누른 방향(0x8420) 성분이 없는 걸음은 거부 ·
+# 원판 조회가 한 층 이내(−1~+1)면 원판 그대로. 그 밖(막힘 · 2층 이상 내림)은 **도착 화면 칸 (x+dx, y+dy) 에 그려진 바닥**(그 칸 복셀 열의 맨 위 칸)의 높이를 그 걸음에서 바로 쓰고 줄(y)은 안 바꾼다 — 화면 자리는 줄이 정하므로 높이가 바뀌어도 화면·카메라가 안 움직인다(IV 의 「같은 땅 줄 맨 위 바닥 + 높이 바로 쓰기」를 III 좌표계로, 12-08). 그 칸에 아무것도 안 그려져 있으면 지금 높이 그대로 지나가고 맨 앞에 그린다(0x8422=2). 맵 한계 밖(위는 +2, 오른쪽은 −1)은 거부(0xFFFF). 통과면 단차 검사 건너뜀 표지(0x8421).
 H_HOOK = 0x80036B24
 H_STUB = 0x8000C940  # 워프 창(M2) 뒤 빈 자리 — M2 줄 글은 0xC938 에서 끝난다 · 나머지 대리인(기록·되붙이기·얼굴 확인)은 아이템 창(M3) 뒤 0x8000F200~(M3 는 0xF1CC 에서 끝나고 0xFFFF 까지 0 — 실측)
+TOP_STUB = 0x8000F900  # 칸 (a0=x, a1=y) 의 땅 높이 → v0 (칸 배열 기본 높이 하위 6비트 + 바닥부터 이어진 단단한 복셀 수 − 1 — 서 있는 주인공 높이와 늘 같다) · t7~t9 만 쓴다
 SNAP_SRC = """
  addiu sp,sp,-48
  sw ra,16(sp)
@@ -385,120 +338,563 @@ sfout:
  jr ra
  nop
 """
-H_SRC = """
- addiu sp,sp,-32
+H_SRC = f"""
+ addiu sp,sp,-48
  sw ra,28(sp)
- sw a0,24(sp)
+ sw a0,16(sp)
  sw a1,20(sp)
- sw a2,16(sp)
+ sw a2,24(sp)
+ sw a3,32(sp)
  jal 0x80035904
  nop
- lw ra,28(sp)
- lw a0,24(sp)
+ lw a0,16(sp)
  lui t0,0x8000
- ori t0,t0,0x844c
- lbu t0,0(t0)
- nop
- beq t0,zero,hout
- nop
- lui t1,0x800c
- addiu t1,t1,-0x19b8
- bne a0,t1,hout
- nop
+ ori t0,t0,0x8440
+ lbu t1,12(t0)
+ lui t2,0x800c
+ beq t1,zero,hret
+ addiu t2,t2,-0x19b8
+ bne a0,t2,hret
+ lhu t3,0xa(a0)
+ lb t6,-32(t0)
  lw a1,20(sp)
- lw a2,16(sp)
- lh t7,6(a0)
- lh t8,8(a0)
- addu t7,t7,a1
- addu t8,t8,a2
- lui v1,0x801d
- lh t9,0x65d8(v1)
+ lw a2,24(sp)
+ sll t6,t6,2
+ lui t7,0x800b
+ addiu t7,t7,0x45c4
+ addu t6,t6,t7
+ lh t7,0(t6)
+ lh t8,2(t6)
+ mult a1,t7
+ mflo t9
+ mult a2,t8
+ mflo t5
+ slt t9,zero,t9
+ slt t5,zero,t5
+ or t9,t9,t5
+ beq t9,zero,hrej
  nop
- slt t9,t7,t9
- bne t9,zero,hout
+ andi t4,v0,0xffff
+ ori t5,zero,0xffff
+ beq t4,t5,hforce
  nop
- lh t9,0x65f4(v1)
+ beq t4,zero,hforce
+ subu t6,t4,t3
+ addiu t6,t6,1
+ sltiu t6,t6,3
+ bne t6,zero,hret
+ sb zero,-30(t0)
+hforce:
+ lw a0,16(sp)
+ lw a1,20(sp)
+ lw a2,24(sp)
+ lh t4,6(a0)
+ lh t6,8(a0)
+ addu t4,t4,a1
+ addu t6,t6,a2
+ lui t1,0x801d
+ lh t2,0x65d8(t1)
  nop
- slt t9,t7,t9
- beq t9,zero,hout
+ slt t2,t4,t2
+ bne t2,zero,hrej
  nop
- lh t9,0x6602(v1)
+ lh t2,0x65f4(t1)
  nop
- slt t9,t8,t9
- bne t9,zero,hout
+ addiu t2,t2,-1
+ slt t2,t4,t2
+ beq t2,zero,hrej
  nop
- lh t9,0x65a0(v1)
+ lh t5,0x6602(t1)
+ lh t8,0x65a0(t1)
+ addiu t5,t5,2
+ slt t9,t6,t5
+ bne t9,zero,hrej
+ slt t9,t6,t8
+ beq t9,zero,hrej
+ lui t8,0x801e
+ lh t8,0x5d18(t8)
+ lw t9,-0x2be8(t1)
+ mult t6,t8
+ mflo t8
  nop
- slt t9,t8,t9
- beq t9,zero,hout
+ addu t8,t8,t4
+ sll t8,t8,1
+ addu t9,t9,t8
+ lhu t9,0(t9)
+ sll t8,t4,2
+ andi t2,t9,0x3f
+ addu t8,t8,t4
+ sll t8,t8,6
+ sll t5,t6,2
+ addu t8,t8,t5
+ lui t5,0x801e
+ addiu t5,t5,-0x5478
+ addu t8,t8,t5
+ lw t8,0(t8)
+ addiu t2,t2,15
+ ori t9,zero,16
+hpk:
+ srl t5,t8,30
+ bne t5,zero,hfound
  nop
- lw t0,-0x2be8(v1)
- lui t1,0x801e
- lh t1,0x5d18(t1)
- sll t2,t7,1
- addu t2,t2,t0
- mult t8,t1
+ sll t8,t8,2
+ addiu t9,t9,-1
+ bne t9,zero,hpk
+ addiu t2,t2,-1
+ lui t0,0x8000
+ ori t0,t0,0x8440
+ ori t1,zero,1
+ sb t1,14(t0)
+ sb t1,-31(t0)
+ ori t1,zero,2
+ sb t1,-30(t0)
+ beq zero,zero,hret
+ move v0,t3
+hfound:
+ lui t0,0x8000
+ ori t0,t0,0x8440
+ ori t1,zero,1
+ sb t1,14(t0)
+ sb t1,-31(t0)
+ sb zero,-30(t0)
+ lw a0,16(sp)
+ move v0,t2
+ sh t2,0xa(a0)
+ beq zero,zero,hret
  nop
+hrej:
+ ori v0,zero,0xffff
+hret:
+ lw ra,28(sp)
  nop
- mflo t3
- nop
- sll t3,t3,1
- addu t2,t2,t3
- lhu t2,0(t2)
- nop
- andi t2,t2,0x3f
- sll t3,t7,2
- addu t3,t3,t7
- sll t3,t3,6
- lui t4,0x801e
- addiu t4,t4,-0x5478
- addu t3,t3,t4
- sll t5,t8,2
- addu t3,t3,t5
- lw t3,0(t3)
- lh t0,0xa(a0)
- nop
- subu t0,t0,t2
- move t6,zero
- addiu t4,zero,-1
- move t9,zero
-htl:
- andi t5,t3,2
- beq t5,zero,hns
- nop
- slt t5,t4,zero
- beq t5,zero,hin
- nop
- move t4,t9
-hin:
- beq t4,zero,hel
- nop
- slt t5,t0,t4
- bne t5,zero,hsk
- nop
-hel:
- move t6,t9
- beq zero,zero,hsk
- nop
-hns:
- addiu t4,zero,-1
-hsk:
- srl t3,t3,2
- addiu t9,t9,1
- slti t5,t9,16
- bne t5,zero,htl
- nop
- addu t6,t6,t2
- sh t6,0xa(a0)
- move v0,t6
- beq zero,zero,hout
- nop
-hout:
- addiu sp,sp,32
+ addiu sp,sp,48
  jr ra
  nop
 """
+CHK_SRC = """
+ lui t0,0x8000
+ ori t0,t0,0x8440
+ lbu t1,-31(t0)
+ nop
+ beq t1,zero,cnorm
+ nop
+ sb zero,-31(t0)
+ j 0x80036bb8
+ nop
+cnorm:
+ lh v0,0x16(fp)
+ j 0x80036b84
+ nop
+"""
 
+# 주인공 그리기 대리: 벽 통과 켬이면 ① 그림자 높이(개체 +0x26·+0x2E, 개수 +0x24)를 몸 높이로 덮고(그림자 발밑) ② 공중·벽 속 표지(0x8423) 또는 선 칸의 발 위 두 칸 안에 단단한 복셀(HEAD_SRC — 머리 둘 자리가 없는 칸)이면 깊이를 FRONT_DEPTH 로 올려 맨 앞에 그린다. 그 밖은 원판 순서.
+FRONT_SITE = 0x80084C38  # 오브젝트 그리기의 깊이 읽기 `lh v1,0x1e($fp)`(정렬 표 칸 = 0x1f8 − 깊이, 다음 워드 `addiu a0,zero,0x1f8` 는 지연 칸에서 그대로 돈다)
+FRONT_STUB = KSTUB + 0x100
+FRONT_DEPTH = 0x80
+DESC_STUB = 0x8000CD00  # 디버그 아이템 목록 설명창 루틴(apply 안 DESC_SRC)
+HEAD_STUB = 0x8000FA00  # 주인공(t0)이 「벽 속 칸」에 서 있나 — 선 칸(x, 화면 줄 y)의 복셀 열에서 발 높이 바로 위 두 칸 중 하나라도 단단하면(머리 둘 자리가 없다 = 원판이 못 서는 칸) t4 에 1 을 더한다. t4~t9 만 쓴다(v0·v1 보존)
+HEAD_SRC = """
+ lh t5,6(t0)
+ lh t6,8(t0)
+ lui t8,0x801e
+ lh t8,0x5d18(t8)
+ lui t9,0x801d
+ mult t6,t8
+ lw t9,-0x2be8(t9)
+ mflo t8
+ nop
+ addu t8,t8,t5
+ sll t8,t8,1
+ addu t9,t9,t8
+ lhu t9,0(t9)
+ lhu t7,0xa(t0)
+ andi t9,t9,0x3f
+ subu t7,t7,t9
+ sltiu t9,t7,13
+ beq t9,zero,hdout
+ sll t8,t5,2
+ addu t8,t8,t5
+ sll t8,t8,6
+ sll t9,t6,2
+ addu t8,t8,t9
+ lui t9,0x801e
+ addiu t9,t9,-0x5478
+ addu t8,t8,t9
+ lw t8,0(t8)
+ addiu t7,t7,1
+hdl:
+ srl t8,t8,2
+ addiu t7,t7,-1
+ bne t7,zero,hdl
+ nop
+ andi t8,t8,0xa
+ beq t8,zero,hdout
+ nop
+ ori t4,zero,1
+hdout:
+ jr ra
+ nop
+"""
+FRONT_SRC = f"""
+ lw t0,0x48(fp)
+ lui t1,0x800c
+ addiu t1,t1,-0x19b8
+ lh v1,0x1e(fp)
+ bne t0,t1,fout
+ lui t2,0x8001
+ lw t3,{(WALL & 0xFFFF) - 0x10000:d}(t2)
+ nop
+ andi t3,t3,1
+ beq t3,zero,fout
+ nop
+ lhu t4,0xa(t0)
+ lhu t5,0x24(t0)
+ nop
+ sltiu t6,t5,5
+ bne t6,zero,fsh
+ move t6,t0
+ ori t5,zero,4
+fsh:
+ beq t5,zero,fsd
+ addiu t5,t5,-1
+ sh t4,0x26(t6)
+ sh t4,0x2e(t6)
+ beq zero,zero,fsh
+ addiu t6,t6,2
+fsd:
+ lbu t4,-0x7bdd(t2)
+ jal {HEAD_STUB:#x}
+ nop
+ beq t4,zero,fout
+ nop
+ addiu v1,zero,{FRONT_DEPTH}
+fout:
+ j {FRONT_SITE + 8:#x}
+ nop
+"""
+# NPC·오브젝트는 어느 주인공 걸음으로도 못 밟는다(마스터 12-06) — 걸음 검사의 개체 충돌은 「땅 줄이 같고 높이 차 −2~+2」일 때만 막아, 높이가 다른 주인공은 화면에서 겹쳐 선다. 주인공 방향키 걸음(0x844C)이면 원판 줄이나 화면 줄 어느 쪽이 같아도 맞닿음으로 보고 높이 차 판정은 건너뛴다.
+ROW_SITE = 0x80036CF8  # `lh v0,0x1a($fp)` · 다음 `lw a0,0x2c($fp)` 는 지연 칸
+ROW_STUB = 0x8000FB80
+ROW_SRC = """
+ lh v0,0x1a(fp)
+ lh v1,8(a0)
+ lh a1,0xa(a0)
+ lh t4,0x1c(fp)
+ lui t0,0x8000
+ ori t0,t0,0x844c
+ lbu t1,2(t0)
+ lbu t2,0(t0)
+ subu a1,a1,t4
+ move t1,t2
+ beq t1,zero,rorig
+ addu a1,v1,a1
+ beq v0,v1,rhit
+ nop
+rorig:
+ bne v0,a1,rmiss
+ nop
+rhit:
+ j 0x80036d2c
+ nop
+rmiss:
+ j 0x80036e80
+ nop
+"""
+NPC_SITE = 0x80036E3C  # `lh v0,0x22($fp)` · 다음 `nop` 은 지연 칸
+NPC_STUB = 0x8000FC00
+NPC_SRC = """
+ lui t0,0x8000
+ ori t0,t0,0x844c
+ lbu t1,2(t0)
+ lbu t2,0(t0)
+ nop
+ move t1,t2
+ beq t1,zero,nnorm
+ nop
+ j 0x80036e64
+ nop
+nnorm:
+ lh v0,0x22(fp)
+ j 0x80036e44
+ nop
+"""
+# 방향키 처리(0x8003BB.. — 조작 중 매 프레임, 걸음 도중이 아닐 때 패드를 읽는 자리)에 끼운다: 벽 통과 켬이고 주인공이 맵 한계 밖에 서 있으면(벽 통과로 밟은 출구가 다음 맵의 한계 밖 칸에 내려놓는다 —
+# 카메라 밖이라 안 보이고 모든 걸음이 거부됐다) 한계 안으로 옮기고(오른쪽은 화면에 온전히 보이게 한 칸 더 안쪽) 맨 앞 그리기를 켠다.
+# 이어서 「땅에 서기」(옛 처리 — 0x8424 가 1 일 때만 돈다. 12-08 부터 H_SRC 가 1 을 세우지 않아 안 돈다; 맵 한계 보정만 산다).
+PAD_SITE = 0x8003BBB0  # `lui v1,0x801d` · `lw v1,0x6da8(v1)`
+PAD_STUB = 0x8000F500  # 낮은 RAM 0xF500~0xFDFF 는 0(실측 12-04)
+PAD_SRC = f"""
+ lui t0,0x8001
+ lw t1,{(WALL & 0xFFFF) - 0x10000:d}(t0)
+ lw t2,0x38(fp)
+ andi t1,t1,1
+ beq t1,zero,pout
+ lui t4,0x800c
+ addiu t4,t4,-0x19b8
+ bne t2,t4,pout
+ lui t5,0x801d
+ lh t6,6(t2)
+ lh t7,0x65d8(t5)
+ lh t8,0x65f4(t5)
+ slt t9,t6,t7
+ beq t9,zero,pc1
+ addiu t8,t8,-1
+ move t6,t7
+pc1:
+ slt t9,t8,t6
+ beq t9,zero,pc2
+ lh t7,0x6602(t5)
+ addiu t6,t8,-1
+pc2:
+ lh t3,8(t2)
+ lh t8,0x65a0(t5)
+ nop
+ slt t9,t3,t7
+ beq t9,zero,pc3
+ addiu t8,t8,-1
+ move t3,t7
+pc3:
+ slt t9,t8,t3
+ beq t9,zero,pc4
+ lh t7,6(t2)
+ move t3,t8
+pc4:
+ lh t8,8(t2)
+ subu t7,t7,t6
+ subu t8,t8,t3
+ or t7,t7,t8
+ beq t7,zero,pland
+ nop
+ sh t6,6(t2)
+ sh t3,8(t2)
+ ori t8,zero,1
+ sb t8,-0x7bdd(t0)
+ sb t8,-0x7bdc(t0)
+pland:
+ lbu t1,-0x7bdc(t0)
+ nop
+ addiu t1,t1,-1
+ bne t1,zero,pout
+ nop
+ addiu sp,sp,-56
+ sw ra,0(sp)
+ sw a0,4(sp)
+ sw a1,8(sp)
+ sw a2,12(sp)
+ sw a3,16(sp)
+ sw t0,20(sp)
+ sw t2,24(sp)
+ lh t3,8(t2)
+ lhu t4,0xa(t2)
+ lui t7,0x801d
+ sw t3,40(sp)
+ sw t4,44(sp)
+ addu t5,t3,t4
+ lh t8,0x6602(t7)
+ sw t5,28(sp)
+ addiu t8,t8,3
+ subu t6,t5,t8
+ slti t9,t6,64
+ bne t9,zero,pz0
+ nop
+ ori t6,zero,63
+pz0:
+ sw t6,36(sp)
+ sw zero,48(sp)
+ addiu t9,t4,6
+ slt t8,t6,t9
+ beq t8,zero,pup1
+ nop
+ move t9,t6
+pup1:
+ slt t8,t4,t9
+ bne t8,zero,pup2
+ nop
+ ori t8,zero,1
+ sw t8,48(sp)
+ move t9,t6
+pup2:
+ move t6,t9
+ slt t9,zero,t6
+ beq t9,zero,prest
+ nop
+ploop:
+ sw t6,32(sp)
+ lw t2,24(sp)
+ lw t5,28(sp)
+ nop
+ subu t8,t5,t6
+ sh t8,8(t2)
+ sh t6,0xa(t2)
+ move a0,t2
+ move a1,zero
+ move a2,zero
+ lui a3,0x8000
+ ori a3,a3,0x8448
+ lw a3,0(a3)
+ jal 0x80035904
+ nop
+ andi v0,v0,0xffff
+ ori t7,zero,0xffff
+ beq v0,t7,pnext
+ nop
+ beq v0,zero,pnext
+ nop
+ lw t2,24(sp)
+ lw t5,28(sp)
+ nop
+ subu t8,t5,v0
+ sh t8,8(t2)
+ sh v0,0xa(t2)
+ lw t9,44(sp)
+ sw v0,48(sp)
+ slt t9,t9,v0
+ beq t9,zero,pcam
+ nop
+ ori t9,zero,6
+ sw t9,52(sp)
+psl:
+ lw t2,24(sp)
+ nop
+ lh t8,8(t2)
+ nop
+ addiu t8,t8,1
+ sh t8,8(t2)
+ move a0,t2
+ move a1,zero
+ move a2,zero
+ lui a3,0x8000
+ ori a3,a3,0x8448
+ lw a3,0(a3)
+ jal 0x80035904
+ nop
+ andi v0,v0,0xffff
+ lw t9,48(sp)
+ lw t2,24(sp)
+ bne v0,t9,psb
+ nop
+ lw t9,52(sp)
+ nop
+ addiu t9,t9,-1
+ sw t9,52(sp)
+ bne t9,zero,psl
+ nop
+ beq zero,zero,pcam
+ nop
+psb:
+ lh t8,8(t2)
+ nop
+ addiu t8,t8,-1
+ sh t8,8(t2)
+pcam:
+ lw t2,24(sp)
+ lw v0,48(sp)
+ lh t8,8(t2)
+ lw t9,40(sp)
+ lw t6,44(sp)
+ subu t8,t8,v0
+ subu t9,t9,t6
+ subu t9,t8,t9
+ sll t9,t9,3
+ lui t7,0x801e
+ lh t6,0x4c58(t7)
+ nop
+ addu t6,t6,t9
+ sh t6,0x4c58(t7)
+ lw t0,20(sp)
+ nop
+ sb zero,-0x7bdc(t0)
+ sb zero,-0x7bdd(t0)
+ beq zero,zero,pend
+ nop
+pnext:
+ lw t6,32(sp)
+ lw t8,48(sp)
+ lw t9,36(sp)
+ bne t8,zero,pdn
+ nop
+ slt t8,t6,t9
+ beq t8,zero,pswitch
+ addiu t6,t6,6
+ slt t8,t9,t6
+ beq t8,zero,ploop
+ nop
+ move t6,t9
+ beq zero,zero,ploop
+ nop
+pswitch:
+ ori t8,zero,1
+ sw t8,48(sp)
+ move t6,t9
+ slt t9,zero,t6
+ bne t9,zero,ploop
+ nop
+ beq zero,zero,prest
+ nop
+pdn:
+ addiu t6,t6,-6
+ slt t9,zero,t6
+ bne t9,zero,ploop
+ nop
+prest:
+ lw t2,24(sp)
+ lw t3,40(sp)
+ lw t4,44(sp)
+ nop
+ sh t3,8(t2)
+ sh t4,0xa(t2)
+pend:
+ lw ra,0(sp)
+ lw a0,4(sp)
+ lw a1,8(sp)
+ lw a2,12(sp)
+ lw a3,16(sp)
+ addiu sp,sp,56
+pout:
+ lui v1,0x801d
+ j {PAD_SITE + 8:#x}
+ lw v1,0x6da8(v1)
+"""
+TOP_SRC = """
+ lui t8,0x801d
+ lw t7,-0x2be8(t8)
+ lui t8,0x801e
+ lh t8,0x5d18(t8)
+ sll t9,a0,1
+ addu t7,t7,t9
+ mult a1,t8
+ mflo t9
+ nop
+ sll t9,t9,1
+ addu t7,t7,t9
+ lhu t7,0(t7)
+ sll t9,a0,2
+ addu t9,t9,a0
+ sll t9,t9,6
+ lui t8,0x801e
+ addiu t8,t8,-0x5478
+ addu t9,t9,t8
+ sll t8,a1,2
+ addu t9,t9,t8
+ lw t9,0(t9)
+ andi v0,t7,0x3f
+ move t8,zero
+tl:
+ andi t7,t9,2
+ beq t7,zero,td
+ nop
+ addiu t8,t8,1
+ slti t7,t8,16
+ bne t7,zero,tl
+ srl t9,t9,2
+td:
+ beq t8,zero,tn
+ nop
+ addiu t8,t8,-1
+tn:
+ jr ra
+ addu v0,v0,t8
+"""
 SPEED_STUB = 0
 # 고속 이동은 **플레이어 방향키 걸음에만**(마스터 11-30 「이벤트로 이동할 땐 고속 적용 안 되게」 · 전 기종): 이동 호출은 이벤트 걸음도 같은 길(0x8003ABEC)이라
 # 호출 자리만으론 못 가른다. 플레이어 방향키 처리(0x8003BF5C — 걸음 속도 2, □ 달리기 4 를 엔티티 0 의 속도 바이트에 쓴다)가 돌 때만 표지(KEYFLAG)를 세우고,
@@ -780,6 +1176,21 @@ def apply(exe):
     )
     hw, _ = E.asm(f"jal {H_STUB:#x}", H_HOOK)
     struct.pack_into("<I", exe, E._off(H_HOOK), hw[0])
+    E._expect(exe, FRONT_SITE, (0x87C3001E, 0x240401F8), "오브젝트 그리기 깊이 읽기")
+    fw, _ = E.asm(f"j {FRONT_STUB:#x}", FRONT_SITE)
+    struct.pack_into("<I", exe, E._off(FRONT_SITE), fw[0])
+    E._expect(exe, PAD_SITE, (0x3C03801D, 0x8C636DA8), "방향키 처리의 패드 읽기")
+    pw, _ = E.asm(f"j {PAD_STUB:#x}", PAD_SITE)
+    struct.pack_into("<I", exe, E._off(PAD_SITE), pw[0])
+    E._expect(exe, ROW_SITE, (0x87C2001A, 0x8FC4002C), "걸음 검사 개체 줄 읽기")
+    rw, _ = E.asm(f"j {ROW_STUB:#x}", ROW_SITE)
+    struct.pack_into("<I", exe, E._off(ROW_SITE), rw[0])
+    E._expect(exe, NPC_SITE, (0x87C20022, 0), "걸음 검사 개체 높이 차 읽기")
+    nw, _ = E.asm(f"j {NPC_STUB:#x}", NPC_SITE)
+    struct.pack_into("<I", exe, E._off(NPC_SITE), nw[0])
+    E._expect(exe, CHK_SITE, (0x87C20016,), "걸음 검사 단차 읽기")
+    cw2, _ = E.asm(f"j {CHK_STUB:#x}", CHK_SITE)
+    struct.pack_into("<I", exe, E._off(CHK_SITE), cw2[0])
     E._expect(exe, BAND_HOOK, (0x94634C56,), "오브젝트 그리기 카메라 X 읽기")
     bw, _ = E.asm(f"j {BAND_STUB:#x}", BAND_HOOK)
     struct.pack_into("<I", exe, E._off(BAND_HOOK), bw[0])
@@ -887,7 +1298,7 @@ def _w(*ws):
     return b"".join(struct.pack("<I", w) for w in ws)
 
 
-def _clone(exe, base, n, xywh, str_addr, disp_addr, lr=None, scroll=None):
+def _clone(exe, base, n, xywh, str_addr, disp_addr, lr=None, scroll=None, frame=None, cancel=None):
     """원판 시스템 창 함수의 복사본(줄 수 n · 창 x y w · 문자열 목록 · 분배기 주소를 바꾼 것)."""
     sp = E._off(SYS_FN)
     code = bytearray(exe[sp : sp + SYS_LEN])
@@ -949,6 +1360,12 @@ def _clone(exe, base, n, xywh, str_addr, disp_addr, lr=None, scroll=None):
         assert get(0x80033F30) == 0xA7C00016 and get(0x80033F48) == 0x24020000 + n - 1
         put(0x80033F30, [0x0C000000 | ((scroll[0] >> 2) & 0x3FFFFFF)])
         put(0x80033F48, [0x0C000000 | ((scroll[1] >> 2) & 0x3FFFFFF)])
+    if frame:  # 프레임 고리 끝(`j 고리 머리`) → 우리 루틴(끝에서 고리 머리로 돌아간다)
+        assert get(0x80033F50) >> 26 == 2
+        put(0x80033F50, [0x08000000 | ((frame >> 2) & 0x3FFFFFF)])
+    if cancel:  # ✕ 로 닫는 길의 효과음 호출 → 우리 루틴(설명창을 닫고 효과음으로 이어 간다)
+        assert get(0x80033DE4) == 0x0C000000 | ((0x80015798 >> 2) & 0x3FFFFFF)
+        put(0x80033DE4, [0x0C000000 | ((cancel >> 2) & 0x3FFFFFF)])
     return bytes(code)
 
 
@@ -1470,6 +1887,180 @@ xn:
     E.verify(words2, M2_ASM)
     asm2 = _w(*words2)
     assert len(asm2) <= M2_STR - M2_ASM, f"워프 창 분배기가 자리를 넘었다 {len(asm2)}B"
+    # ── 아이템 목록 설명창(마스터 12-07) — 커서 줄이 바뀐 프레임에 원판 도구 「보기」 그리기(0x80021A64)를 불러 아래 창에 이름·설명을 띄운다. 창 번호+1 = 0x8438 · 마지막 줄+1 = 0x843A · 아이템 번호 = 0x843C
+    # 책(사피·검사교본, 번호 108~119) 본문 = 원판 책 읽기(0x8002390C)가 쓰는 본문 그리기 0x80022C90(창, 본문, 표) — 본문 기준·표 주소는 **구운 실행파일의 명령에서** 읽는다(읽을거리 풀을 옮기면 달라진다)
+    def _la(a):
+        w1, w2 = struct.unpack_from("<2I", exe, E._off(a))
+        assert w1 >> 26 == 0x0F and w2 >> 26 == 0x09, f"책 본문 주소 명령이 다르다 {a:#x}"
+        return ((w1 & 0xFFFF) << 16) + ((w2 & 0xFFFF) ^ 0x8000) - 0x8000
+
+    _bk_txt, _bk_tab = _la(0x80023C28), _la(0x80023C40)
+    DESC_SRC = f"""
+ lui t0,0x8001
+ lw t1,{wb(IDX)}(t0)
+ lh t2,0x16(fp)
+ lui t3,0x8000
+ ori t3,t3,0x8438
+ addu t1,t1,t2
+ lh t4,2(t3)
+ addiu t5,t1,1
+ beq t4,t5,dout
+ nop
+ sh t5,2(t3)
+ sll t1,t1,1
+ lui t6,{M3_VALID >> 16:#x}
+ ori t6,t6,{M3_VALID & 0xFFFF:#x}
+ addu t6,t6,t1
+ lhu t6,0(t6)
+ lh t4,0(t3)
+ addiu t6,t6,1
+ sh t6,4(t3)
+ addiu sp,sp,-16
+ bne t4,zero,dhave
+ nop
+ addiu a0,zero,4
+ addiu a1,zero,0x9e
+ addiu a2,zero,0x18
+ jal 0x800174a0
+ addiu a3,zero,4
+ lui t3,0x8000
+ ori t3,t3,0x8438
+ addiu t4,v0,1
+ sh t4,0(t3)
+dhave:
+ addiu t4,t4,-1
+ sll t5,t4,1
+ addu t5,t5,t4
+ sll t7,t5,2
+ subu t7,t7,t4
+ sll t7,t7,1
+ lui a0,0x801d
+ addiu a0,a0,0x6498
+ addu a0,a0,t7
+ jal 0x80016a48
+ sw a0,0(sp)
+ lw a1,0(sp)
+ lui t3,0x8000
+ ori t3,t3,0x8438
+ sh zero,0x12(a1)
+ sh zero,0x14(a1)
+ ori t5,zero,1
+ sb t5,6(t3)
+ lhu a0,4(t3)
+ jal 0x80021a64
+ nop
+ lui t3,0x8000
+ ori t3,t3,0x8438
+ lhu t6,4(t3)
+ nop
+ addiu t7,t6,-108
+ sltiu t8,t7,12
+ beq t8,zero,dnb
+ nop
+ lui a1,{_bk_txt >> 16:#x}
+ ori a1,a1,{_bk_txt & 0xFFFF:#x}
+ addiu t8,t6,-116
+ sltiu t8,t8,3
+ bne t8,zero,dbk
+ nop
+ sll t7,t7,1
+ lui t8,0x8001
+ addiu t8,t8,0x218
+ addu t8,t8,t7
+ lhu t8,0(t8)
+ nop
+ sll t8,t8,1
+ addu a1,a1,t8
+dbk:
+ lw a0,0(sp)
+ lui a2,{_bk_tab >> 16:#x}
+ jal 0x80022c90
+ ori a2,a2,{_bk_tab & 0xFFFF:#x}
+dnb:
+ lui t3,0x8000
+ ori t3,t3,0x8438
+ sb zero,6(t3)
+ lui t0,0x801d
+ sw zero,-0x2dbc(t0)
+ sw zero,-0x2dc0(t0)
+ addiu sp,sp,16
+dout:
+ j {M3 + (0x80033D6C - SYS_FN):#x}
+ nop
+dclose:
+ lui t3,0x8000
+ ori t3,t3,0x8438
+ lh t4,0(t3)
+ sh zero,2(t3)
+ beq t4,zero,dc1
+ sh zero,0(t3)
+ addiu sp,sp,-8
+ sw ra,0(sp)
+ jal 0x800181dc
+ addiu a0,t4,-1
+ lw ra,0(sp)
+ nop
+ addiu sp,sp,8
+dc1:
+ addiu a0,zero,4
+ j 0x80015798
+ addiu a1,zero,1
+dwait:
+ lui t0,0x8000
+ ori t0,t0,0x8438
+ lbu t1,6(t0)
+ nop
+ bne t1,zero,dcut
+ nop
+ j 0x800184d0
+ nop
+dcut:
+ move sp,fp
+ lw ra,0xa8(sp)
+ lw s0,0xa0(sp)
+ lw fp,0xa4(sp)
+ nop
+ jr ra
+ addiu sp,sp,0xb0
+dwait2:
+ lui t0,0x8000
+ ori t0,t0,0x8438
+ lbu t1,6(t0)
+ nop
+ bne t1,zero,dcut2
+ nop
+ j 0x800184d0
+ nop
+dcut2:
+ move sp,fp
+ lw ra,0x2c(sp)
+ lw fp,0x28(sp)
+ nop
+ jr ra
+ addiu sp,sp,0x30
+dfr:
+ lui t0,0x8000
+ ori t0,t0,0x8438
+ lbu t1,6(t0)
+ nop
+ bne t1,zero,dfr1
+ nop
+ j 0x80085c24
+ nop
+dfr1:
+ jr ra
+ nop
+"""
+    _desc_words, _desc_lab = E.asm(DESC_SRC, DESC_STUB)
+    E.verify(_desc_words, DESC_STUB)
+    # 원판 설명 그리기(0x80021A64) 안의 「쪽 넘김 기다리기」 호출(0x80022A74) → 우리 판별(목록 설명창이 부른 중이면 거기서 함수를 끝낸다 = 쪽 넘김 앞에서 자름, 책은 첫 장만)
+    E._expect(exe, 0x80022A74, (0x0C000000 | ((0x800184D0 >> 2) & 0x3FFFFFF),), "설명 쪽 넘김 기다리기 호출")
+    struct.pack_into("<I", exe, E._off(0x80022A74), 0x0C000000 | ((_desc_lab["dwait"] >> 2) & 0x3FFFFFF))
+    E._expect(exe, 0x80022D98, (0x0C000000 | ((0x800184D0 >> 2) & 0x3FFFFFF),), "책 본문 쪽 넘김 기다리기 호출")
+    struct.pack_into("<I", exe, E._off(0x80022D98), 0x0C000000 | ((_desc_lab["dwait2"] >> 2) & 0x3FFFFFF))
+    for _a in (0x80022D7C, 0x80023120):  # 본문 그리기의 타자 지연(프레임 기다리기) — 목록이 부르는 중이면 건너뛰어 한 번에 그린다
+        E._expect(exe, _a, (0x0C000000 | ((0x80085C24 >> 2) & 0x3FFFFFF),), "책 본문 타자 지연 호출")
+        struct.pack_into("<I", exe, E._off(_a), 0x0C000000 | ((_desc_lab["dfr"] >> 2) & 0x3FFFFFF))
     # ── 복사본 둘
     clone1 = _clone(exe, M1, n1, M1_XYWH, M1_STR, M1_ASM)
     clone2 = _clone(exe, M2, n2, M2_XYWH, M2_STR, M2_ASM)
@@ -1482,6 +2073,8 @@ xn:
         M3_ASM,
         lr=(lab3["adjl"], lab3["adjr"]),
         scroll=(lab3["scru"], lab3["scrd"]),
+        frame=DESC_STUB,
+        cancel=_desc_lab["dclose"],
     )
 
     # ── 시스템 창(원판 함수) 5줄 + 진입
@@ -1659,8 +2252,14 @@ mh1:
     E.verify(words9, SNAP_STUB)
     words11, _l11 = E.asm(SAFE_SRC, SAFE_STUB)
     E.verify(words11, SAFE_STUB)
+    wordsv, _lv = E.asm(CHK_SRC, CHK_STUB)
+    E.verify(wordsv, CHK_STUB)
     seg7 = _w(*words8)
-    assert len(seg7) <= 0x8000CC00 - H_STUB, f"M2 뒤 빈 자리를 넘었다 {len(seg7)}B"
+    assert len(seg7) <= CHK_STUB - H_STUB, f"지형 높이 대리인이 단차 대리인 자리를 넘었다 {len(seg7)}B"
+    seg7 = seg7.ljust(CHK_STUB - H_STUB, b"\0") + _w(*wordsv)
+    assert len(seg7) <= DESC_STUB - H_STUB
+    seg7 = seg7.ljust(DESC_STUB - H_STUB, b"\0") + _w(*_desc_words)
+    assert len(seg7) <= M4_ASM - H_STUB, f"M2 뒤 빈 자리를 넘었다 {len(seg7)}B"
     seg8 = _w(*words11)
     assert len(seg8) <= SNAP_STUB - SAFE_STUB
     seg8 = seg8.ljust(SNAP_STUB - SAFE_STUB, b"\0") + _w(*words9)
@@ -1678,7 +2277,7 @@ mh1:
     )
     struct.pack_into("<I", exe, E._off(T.ITEMNAME_SITE), (3 << 26) | ((item_stub >> 2) & 0x3FFFFFF))
     assert len(seg3) <= H_STUB - M2, f"워프 창이 높이 대리인 자리를 넘었다 {len(seg3)}B"
-    assert len(seg7) <= 0x2C0, f"높이 대리인이 자리를 넘었다 {len(seg7)}B"
+    assert len(seg7) <= M4_ASM - H_STUB, f"높이 대리인이 자리를 넘었다 {len(seg7)}B"
     global WARP_BLOB
     pay = _PAYLOAD
     s2 = PAYLOAD_SRC + len(pay)
@@ -1699,7 +2298,31 @@ mh1:
     E.verify(_fa, FALL_STUB)
     assert FALL_STUB + len(_fa) * 4 <= 0x80010000
     segK = segK.ljust(FALL_STUB - KSTUB, b"\0") + _w(*_fa)
-    sK = s8 + len(seg8)
+    _fr, _ = E.asm(FRONT_SRC, FRONT_STUB)
+    E.verify(_fr, FRONT_STUB)
+    assert len(segK) <= FRONT_STUB - KSTUB and FRONT_STUB + len(_fr) * 4 <= 0x80010000
+    segK = segK.ljust(FRONT_STUB - KSTUB, b"\0") + _w(*_fr)
+    _pd, _ = E.asm(PAD_SRC, PAD_STUB)
+    E.verify(_pd, PAD_STUB)
+    _tp, _ = E.asm(TOP_SRC, TOP_STUB)
+    E.verify(_tp, TOP_STUB)
+    segP = _w(*_pd)
+    assert len(segP) <= TOP_STUB - PAD_STUB
+    segP = segP.ljust(TOP_STUB - PAD_STUB, b"\0") + _w(*_tp)
+    _rw, _ = E.asm(ROW_SRC, ROW_STUB)
+    E.verify(_rw, ROW_STUB)
+    _np, _ = E.asm(NPC_SRC, NPC_STUB)
+    E.verify(_np, NPC_STUB)
+    _hd, _ = E.asm(HEAD_SRC, HEAD_STUB)
+    E.verify(_hd, HEAD_STUB)
+    assert TOP_STUB + len(_tp) * 4 <= HEAD_STUB and HEAD_STUB + len(_hd) * 4 <= ROW_STUB and ROW_STUB + len(_rw) * 4 <= NPC_STUB
+    segP = segP.ljust(HEAD_STUB - PAD_STUB, b"\0") + _w(*_hd)
+    assert HEAD_STUB + len(_hd) * 4 <= ROW_STUB
+    segP = segP.ljust(ROW_STUB - PAD_STUB, b"\0") + _w(*_rw)
+    segP = segP.ljust(NPC_STUB - PAD_STUB, b"\0") + _w(*_np)
+    assert PAD_STUB + len(segP) <= KSTUB
+    sP = s8 + len(seg8)
+    sK = sP + len(segP)
     WARP_BLOB = _blob(
         [
             (PAYLOAD_SRC, WARP, pay),
@@ -1710,6 +2333,7 @@ mh1:
             (s6, M5, seg6),
             (s7, H_STUB, seg7),
             (s8, SAFE_STUB, seg8),
+            (sP, PAD_STUB, segP),
             (sK, KSTUB, segK),
         ]
     )

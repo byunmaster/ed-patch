@@ -48,16 +48,61 @@ def _members():
     return _MEMBERS[0]
 
 
+def _hand_break_windows():
+    """{멤버 키: {조각 번호: 같은 창 한글 전체}} — 손 개행으로 한 문장이 창 안 조각들에 갈려 있는 창.
+
+    번역이 문장을 원문과 다른 자리에서 줄 바꾸면(예: 「어떤 챠펠 마법을 / 내려 드릴까요?」 — 원문은 「어떤 / チャッペル魔法を…」) 이름이 든 조각이
+    원문과 한글에서 달라진다. 조각 단위 이름 검사는 그걸 어긋남으로 보지만 문안은 그대로다 — 이름이 든 원문 조각의 한글을 창 한글 전체로 잰다.
+    창은 머리 인자(`0F 03 …`)가 든 것까지 보는 `check_var_spacing.chains` 에서 온다(`scriptmap.window_chains` 는 그런 창을 건너뛴다)."""
+    import check_var_spacing as V
+
+    out = {}
+    for member, _head, chain, kr in V.chains(_DISC):
+        ids = [p for p, _ in chain]
+        if len(ids) < 2 or any(not kr.get(i) for i in ids):
+            continue
+        joined = " ".join(kr[i] for i in ids)
+        for i in ids:
+            out.setdefault(member, {})[i] = joined
+    return out
+
+
 def _scene_pairs():
     canon = S.load(_DISC)
+    wins = _hand_break_windows()
     for archive, member, segs in _members():
         have = canon.get((archive, member), {})
         key = S.key_of(archive, member)
+        wmap = wins.get(key, {})
         for i, jp in segs:
             if not jp.strip():
                 continue
             kr = have.get(i, {}).get("kr")
+            # 조각 한글에 이름이 없고 같은 창 한글 전체엔 있는 조각만 창 전체로 잰다 — 나머지(이름이 제자리에 있거나 아예 없는 조각)는 전과 같다.
+            if kr and i in wmap and _name_missing_but_in_window(jp, kr, wmap[i]):
+                kr = wmap[i]
             yield f"scn:{key}[{i}]", jp, (kr or None), DIALOG
+
+
+_NAMES = []
+
+
+def _name_missing_but_in_window(jp, kr, window_kr):
+    if not _NAMES:
+        import sys as _sys
+
+        import common
+
+        shared = os.path.join(os.path.dirname(os.path.dirname(common.ROOT)), "shared")
+        if shared not in _sys.path:
+            _sys.path.append(shared)
+        import canon as _canon
+
+        _NAMES.extend((j, k) for _c, j, k in _canon.all_names(TITLE) if len(j) >= 2)
+    for j, k in _NAMES:
+        if j in jp and k not in kr and k in window_kr:
+            return True
+    return False
 
 
 def _chain_crosses(chain, jp_of, names):
@@ -96,10 +141,10 @@ def _chain_crosses(chain, jp_of, names):
 def _window_pairs():
     """**이어진 문장** — 대사 창(`0F 90 …` 시퀀스) 하나의 조각들을 한 줄로 낸다(sfc-ed2 10-20: 조각 단위로만 재면 이름·정본·인사가 조각 경계에
     걸쳐 둘로 갈린 자리를 못 본다). 조각 단위 짝은 그대로 두고 **창 단위 짝을 더한다**(`scn:<키>#win<n>`) — 번역 안 된 조각이 낀 창은 건너뛴다."""
+    import sys as _sys
+
     import common
     import scriptmap
-
-    import sys as _sys
 
     shared = os.path.join(os.path.dirname(os.path.dirname(common.ROOT)), "shared")
     if shared not in _sys.path:

@@ -116,6 +116,8 @@ OVERRIDDEN = {
         0xA120E, 0xA121E, 0xA1248, 0x10BC,
         # 상점·소지품 낱말(`build.item_verbs`): 사기·팔기 칸 채우기 · 읽는다(0x9D190 + 0x9D194 한 줄)
         0x10DC, 0x10E6, 0x9D190, 0x9D194,
+        # 메모리 카드 「빈 블록 부족」 셋째·넷째 줄(`build.memcard_full_lines` — 셋째 줄을 채우지 않고 붙여 써 넷째 줄 마침표 자리를 만든다)
+        0xA15CE, 0xA15F6,
     }
 }
 
@@ -300,11 +302,18 @@ def check(disc):
     _, ss = sites(disc)
     canon = load(disc)
     bad = []
+    orig = exe_bytes(disc)
     for off, row in sorted(canon.items()):
         s = ss.get(off)
         if s is None:
             bad.append(f"0x{off:06X}: 원본에 없는 자리")
             continue
+        # 숫자 표식(0xEEEE) 바로 뒤 첫 코드는 숫자 값이다 — 번역은 그 코드를 `�<16진>` 으로 그대로 적어야 한다(글자로 풀면 다른 수가 찍힌다:
+        #   수첩 게르드 나이 18 → 1598, 마스터 12-04)
+        if off >= 2 and struct.unpack_from("<H", orig, off - 2)[0] == 0xEEEE:
+            want = f"\ufffd{struct.unpack_from('<H', orig, off)[0]:03x}"
+            if not row["kr"].startswith(want):
+                bad.append(f"0x{off:06X}: 숫자 표식 뒤 값 코드가 아니다 — 문안 맨 앞에 {want!r}")
         if script_canon.stamp(s["jp"]) != row["jp"]:
             bad.append(f"0x{off:06X}: 원문 지문이 다르다 — 번역이 남의 자리에 붙었다")
             continue
