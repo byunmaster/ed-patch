@@ -200,6 +200,8 @@ def lst_source(
     lcell=0,
     nth=0,
     pkey=0,
+    descfn=0,
+    descwrap=0,
 ):
     """목록 모드 코드 — (LISTIN, LISTFILL, LGIVE, LPARTY, LCELL, NTH) 소스 여섯. 함수마다 따로 어셈블해 빈 구역에 흩어 놓는다(서로는 절대 주소로 부른다)."""
     ROWS_SHOWN = nrows
@@ -229,6 +231,9 @@ LN:
     sw $zero, 20($s1)
     addiu $t0, $t0, 4
     sw $t0, 12($s1)
+    move $a0, $s1
+    jal {descfn:#x}
+    move $a1, $zero
     j LSR
     addiu $a0, $zero, 0xcc
 LNOX:
@@ -411,7 +416,7 @@ FLMORE:
     addiu $t3, $t3, 2
     bne $a1, $zero, FLROW
     lw $v0, 12($a0)
-    jr $ra
+    j {descwrap:#x}
     subu $v0, $v0, $t1
 
 LGIVE:

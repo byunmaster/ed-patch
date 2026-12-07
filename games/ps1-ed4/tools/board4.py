@@ -101,6 +101,9 @@ def _str_span(exe, a):
     return s, a + 2
 
 
+FREE_LEFT = []  # `apply` 뒤 남은 빈자리 [(시작, 끝)] — 파일 오프셋
+
+
 def apply(exe, table):
     """(구운) 실행파일 버퍼에 4줄 안을 얹는다 — `uitext.apply` 뒤. 반환 (바뀐 의뢰 수, 쓴 새 항목 수)."""
     import halfwidth
@@ -157,6 +160,7 @@ def apply(exe, table):
             struct.pack_into("<H", exe, T + 2 * (nxt + i), off)
         struct.pack_into("<H", exe, qoff, (nxt & 0xFFF) | (len(run) << 12))  # 구간 시작(= 목록 제목 색인, 요약은 +1) | (본문 수+2)<<12, 본문 수 = 제목·요약 뺀 항목 수
         nxt += len(run)
+    FREE_LEFT[:] = [(fr[0], fr[1]) for fr in free if fr[1] - fr[0] >= 8]  # 4줄 안이 쓰고 남은 죽은 자료·arena 자리(파일 오프셋) — 디버그 코드가 쓴다
     a, want, new = BLANK_ROW_PATCH
     o = halfwidth._off(a)
     got = int.from_bytes(exe[o : o + 4], "little")

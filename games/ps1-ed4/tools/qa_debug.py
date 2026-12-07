@@ -140,10 +140,16 @@ HOOK:
     sw $s0, 4($s1)
     nor $t3, $t2, $zero
     and $s2, $s0, $t3
+    move $a0, $s1
+    move $a1, $s0
+    jal {lst[2]:#x}
+    move $a2, $t2
+    or $s2, $s2, $v0
 {lst_in}
     andi $t4, $s2, 0x40
     bne $t4, $zero, DOCLOSE
     nop
+    move $t7, $zero
     andi $t4, $s2, 0x1000
     beq $t4, $zero, NOUP
     nop
@@ -155,10 +161,7 @@ HOOK:
     addiu $t5, $zero, {nrows - 1}
 UPOK:
     sw $t5, 12($s1)
-    jal SE
-    addiu $a0, $zero, 0xca
-    jal REDRAW
-    nop
+    addiu $t7, $zero, 1
 NOUP:
     andi $t4, $s2, 0x4000
     beq $t4, $zero, NODN
@@ -172,29 +175,27 @@ NOUP:
     move $t5, $zero
 DNOK:
     sw $t5, 12($s1)
-    jal SE
-    addiu $a0, $zero, 0xca
-    jal REDRAW
-    nop
+    addiu $t7, $zero, 1
 NODN:
     andi $t4, $s2, 0x8000
     beq $t4, $zero, NOLT
     nop
     sw $zero, 12($s1)
-    jal SE
-    addiu $a0, $zero, 0xca
-    jal REDRAW
-    nop
+    addiu $t7, $zero, 1
 NOLT:
     andi $t4, $s2, 0x2000
     beq $t4, $zero, NORT
     addiu $t5, $zero, {nrows - 1}
     sw $t5, 12($s1)
+    addiu $t7, $zero, 1
+NORT:
+    beq $t7, $zero, NOMV
+    nop
     jal SE
     addiu $a0, $zero, 0xca
     jal REDRAW
     nop
-NORT:
+NOMV:
     andi $t4, $s2, 0x20
     beq $t4, $zero, RETZERO
     nop

@@ -197,8 +197,11 @@ def kc(t):
     return out
 
 
+NODESC = "-"  # 설명이 없는 아이템 줄(마스터 12-07 「설명 없음」이 아니라 「-」 한 글자, 창은 그대로)
+
+
 def chars():
-    return "".join(ROWS) + MENU_LABEL + "".join(Q.SUFFIX)
+    return "".join(ROWS) + MENU_LABEL + "".join(Q.SUFFIX) + NODESC + "+-"  # 「+-」 = 장비 능력치 줄 부호
 
 
 PARTY_LIST = 0x801F00AC  # 파티 순서 4B(인물 번호, 0x80 = 빈 자리) — qa_list.PARTY 와 같은 칸
@@ -582,6 +585,442 @@ CPRE:
 CJ:
     j {cnt:#x}
     nop
+"""
+
+
+DESC_OFF = 37  # ctl+37 = 아이템 설명 창 번호 + 1(0 = 안 떠 있음)
+DESC_FN = {
+    "CLOSE": 0x80016074,
+    "OPEN": 0x80015B20,
+    "WAIT": 0x8005805C,
+    "LINES": 0x80025084,
+    "DRAW": 0x8003EF08,
+}
+ITEMFLAG = 0x8007E5F0  # 아이템 구조체 표(10B 항목) — +2 의 윗 니블이 0 이 아니면 장비류(가방 「보기」가 장비 보기 창으로 보낸다)
+EQ_NAME_SITE = (0x800255BC, 0x800255C0, 0x800255D8)  # 장비 보기 창이 능력치 이름 표(u16 오프셋)를 싣는 `lui v1` · `addiu v1,v1,표` · 이름 기준 보정 `addiu v1,v1,-0x5c`
+EQ_TYPE_SITE = (0x8002518C, 0x800251B0)  # 같은 함수가 「한손용」「양손용」 글(4코드 둘)을 싣는 `lui v0` · `addiu t2,v0,글`
+
+
+DESC_SITE = (0x80025A40, 0x80025A44)  # 원판 가방 「보기」가 설명 표 기준 주소를 싣는 `lui a1` · `addiu a1,a1,기준` — 한글판은 표를 옮겨 값이 다르다(빌드 결과에서 읽는다)
+
+
+def desc_tab(exe):
+    """설명 표(줄 글 포인터 표) 기준 주소 — 이 빌드의 「보기」가 쓰는 값을 그대로 읽는다."""
+    lui = struct.unpack_from("<I", exe, halfwidth._off(DESC_SITE[0]))[0]
+    add = struct.unpack_from("<I", exe, halfwidth._off(DESC_SITE[1]))[0]
+    assert lui >> 16 == 0x3C05 and add >> 16 == 0x24A5, "설명 표 기준 주소 자리가 예상과 다르다"
+    imm = add & 0xFFFF
+    return ((lui & 0xFFFF) << 16) + (imm - 0x10000 if imm >= 0x8000 else imm)
+
+
+DESC_ENTRIES, DESC_FMT = 0x80081B50, 0x80081E88  # 설명 항목 표(8B × 103 — 번호·퀘스트 변수·플래그 비트·시작 줄)·줄 제어 표(바이트 — 낮은 반바이트 1 줄바꿈 · 2 쪽 넘김, 0xFF 끝)
+
+
+def check_desc_pages(exe):
+    """모든 설명 항목의 첫 쪽(쪽 넘김 앞)이 4줄 이하인지 — 줄 목록은 [줄·제어]쌍 + 끝 줄이라 쪽 넘김이 없으면 제어 수 + 1 줄이 그려진다. `DLINESFN` 은 4줄 창에서 키를 안 기다리게 쪽 넘김에서만 자르므로, 4줄을 넘는 항목이 있으면 중단(줄 수로도 잘라야 한다)."""
+    t = halfwidth._off(DESC_ENTRIES)
+    f = halfwidth._off(DESC_FMT)
+    for i in range(103):
+        start = struct.unpack_from("<H", exe, t + 8 * i + 6)[0]
+        n, j, broke = 0, start, False
+        while exe[f + j] != 0xFF:
+            n += 1
+            if exe[f + j] & 0xF == 2:
+                broke = True
+                break
+            j += 1
+        lines = n if broke else n + 1
+        if lines > 4:
+            raise SystemExit(f"🔴 설명 항목 {i}(시작 줄 {start}) 의 첫 쪽이 {lines}줄 — DLINESFN 이 줄 수로도 잘라야 한다")
+
+
+REP_OFF = 39  # ctl+39 = 방향키 자동 반복 세기(원판 메뉴와 같다 — 눌린 방향이 바뀌면 24, 같은 방향이 이어지면 줄어 0 에서 한 번 입력 + 3 으로 다시)
+
+
+def _rep_fn():
+    """`REPFN(a0 = ctl, a1 = 지금 패드 상태, a2 = 앞 프레임 패드 상태)` → v0 = 이번 프레임에 **반복으로** 더 눌린 것으로 칠 방향 비트. 원판 패드 갱신 함수(0x80057E48)의 방향키 자동 반복을 그대로 옮겼다 — 처음 누르면 즉시 한 번(호출쪽 새로 눌림 비트), 24프레임 뒤 한 번, 그 뒤 4프레임마다(마스터 12-07 「디버그 메뉴 커서도 누르고 있으면 계속 움직이게」 — 원판 입력은 디버그 창이 입력을 가져가는 동안 0 이라 못 빌린다). 실측 원판: 0·25·29·33… 프레임."""
+    return f"""
+REPFN:
+    andi $t0, $a1, 0xf000
+    andi $t1, $a2, 0xf000
+    lbu $t2, {REP_OFF}($a0)
+    bne $t0, $t1, RPCH
+    move $v0, $zero
+    bne $t2, $zero, RPDEC
+    addiu $t2, $t2, -1
+    addiu $t2, $zero, 3
+    sb $t2, {REP_OFF}($a0)
+    jr $ra
+    move $v0, $t0
+RPDEC:
+    sb $t2, {REP_OFF}($a0)
+    jr $ra
+    nop
+RPCH:
+    addiu $t2, $zero, 24
+    sb $t2, {REP_OFF}($a0)
+    jr $ra
+    nop
+"""
+
+
+def _name_tab(exe):
+    """장비 보기 창이 쓰는 능력치 이름 — (u16 오프셋 표 주소, 이름 기준 보정). 이름 = 표 주소 + 보정 + (오프셋 & 0xFFFE) — 이 빌드의 함수가 쓰는 값을 그대로 읽는다(한글판이 표를 옮겼으면 그 값)."""
+
+    def imm(a):
+        w = struct.unpack_from("<I", exe, halfwidth._off(a))[0]
+        v = w & 0xFFFF
+        return w, v - 0x10000 if v >= 0x8000 else v
+
+    lui, add, adj = EQ_NAME_SITE
+    wl, _ = imm(lui)
+    wa, ia = imm(add)
+    wj, ij = imm(adj)
+    assert wl >> 16 == 0x3C03 and wa >> 16 == 0x2463 and wj >> 16 == 0x2463, "능력치 이름 표 자리가 예상과 다르다"
+    return ((wl & 0xFFFF) << 16) + ia, ij
+
+
+def _type_str(exe):
+    """「한손용」「양손용」 글(4코드 둘, 8B 간격) 주소."""
+    wl = struct.unpack_from("<I", exe, halfwidth._off(EQ_TYPE_SITE[0]))[0]
+    wa = struct.unpack_from("<I", exe, halfwidth._off(EQ_TYPE_SITE[1]))[0]
+    assert wl >> 16 == 0x3C02 and wa >> 16 == 0x244A, "한손용 글 자리가 예상과 다르다"
+    return ((wl & 0xFFFF) << 16) + (wa & 0xFFFF)
+
+
+def check_equip_lines(exe):
+    """모든 장비 구조체가 일반 설명 창(4줄)에 들어가는지 — 줄 = (무기면 한손용·양손용) + 기본 능력치(+4 바이트 ≠ 0) + 능력치 쌍 둘(값 ≠ 0). 최대 4. 아니면 중단(한 줄에 둘씩 묶기가 필요하다)."""
+    t = halfwidth._off(ITEMFLAG)
+    worst = 0
+    for i in range(1, 220):
+        b = exe[t + 10 * i : t + 10 * i + 10]
+        if not b[2] & 0xF0:
+            continue
+        n = (1 if b[2] & 0x80 else 0) + (1 if b[4] else 0) + (1 if b[6] else 0) + (1 if b[8] else 0)
+        worst = max(worst, n)
+        if n > 4:
+            raise SystemExit(f"🔴 장비 {i} 의 줄이 {n}개 — 일반 설명 창(4줄)을 넘는다")
+    return worst
+
+
+def _desc_fn(lines_fn, draw_fn, eq_fn, nth):
+    """`DESCFN(a0 = ctl, v0 = 반환값, ra)` — 목록 다시 그리기(`LISTFILL`) 끝에서 이어받는다. 아이템 모드(2)면 커서 아이템의 설명을 하단 창에 보인다(마스터 12-07): 장비류면 한손용·능력치 줄(`DEQFN`, 이름·아이콘 줄 없이 — 일반 설명 창 하나로), 아니면 줄 목록(`DLINESFN`) → 그리기(`DDRAWFN` — 창이 이미 떠 있으면 닫지 않고 **내용만 바꿔 그린다**). 설명이 없는 아이템은 「-」 한 줄. 아이템 모드가 아니면 닫는다. 반환값 v0 는 그대로. 창 표시 바이트(ctl+37) = 창 번호 + 1."""
+    f = DESC_FN
+    return f"""
+DESCFN:
+    addiu $sp, $sp, -0xc8
+    sw $ra, 0xc4($sp)
+    sw $s0, 0xc0($sp)
+    sw $s1, 0xbc($sp)
+    sw $s2, 0xb8($sp)
+    sw $s3, 0xb4($sp)
+    move $s0, $a0
+    move $s3, $v0
+    lw $t0, 20($s0)
+    addiu $t1, $zero, 2
+    bne $t0, $t1, DCUR
+    move $s1, $zero
+    jal {nth:#x}
+    lw $a3, 12($s0)
+    move $s1, $v0
+DCUR:
+    lbu $s2, {DESC_OFF}($s0)
+    beq $s1, $zero, DCLOSE
+    sll $t1, $s1, 2
+    addu $t1, $t1, $s1
+    sll $t1, $t1, 1
+    lui $t2, 0x8008
+    addiu $t2, $t2, {ITEMFLAG - 0x80080000}
+    addu $t1, $t1, $t2
+    lbu $t1, 2($t1)
+    move $a0, $s1
+    andi $t1, $t1, 0xf0
+    beq $t1, $zero, DL1
+    addiu $a1, $sp, 0x18
+    jal {eq_fn:#x}
+    nop
+    bne $v0, $zero, DFOUND
+    move $a0, $s1
+DL1:
+    jal {lines_fn:#x}
+    addiu $a1, $sp, 0x18
+DFOUND:
+    move $a1, $v0
+    move $a0, $s0
+    jal {draw_fn:#x}
+    move $a2, $v1
+    j DEND
+    nop
+DCLOSE:
+    beq $s2, $zero, DEND
+    andi $a0, $s2, 0x7f
+    addiu $a0, $a0, -1
+    sb $zero, {DESC_OFF}($s0)
+    jal {f["CLOSE"]:#x}
+    nop
+DEND:
+    move $v0, $s3
+    lw $ra, 0xc4($sp)
+    lw $s0, 0xc0($sp)
+    lw $s1, 0xbc($sp)
+    lw $s2, 0xb8($sp)
+    lw $s3, 0xb4($sp)
+    jr $ra
+    addiu $sp, $sp, 0xc8
+"""
+
+
+def _equip_lines_fn(typestr, stat_fn):
+    """`DEQFN(a0 = 아이템 번호, a1 = 버퍼 0x98B)` → v0 = 줄 글 표(버퍼 자체: u16 오프셋 + 글 — 줄이 하나도 없으면 0 = 호출쪽이 「-」 로), v1 = 줄 목록. 장비 구조체(10B)에서 원판 장비 보기 창과 같은 줄을 만든다 — 무기(+2 비트 0x80)면 「한손용·양손용」(+9 의 비트 7), 기본 능력치(+4 ≠ 0: 무기 공격력 · 0x60 방어력 · 그 밖 마방어 자리 4), 쌍 둘(+5 번호 · +6 값, +7 · +8 — 값 ≠ 0). 한 줄 = 이름 · 공백 · 부호 · 숫자 그리기 연산(0xEEEE 값 0)이라 일반 설명 창 줄 그대로 그려진다. 줄 수 최대 4(`check_equip_lines`)."""
+    return f"""
+DEQFN:
+    addiu $sp, $sp, -32
+    sw $ra, 28($sp)
+    sw $s0, 24($sp)
+    sw $s1, 20($sp)
+    sw $s2, 16($sp)
+    sw $s3, 12($sp)
+    sw $s4, 8($sp)
+    move $s0, $a1
+    sll $t0, $a0, 2
+    addu $t0, $t0, $a0
+    sll $t0, $t0, 1
+    lui $s1, 0x8008
+    addiu $s1, $s1, {ITEMFLAG - 0x80080000}
+    addu $s1, $s1, $t0
+    addiu $s2, $s0, 12
+    addiu $s3, $s0, 0x80
+    lbu $t0, 2($s1)
+    move $s4, $zero
+    andi $t1, $t0, 0x80
+    beq $t1, $zero, DQMAIN
+    nop
+    subu $t2, $s2, $s0
+    sll $t3, $s4, 1
+    addu $t3, $t3, $s0
+    sh $t2, 0($t3)
+    sh $s4, 0($s3)
+    addiu $t2, $zero, 0x8001
+    sh $t2, 2($s3)
+    addiu $s3, $s3, 4
+    addiu $s4, $s4, 1
+    lbu $t1, 9($s1)
+    lui $t2, {Q.hi_adj(typestr):#x}
+    srl $t1, $t1, 7
+    sll $t1, $t1, 3
+    addiu $t2, $t2, {Q.lo(typestr) - (0x10000 if Q.lo(typestr) >= 0x8000 else 0)}
+    addu $t2, $t2, $t1
+    lw $t3, 0($t2)
+    lw $t4, 4($t2)
+    sw $t3, 0($s2)
+    sw $t4, 4($s2)
+    addiu $t3, $zero, -1
+    sh $t3, 8($s2)
+    addiu $s2, $s2, 10
+DQMAIN:
+    lbu $a1, 4($s1)
+    lbu $t0, 2($s1)
+    beq $a1, $zero, DQP1
+    nop
+    andi $t1, $t0, 0x80
+    bne $t1, $zero, DQM0
+    move $a0, $zero
+    andi $t1, $t0, 0x60
+    bne $t1, $zero, DQM0
+    addiu $a0, $zero, 1
+    addiu $a0, $zero, 4
+DQM0:
+    jal {stat_fn:#x}
+    nop
+DQP1:
+    lb $a1, 6($s1)
+    lbu $a0, 5($s1)
+    beq $a1, $zero, DQP2
+    nop
+    jal {stat_fn:#x}
+    nop
+DQP2:
+    lb $a1, 8($s1)
+    lbu $a0, 7($s1)
+    beq $a1, $zero, DQEND
+    nop
+    jal {stat_fn:#x}
+    nop
+DQEND:
+    addiu $s3, $s3, -2
+    addiu $t0, $zero, -1
+    sh $t0, 0($s3)
+    move $v0, $s0
+    bne $s4, $zero, DQRET
+    addiu $v1, $s0, 0x80
+    move $v0, $zero
+DQRET:
+    lw $ra, 28($sp)
+    lw $s0, 24($sp)
+    lw $s1, 20($sp)
+    lw $s2, 16($sp)
+    lw $s3, 12($sp)
+    lw $s4, 8($sp)
+    jr $ra
+    addiu $sp, $sp, 32
+"""
+
+
+def _equip_stat_fn(ntab, nadj, spc, plus, minus):
+    """`DQSTAT(a0 = 능력치 번호, a1 = 값)` — `DEQFN` 이 부르는 줄 하나 만들기(저장 레지스터 s0 버퍼 · s2 글 쓰는 곳 · s3 목록 쓰는 곳 · s4 줄 수를 호출쪽과 나눠 쓴다): 줄 시작(오프셋 표·목록) → 이름 복사 → 공백 · 부호 · 숫자 그리기 연산."""
+    return f"""
+DQSTAT:
+    subu $t2, $s2, $s0
+    sll $t3, $s4, 1
+    addu $t3, $t3, $s0
+    sh $t2, 0($t3)
+    sh $s4, 0($s3)
+    addiu $t2, $zero, 0x8001
+    sh $t2, 2($s3)
+    addiu $s3, $s3, 4
+    addiu $s4, $s4, 1
+    lui $t1, {Q.hi_adj(ntab):#x}
+    sll $t0, $a0, 1
+    addiu $t1, $t1, {Q.lo(ntab) - (0x10000 if Q.lo(ntab) >= 0x8000 else 0)}
+    addu $t0, $t0, $t1
+    lhu $t0, 0($t0)
+    nop
+    andi $t0, $t0, 0xfffe
+    addu $t0, $t0, $t1
+    addiu $t0, $t0, {nadj}
+DQNM:
+    lhu $t2, 0($t0)
+    addiu $t0, $t0, 2
+    andi $t3, $t2, 0x8000
+    bne $t3, $zero, DQSG
+    sh $t2, 0($s2)
+    j DQNM
+    addiu $s2, $s2, 2
+DQSG:
+    addiu $t2, $zero, {spc}
+    sh $t2, 0($s2)
+    slt $t3, $a1, $zero
+    addiu $t2, $zero, {plus}
+    beq $t3, $zero, DQNUM
+    nop
+    addiu $t2, $zero, {minus}
+    subu $a1, $zero, $a1
+DQNUM:
+    sh $t2, 2($s2)
+    ori $t2, $zero, 0xeeee
+    sh $t2, 4($s2)
+    sh $a1, 6($s2)
+    sh $zero, 8($s2)
+    addiu $t2, $zero, -1
+    sh $t2, 10($s2)
+    jr $ra
+    addiu $s2, $s2, 12
+"""
+
+
+def _desc_lines_fn(tab, txt):
+    """`DLINESFN(a0 = 아이템 번호, a1 = 버퍼)` — 원판 줄 목록(0x80025084)은 [줄·제어]쌍 + 끝 줄 하나와 -1 이다 — 쪽 넘김(제어 2)이 나오는 쌍에서 목록을 자른다(끝 -1 을 만나면 그대로)(그리기 함수가 키를 기다리지 않게 — 첫 쪽만. 쪽 넘김 앞이 4줄을 넘는 설명이 없는 것은 빌드 때 `check_desc_pages` 가 확인한다). 설명이 없으면 「-」 한 줄 목록을 쓴다. 반환 v0 = 그릴 줄 표 주소(설명 표 또는 「-」 자료)."""
+    f = DESC_FN
+    return f"""
+DLINESFN:
+    addiu $sp, $sp, -24
+    sw $ra, 20($sp)
+    sw $s0, 16($sp)
+    sw $s1, 12($sp)
+    move $s0, $a1
+    addiu $t0, $zero, -1
+    jal {f["LINES"]:#x}
+    sh $t0, 0($a1)
+    lui $s1, {Q.hi_adj(tab):#x}
+    beq $v0, $zero, DLNONE
+    addiu $s1, $s1, {Q.lo(tab) - (0x10000 if Q.lo(tab) >= 0x8000 else 0)}
+    move $t0, $s0
+    addiu $t3, $zero, -1
+DTW:
+    lh $t2, 0($t0)
+    nop
+    beq $t2, $t3, DLRET
+    nop
+    lh $t4, 2($t0)
+    nop
+    beq $t4, $t3, DLRET
+    andi $t5, $t4, 0xf
+    addiu $t5, $t5, -2
+    bne $t5, $zero, DTW
+    addiu $t0, $t0, 4
+    ori $t5, $zero, 0x8005
+    sh $t5, -2($t0)
+    j DLRET
+    sh $t3, 0($t0)
+DLNONE:
+    lui $s1, {Q.hi_adj(txt):#x}
+    addiu $s1, $s1, {Q.lo(txt) - (0x10000 if Q.lo(txt) >= 0x8000 else 0)}
+    addiu $s0, $s1, {4 + 2 * len(kc(NODESC))}
+DLRET:
+    move $v0, $s1
+    move $v1, $s0
+    lw $ra, 20($sp)
+    lw $s0, 16($sp)
+    lw $s1, 12($sp)
+    jr $ra
+    addiu $sp, $sp, 24
+"""
+
+
+def _desc_draw_fn():
+    """`DDRAWFN(a0 = ctl, a1 = 표, a2 = 줄 목록)` — 설명 창이 안 떠 있으면 열고(원판 가방 「보기」와 같은 4·0x9e·0x18·4), 그리기 함수(바로 그리기 모드)를 부른다 — 떠 있으면 그 창에 그대로 다시 그린다(그리기 함수가 창을 비우고 쓴다 = 내용만 바뀜)."""
+    f = DESC_FN
+    return f"""
+DDRAWFN:
+    addiu $sp, $sp, -40
+    sw $ra, 36($sp)
+    sw $s0, 32($sp)
+    sw $s1, 28($sp)
+    sw $s2, 24($sp)
+    move $s0, $a0
+    move $s1, $a1
+    move $s2, $a2
+    lbu $t0, {DESC_OFF}($s0)
+    nop
+    bne $t0, $zero, DDGOT
+    addiu $v0, $t0, -1
+DDOPEN:
+    addiu $a0, $zero, 4
+    addiu $a1, $zero, 0x9e
+    addiu $a2, $zero, 0x18
+    jal {f["OPEN"]:#x}
+    move $a3, $a0
+    sll $v0, $v0, 16
+    sra $v0, $v0, 16
+    bltz $v0, DDRET
+    nop
+DDNEW:
+    addiu $t0, $v0, 1
+    sb $t0, {DESC_OFF}($s0)
+DDGOT:
+    sll $t0, $v0, 2
+    addu $t0, $t0, $v0
+    sll $t0, $t0, 2
+    addu $t0, $t0, $v0
+    sll $t0, $t0, 1
+    lui $a0, 0x801f
+    addiu $a0, $a0, -0x638
+    addu $a0, $a0, $t0
+    move $a1, $s1
+    move $a2, $s2
+    addiu $a3, $sp, 0x14
+    addiu $t0, $zero, -1
+    sh $t0, 0x14($sp)
+    addiu $t0, $zero, 1
+    jal {f["DRAW"]:#x}
+    sw $t0, 0x10($sp)
+DDRET:
+    lw $ra, 36($sp)
+    lw $s0, 32($sp)
+    lw $s1, 28($sp)
+    lw $s2, 24($sp)
+    jr $ra
+    addiu $sp, $sp, 40
 """
 
 
@@ -1345,6 +1784,35 @@ def _check_pins(exe):
             raise SystemExit(f"🔴 {nm} 자리가 원판이 아니다")
 
 
+class _PackBudget(Exception):
+    pass
+
+
+def _pack_seeded(order, free, tries=400000):
+    """깊이 우선이 한도를 넘으면 시드 고정 무작위 최적맞춤으로 배치한다 — 결정적(같은 입력 = 같은 배치)."""
+    import random
+
+    rnd = random.Random(0x4ED4)
+    for _ in range(tries):
+        fr = {k: v[0] for k, v in free.items()}
+        acc = {}
+        shuf = sorted(order, key=lambda x: -x[1] * rnd.uniform(0.7, 1.3))
+        for nm, n, al in shuf:
+            c = [
+                (free[r][1] - _align(fr[r], al) - n, r)
+                for r in fr
+                if _align(fr[r], al) + n <= free[r][1]
+            ]
+            if not c:
+                break
+            _, r = rnd.choice(sorted(c)[:2])
+            acc[nm] = _align(fr[r], al)
+            fr[r] = acc[nm] + n
+        else:
+            return acc
+    return None
+
+
 def _core(exe, lst, tabs, extra, wfn=(0x80000000,) * 6):
     """본체·스텁·메뉴 줄을 쓴다 — lst = (LISTIN, LISTFILL) 주소 · dirtab = 방향표 주소 · extra = (주소, 바이트) 목록(이름 목록 코드·자료). 반환 = 빈 꼬리 구간 [(이름, 시작, 끝)](쓴 뒤 남은 자리)."""
     dirtab, argtab, buf, wrec = tabs
@@ -1468,6 +1936,16 @@ def _core(exe, lst, tabs, extra, wfn=(0x80000000,) * 6):
         "R20": [REGION20[0], REGION20[0] + REGION20[1]],
         "R21": [REGION21[0], REGION21[0] + REGION21[1]],
     }
+    # 게시판 4줄 안(`board4.apply`)이 쓰고 남은 죽은 자료·글리프 arena 자리 — 이 빌드에서만 빈 자리라 원판 지문 대신 `board4` 가 알려 준 값을 쓴다(12-07 장비 보기 창 코드 자리)
+    import board4
+
+    for i, (a, b) in enumerate(board4.FREE_LEFT):
+        ra = a - halfwidth.common.EXE_HDR + halfwidth.common.EXE_TADDR
+        rb = b - halfwidth.common.EXE_HDR + halfwidth.common.EXE_TADDR
+        ra += -ra % 4
+        rb -= rb % 4
+        if rb - ra >= 24:
+            free[f"A{i}"] = [ra, rb]
     return free, (redraw, se, ctl)
 
 
@@ -1478,6 +1956,8 @@ def _align(a, n=4):
 def apply(exe):
     """exe(bytearray)에 훅을 얹는다 — 구간이 원판이 아니면 중단한다. 이름 목록(워프·아이템) 코드와 자료는 빈 꼬리·넷째·다섯째 구간에 크기 순으로 흩어 놓는다(`_core` 를 두 번 — 첫 번은 사본에 크기만 재고, 둘째가 진짜)."""
     _check_pins(exe)
+    check_desc_pages(exe)
+    check_equip_lines(exe)
     off_of = halfwidth._off
     wtab, nwarp, nargs = LST.warp_table(exe, off_of)
     ids = LST.item_ids(exe, off_of)
@@ -1488,7 +1968,20 @@ def apply(exe):
     ntab = LST.name_tab(exe, off_of)
     nrows = len(ROWS)
     srcs = LST.lst_source(
-        dummy, dummy, dummy, dummy, nwarp, dummy, nitem, ptab, ntab, dummy, nrows, pkey=dummy
+        dummy,
+        dummy,
+        dummy,
+        dummy,
+        nwarp,
+        dummy,
+        nitem,
+        ptab,
+        ntab,
+        dummy,
+        nrows,
+        pkey=dummy,
+        descfn=dummy,
+        descwrap=dummy,
     )
     sizes = {}
     for nm, t in zip(("LISTIN", "LISTFILL", "LGIVE", "LPARTY", "LCELL", "NTH"), srcs, strict=True):
@@ -1505,6 +1998,18 @@ def apply(exe):
     sizes["CNTFN"] = 4 * len(w)
     w, _l = Q.asm(_snap_fn(dummy), dummy)
     sizes["SNAPFN"] = 4 * len(w)
+    w, _l = Q.asm(_desc_fn(dummy, dummy, dummy, dummy), dummy)
+    sizes["DESCFN"] = 4 * len(w)
+    w, _l = Q.asm(_equip_lines_fn(dummy, dummy), dummy)
+    sizes["DEQFN"] = 4 * len(w)
+    w, _l = Q.asm(_equip_stat_fn(dummy, 0, 0, 0, 0), dummy)
+    sizes["DQSTAT"] = 4 * len(w)
+    w, _l = Q.asm(_rep_fn(), dummy)
+    sizes["REPFN"] = 4 * len(w)
+    w, _l = Q.asm(_desc_lines_fn(dummy, dummy), dummy)
+    sizes["DLINESFN"] = 4 * len(w)
+    w, _l = Q.asm(_desc_draw_fn(), dummy)
+    sizes["DDRAWFN"] = 4 * len(w)
     w, _l = Q.asm(_ent_fn(dummy, dummy), dummy)
     sizes["ENTFN"] = 4 * len(w)
     w, _l = Q.asm(_chk2_fn(dummy, dummy, dummy), dummy)
@@ -1518,7 +2023,7 @@ def apply(exe):
     w, _l = Q.asm(_post_move_fn(dummy), dummy)
     sizes["PMVFN"] = 4 * len(w)
     sizes["SPOT"] = 3 * nwarp
-    free, (_r0, _s0, ctl0) = _core(bytearray(exe), (dummy, dummy), (dummy, dummy, dummy, dummy), [])
+    free, (_r0, _s0, ctl0) = _core(bytearray(exe), (dummy, dummy, dummy), (dummy, dummy, dummy, dummy), [])
     bw, _bl = Q.asm(_battle_stub(ctl0), dummy)
     sizes["BSTUB"] = 4 * len(bw)
     wrg = wtab[2 * nwarp :]
@@ -1531,13 +2036,23 @@ def apply(exe):
         ("WARG", wrg_size, 4),
         ("MISS", len(idbytes), 1),
         ("PKEY", nwarp, 1),
+        ("DESCTXT", 10 + 2 * len(kc(NODESC)), 2),
     ] + [(nm, n, 4) for nm, n in sizes.items()]
     order = sorted(items, key=lambda x: -x[1])
 
+    dead_states = set()
+    budget = [300_000]  # 깊이 우선 탐색 한도 — 맞는 배치가 없으면 끝없이 돈다(12-07 27분)
+
     def pack(i, fr, acc):
-        """크기 순 깊이 우선 배치 — 탐욕(가장 꼭 맞는 자리)이 놓치는 짜맞춤도 찾는다."""
+        """크기 순 깊이 우선 배치 — 탐욕(가장 꼭 맞는 자리)이 놓치는 짜맞춤도 찾는다. 안 되는 상태(항목 번호 + 자리별 남은 칸)는 외워 다시 안 찾는다(안 맞는 배치에서 끝없이 도는 것을 막는다)."""
         if i == len(order):
             return acc
+        budget[0] -= 1
+        if budget[0] < 0:
+            raise _PackBudget
+        key = (i, tuple(v[0] for v in fr.values()))
+        if key in dead_states:
+            return None
         nm, n, al = order[i]
         tried = set()
         for rn, (a, b) in fr.items():
@@ -1550,14 +2065,18 @@ def apply(exe):
             got = pack(i + 1, nf, {**acc, nm: st})
             if got is not None:
                 return got
+        dead_states.add(key)
         return None
 
-    place = pack(0, free, {})
+    try:
+        place = pack(0, free, {})
+    except _PackBudget:
+        place = _pack_seeded(order, free)
     if place is None:
         raise SystemExit(
             f"🔴 이름 목록 코드·자료를 둘 빈 자리가 없다 — 남은 {free} · 크기 {[(a, b) for a, b, _ in items]}"
         )
-    lst = (place["LISTIN"], place["LISTFILL"])
+    lst = (place["LISTIN"], place["LISTFILL"], place["REPFN"])
     argtab = place["WARG"] + buf_off
     dirtab = argtab + 3 * nargs
     tabs = (dirtab, argtab, place["WARG"], place["WREC"])
@@ -1580,8 +2099,12 @@ def apply(exe):
         place["LCELL"],
         place["NTH"],
         place["PKEY"],
+        descfn=place["DESCFN"],
+        descwrap=place["DESCFN"],
     )
+    nd = kc(NODESC)
     extra = [
+        (place["DESCTXT"], struct.pack(f"<{len(nd) + 5}H", 2, *nd, 0xFFFF, 0, 0x8005, 0xFFFF)),
         (place["PKEY"], pkeys),
         (place["WREC"], wtab[: 2 * nwarp]),
         (place["WARG"], bytes(buf_off) + wrg),
@@ -1608,6 +2131,20 @@ def apply(exe):
     w, _l2 = Q.asm(_count_fn(place["PSTFN"], place["SNAPFN"]), place["CNTFN"])
     Q.verify(w, place["CNTFN"])
     extra.append((place["CNTFN"], b"".join(x.to_bytes(4, "little") for x in w)))
+    ntab_eq, nadj_eq = _name_tab(exe)
+    desc_type = _type_str(exe)
+    desc_fns = [
+        ("REPFN", _rep_fn()),
+        ("DESCFN", _desc_fn(place["DLINESFN"], place["DDRAWFN"], place["DEQFN"], place["NTH"])),
+        ("DEQFN", _equip_lines_fn(desc_type, place["DQSTAT"])),
+        ("DQSTAT", _equip_stat_fn(ntab_eq, nadj_eq, kc(" ")[0], kc("+")[0], kc("-")[0])),
+        ("DLINESFN", _desc_lines_fn(desc_tab(exe), place["DESCTXT"])),
+        ("DDRAWFN", _desc_draw_fn()),
+    ]
+    for nm, t in desc_fns:
+        w, _l2 = Q.asm(t, place[nm])
+        Q.verify(w, place[nm])
+        extra.append((place[nm], b"".join(x.to_bytes(4, "little") for x in w)))
     w, _l2 = Q.asm(_snap_fn(place["PSTFN"]), place["SNAPFN"])
     Q.verify(w, place["SNAPFN"])
     extra.append((place["SNAPFN"], b"".join(x.to_bytes(4, "little") for x in w)))

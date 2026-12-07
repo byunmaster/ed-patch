@@ -47,8 +47,8 @@ def margins(txt, cols):
     return left, right
 
 
-def best_diff(txt, ncols=range(4, 30), lead_max=3):
-    """열 수·앞 반각 공백 수를 어떻게 골라도 줄일 수 없는 최소 여백 차(글이 창 안에 들어가는 조합만)."""
+def best_diff(txt, ncols=range(4, 30), lead_max=0):
+    """열 수를 어떻게 골라도 줄일 수 없는 최소 여백 차(글이 창 안에 들어가는 조합만). 앞 공백은 쓰지 않는다(`lead_max` 0) — 앞 공백 문안이 모델보다 일찍 잘렸다(12-07 마스터 캡처, `halfwidth.ITEM_MSG_PATCH` 주석)."""
     base = txt.lstrip(" ")
     best = None
     for c in ncols:

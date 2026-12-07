@@ -33,8 +33,9 @@ class TestQaList(unittest.TestCase):
             self.assertEqual(len(bytes.fromhex(a)), 3)
 
     def test_훅이_목록_모드를_부른다(self):
-        src = Q.hook_source(0x8005D5A8, 7, [], 0x8005C790, (0x800236C8, 0x8005D748))
+        src = Q.hook_source(0x8005D5A8, 7, [], 0x8005C790, (0x800236C8, 0x8005D748, 0x8005D800))
         self.assertIn("jal 0x800236c8", src)
+        self.assertIn("jal 0x8005d800", src)  # 방향키 자동 반복(REPFN) — 원판 메뉴와 같은 24 프레임 뒤 4프레임 간격
         self.assertIn("DOCLOSEV", src)
 
 
