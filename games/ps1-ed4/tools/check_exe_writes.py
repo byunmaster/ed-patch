@@ -74,6 +74,9 @@ def declared(orig):
     for tbl in uitext.RELOC:
         for r in exetab.find_base_refs(orig, tbl - H + T):
             words.update((T + r["lui"] * 4 - H, T + r["use"] * 4 - H))
+        for k in exetab.DERIVED_REFS.get(tbl - H + T, ()):  # 파생 기준 상수(표+k)
+            for r in exetab.find_base_refs(orig, tbl - H + T + k):
+                words.update((T + r["lui"] * 4 - H, T + r["use"] * 4 - H))
     # 글리프 배열(코드 0~arena 끝) — 한글·반각 글리프를 굽고 arena 가 표 단위를 받는다
     a_lo, a_hi = slots.arena_range()
     base0 = a_lo - slots.ARENA[0] * font.GLYPH_BYTES

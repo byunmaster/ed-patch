@@ -62,7 +62,7 @@ def generate():
                 main, merged = [*body[:-1], body[-1][: -len(sg)].rstrip()], True  # 서명이 본문 줄에 붙어 있다 → 떼어 별도 줄로
         words = " ".join(x for x in main if x)
         fits = B.reflow(t[0], list(main))[0] is not None
-        if fits and not merged:
+        if fits and not merged and not B.bad_break(main):
             continue
         for n in range(1, MAX_LINES + 1):
             lines, _why = B.reflow(t[0], [words] + [""] * (n - 1))
@@ -207,6 +207,20 @@ def _is_sig_slot(exe, T, ents, idx, sig, table):
     return txt.strip() == sig
 
 
+def _read_text(exe, a, inv):
+    """0xFFFF 까지 글자로 푼다 — 0 은 공백, 수 그리기 연산 `0xEEEE 하위 상위` 는 그 수(십진)."""
+    out = ""
+    while _u16(exe, a) != 0xFFFF:
+        w = _u16(exe, a)
+        if w == 0xEEEE:
+            out += str(_u16(exe, a + 2) + (_u16(exe, a + 4) << 16))
+            a += 6
+            continue
+        out += " " if w == 0 else inv.get(w, "?")
+        a += 2
+    return out
+
+
 def readback(exe, table):
     """{의뢰 번호: [요약, 본문 줄…]} — 구운 실행파일에서 의뢰 표와 문자열 표를 다시 읽어 글자로 푼다(0 채움은 공백)."""
     import halfwidth
@@ -225,11 +239,7 @@ def readback(exe, table):
         lines = []
         for k in range(a2 + 1):
             a = base + _u16(exe, base + 2 * (a1 + k))
-            ws = []
-            while _u16(exe, a) != 0xFFFF:
-                ws.append(_u16(exe, a))
-                a += 2
-            lines.append("".join(" " if w == 0 else inv.get(w, "?") for w in ws))
+            lines.append(_read_text(exe, a, inv))
         out[q] = lines
     return out
 
@@ -250,11 +260,7 @@ def readback_titles(exe, table):
         if not (1 <= a2 <= 8 and a0 <= N_ORIG + RESERVE):
             continue
         a = base + _u16(exe, base + 2 * a0)
-        ws = []
-        while _u16(exe, a) != 0xFFFF:
-            ws.append(_u16(exe, a))
-            a += 2
-        out[q] = "".join(" " if w == 0 else inv.get(w, "?") for w in ws)
+        out[q] = _read_text(exe, a, inv)
     return out
 
 

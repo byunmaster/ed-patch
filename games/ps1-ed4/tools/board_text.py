@@ -20,6 +20,8 @@ UI_PATH = os.path.join(common.ROOT, "ui_ed4.json")
 FRAG_PATH = os.path.join(common.ROOT, "ui_frag_ed4.json")
 TABLE = 0x72B88  # 문자열 포인터 표(u16 오프셋) — EXE 파일 오프셋
 QUESTS = 0x767D8  # 의뢰 표 8B 항목
+STR_N = 607  # 문자열 포인터 표 항목 수
+N_QUESTS = 124  # 의뢰 표의 의뢰 수(1~124) — 검사기 분모, 모자라면 게이트가 실패
 LIMIT = 192  # 16열 창 줄 폭(px) — 일본어 16자가 한 줄에 들어간다
 TERM = (0x0000, 0x8000, 0x8002, 0xFFFF)
 
@@ -48,11 +50,52 @@ class Board:
         a = TABLE + self.ptr[i]
         while self._w(a) == 0:
             a += 2
+        if self._w(a) == 0xEEEE:  # 수 그리기 연산으로 시작하는 문자열(의뢰 118 「15세부터18세 …」) — 값(두 워드)을 글자 수만큼 세어 이어 붙인다
+            return self._with_numbers(a)
         if a in self.ui:
             return a, "ui", self.ui[a]["kr"]
         if a in self.fr:
             return a, "fr", self.fr[a]["kr"]
         raise KeyError(f"의뢰 문자열 {i} @ {a:#x} 에 번역이 없다")
+
+    def _with_numbers(self, a):
+        """수 연산(0xEEEE 하위 상위) 과 조각(ui·frag 표)이 이어진 문자열 → (시작, 'ui', 합친 kr)."""
+        start, text = a, ""
+        while True:
+            if self._w(a) == 0xEEEE:
+                text += str(self._w(a + 2) + (self._w(a + 4) << 16))
+                a += 6
+                continue
+            row = self.ui.get(a) or self.fr.get(a)
+            n = 0
+            while self._w(a + 2 * n) not in TERM and self._w(a + 2 * n) & 0x8000 == 0:
+                n += 1
+            if row is None:
+                raise KeyError(f"의뢰 문자열 조각 @ {a:#x} 에 번역이 없다")
+            text += row["kr"]
+            term = self._w(a + 2 * n)
+            a += 2 * (n + 1)
+            if term != 0xEEEE:
+                return start, "ui", text
+            a -= 2  # 종결이 연산 표지 — 연산으로 이어진다
+
+    def pad(self, i):
+        """색인 i 문자열 앞의 0 워드 수(원판의 오른쪽 맞춤 채움)."""
+        a, n = TABLE + self.ptr[i], 0
+        while self._w(a) == 0:
+            a += 2
+            n += 1
+        return n
+
+    def final(self, q, a1, a2):
+        """화면에 나가는 줄 — 4줄 안(`board4_ed4.json`)이 켜져 있고 이 의뢰가 거기 있으면 그 줄(서명은 따로), 아니면 표대로. [요약, 본문…]"""
+        import board4
+
+        t = self.texts(a1, a2)
+        spec = board4.load().get(q) if board4.enabled() else None
+        if spec is None:  # 원판 문자열 앞의 0 워드(빈 칸 채움)는 번역 뒤에도 남아 줄을 오른쪽으로 민다(「자세히는 얀크에게.」 — 의뢰 4·12·21·66·…) — 폭에 센다
+            return [" " * self.pad(a1 + k) + x for k, x in enumerate(t)]
+        return [t[0], *spec["lines"], *([spec["sig"]] if spec.get("sig") else [])]
 
     def quests(self):
         """[(의뢰 번호, 시작 색인 a1, 본문 줄 수 a2, 보상액)] — 표 항목이 유효한 것."""
@@ -60,12 +103,17 @@ class Board:
         for q in range(1, 125):
             v, b, _c, _d = struct.unpack_from("<HhHH", self.exe, QUESTS + 8 * q)
             a1, a2 = (v & 0xFFF) + 1, (v >> 12) - 2
-            if 1 <= a2 <= 8 and a1 <= 560:
+            if 1 <= a2 <= 8 and a1 + a2 < STR_N:  # 🔴 문자열 표 끝(607)까지 — 옛 `a1 <= 560` 이 의뢰 117~124 를 통째로 빠뜨렸다(12-03)
                 out.append((q, a1, a2, b))
         return out
 
     def texts(self, a1, a2):
         return [self.slot(a1 + k)[2] for k in range(a2 + 1)]  # [요약, 본문…]
+
+
+def bad_break(lines):
+    """줄 머리가 「씨…」 — 앞 줄 끝 이름과 떨어진 것."""
+    return any(x.startswith(("씨", "동굴")) for x in lines[1:] if x)
 
 
 SENT_END = (".", "?", "!", "…")
@@ -97,6 +145,8 @@ def reflow(summary, body, limit=LIMIT):
         return px(" ".join(words[a:b]))
 
     def edge(b):  # 낱말 b 앞에서 끊는 값
+        if words[b].startswith(("씨", "동굴")):  # 이름 뒤의 「동굴」도 한 줄에(「바딘 / 동굴에서」 12-03)
+            return 1000
         if b in orig:
             return 0
         return 1 if words[b - 1].endswith(SENT_END) else 8
@@ -159,7 +209,7 @@ def violations(board, limit=LIMIT):
     """[(의뢰 번호, 사유)] — 줄이 폭을 넘어 접히는 의뢰(요약·본문 어느 줄이든)."""
     bad = []
     for q, a1, a2, _b in board.quests():
-        for k, t in enumerate(board.texts(a1, a2)):
+        for k, t in enumerate(board.final(q, a1, a2)):
             if px(t) > limit:
                 bad.append(
                     (q, f"{'요약' if k == 0 else f'본문 {k}'} {px(t)}px > {limit}px 「{t}」")

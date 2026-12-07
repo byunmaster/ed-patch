@@ -221,6 +221,7 @@ def _pad(table):
     return (table or hangul.load())[" "]
 
 
+SIGNED_OFF = {0x06E250: 0x7FFF}  # 오프셋을 부호 있는 16비트로 읽는 표(마법 설명 창 — 12-03)
 ITEM_TBL = 0x000A38  # 🔴 아이템 메뉴 구조체 — 스택에 복사해 읽는 자료라 제자리·arena 로 못 옮긴다 → 둘째 동굴로 통째로(`halfwidth.patch_hx`, 사용처 패치)
 ITEM_BLOB = bytearray()  # 새 구조체 바이트(표 u16 N개 + 단위들) — 둘째 동굴 `ITEM_STRUCT` 에 쓴다
 ARENA_FREE = []  # [(시작, 끝)] — `apply` 가 끝난 뒤 글리프 arena 두 조각에 남은 빈자리(파일 오프셋). 게시판 4줄 안이 새 문자열을 둔다
@@ -328,7 +329,7 @@ def apply(exe, table=None):
             for dk, dead in enumerate(dead_segs):  # 🔴 먼저 옮긴 표의 죽은 u16 배열이 있으면 뺀 단위들은 거기에(새 표만 첫 자리) — 첫 자리를 아낀다
                 try:
                     out, end, _moved = exetab.relocate_units(
-                        bytes(exe), tbl, base, cnt, m, cursors[0], pad_code=pad, units_off=dead[2]
+                        bytes(exe), tbl, base, cnt, m, cursors[0], pad_code=pad, units_off=dead[2], max_off=SIGNED_OFF.get(tbl, 0xFFFF)
                     )
                 except exetab.ExeTextError as e2:
                     last = e2
@@ -349,7 +350,7 @@ def apply(exe, table=None):
                 seg = segs[k]
                 try:
                     out, end, _moved = exetab.relocate_units(
-                        bytes(exe), tbl, base, cnt, m, cursors[k], pad_code=pad, reserve=_reserve(tbl)
+                        bytes(exe), tbl, base, cnt, m, cursors[k], pad_code=pad, reserve=_reserve(tbl), max_off=SIGNED_OFF.get(tbl, 0xFFFF)
                     )
                 except exetab.ExeTextError as e2:
                     last = e2

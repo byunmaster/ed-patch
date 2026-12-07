@@ -409,7 +409,7 @@ def write_in_place(data, off, old_codes, term, new_codes, pad_code=None):
 # ⚠ 단위를 어디까지로 보나는 규칙이다(추정): 머리 종결이 0 이면 `0x8000`/`0x8002` 가 나올 때까지 이어 보고, 안 나오면 머리 하나로 본다
 #   (이름 표처럼 종결이 늘 0 인 표 뒤 빈틈 문자열을 단위로 삼키지 않으려는 안전장치). 다음 표 항목 시작을 만나면 거기서 끊는다.
 LIST_END = 0x8002
-LIST_CONT = (0x0000, 0x8000)
+LIST_CONT = (0x0000, 0x8000, 0xEEEE)  # 0xEEEE = 수 그리기 연산 — 다음 두 워드(값)가 같은 문자열이다. 단위를 여기서 끊으면 재배치 때 연산과 값 사이에 빈 칸이 끼어 값이 0xF0000 으로 읽힌다(12-03 의뢰 118 제목 「983040세부터」)
 
 
 def unit_at(data, off, entry_starts, limit=40):
@@ -570,8 +570,13 @@ def _unit_bytes(u, edits):
     return out
 
 
+# 🔴 파생 기준 상수 — 표 시작이 아니라 **시작+k**(k 음수 가능) 를 만드는 `lui+addiu`(12-03: 마법 설명 창 분기 `0x80023F2C` 가 `표+6`(항목 3 자리)을 만들고 delay 슬롯에서 `-6` 으로 표 시작을 되찾는다).
+# 마법 종류별 설명 줄 고르기: id<10 → 표+6(줄 id+3) · id≥70 → 표−0x60(줄 id−48, 이어서 +0x60 으로 표 시작을 되찾는다). 표 시작 상수만 고치면 이 길은 옛 자리(죽은 사본)를 읽는다 — 컨퓨전 등 「특수마법」 설명이 앞 12글자 없이 「빠뜨린다.」만 보였다(원판은 전문). {옛 표 RAM: (k, …)}
+DERIVED_REFS = {0x8007DA50: (6, -0x60)}
+
+
 def relocate_units(
-    data, tbl, base, n, edits, dest_off, pad_code=None, units_off=None, force_all=False, patch_refs=True, reserve=0
+    data, tbl, base, n, edits, dest_off, pad_code=None, units_off=None, force_all=False, patch_refs=True, reserve=0, max_off=0xFFFF
 ):
     """표를 `dest_off`(파일 오프셋)로 옮긴다 — **넘치는 칸에서 필요한 만큼의 단위만** 새 자리로 빼고 나머지는 제자리에서 다시 싼다.
 
@@ -635,7 +640,7 @@ def relocate_units(
     vals = []
     for x in ents:
         v = placed[base + x] - new_base
-        if not 0 <= v <= 0xFFFF:
+        if not 0 <= v <= max_off:  # 🔴 엔진이 오프셋을 **부호 있는 16비트**로 읽는 표(마법 설명 0x6E250 — `sll 16; sra 16`)는 0x7FFF 까지만 — 넘으면 음수가 돼 엉뚱한 자리를 읽는다(12-03: 줄 12·14 가 쓰레기)
             raise ExeTextError(
                 f"표 0x{tbl:X}: 새 기준에서 0x{placed[base + x]:X} 까지 {v} 바이트 — u16 을 넘는다"
             )
@@ -644,7 +649,11 @@ def relocate_units(
     if not patch_refs:
         return bytes(out), cur, moved
     res = patch_base_refs(bytes(out), refs, ram_new)
+    for k in DERIVED_REFS.get(ram_old, ()):
+        res = patch_base_refs(res, find_base_refs(res, ram_old + k), ram_new + k)
     left = find_base_refs(res, ram_old) if ram_new != ram_old else []
+    for k in DERIVED_REFS.get(ram_old, ()):
+        left += find_base_refs(res, ram_old + k) if ram_new != ram_old else []
     if left:  # 🔴 게이트 — 옛 표 기준 상수가 코드에 남으면 그 길은 죽은 배열(다른 표의 단위가 앉는다)을 읽는다(11-07: 분기 뒤 둘째 `addiu` 둘을 놓쳤다)
         raise ExeTextError(
             f"표 0x{tbl:X}: 옛 기준 상수가 코드에 남았다 {[hex(x['use'] * 4 - 0x800 + 0x80010000) for x in left[:4]]}"
