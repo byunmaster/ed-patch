@@ -5,7 +5,7 @@
 
 | 트랙    | 뜻                                     | 게임 |
 | ------- | -------------------------------------- | ---- |
-| **kr**  | 일본 원판 한글 번역 패치               | `ps1-ed1+2`(v1.0.0 배포 · 라운드 졸업, 핫픽스만) · `ps1-ed3` · `ss-ed1+2` · `ss-ed3` · `pce-ed1` · `sfc-ed1` · `md-ed1` · `pc98-ed1`(레트로 PC 라운드) |
+| **kr**  | 일본 원판 한글 번역 패치               | `ps1-ed1+2`(v1.2.0 배포 · 라운드 졸업, 핫픽스만) · `ps1-ed3` · `ps1-ed4` · `ss-ed1+2` · `ss-ed3` · `pce-ed1` · `pce-ed2` · `sfc-ed1` · `sfc-ed2` · `md-ed1` · `md-ed2` · `pc98-ed1`(레트로 PC 라운드) |
 | **fix** | 국내 정발판의 이식 결함 복원(버그픽스) | `dos-ed2`(v1.0.0) |
 | **mod** | 기능 개조                              | (없음) |
 
@@ -111,6 +111,7 @@ patcher/            웹 패처 — index.html.tmpl · build.py(games/*/patches/*
 docs/               레퍼런스·공개 체크리스트·소장 컬렉션
                     └ patcher-checklist.md = **안전장치 열넷**(플랫폼 무관, 새 게임의 출발점)
                     └ manager.md · manager-log.md = **관리자 세션** 규약과 회차 기록
+                    └ debug-mode.md = **디버그 모드 전 기종 공통 규칙**(진입·줄 순서·기능·커서 — 최종 판정만)
 originals/<지역>/   원본 디스크·정발판 (gitignore, 소장자 제공 — originals/README.md)
 vendor/             emucap 등 서드파티 (gitignore, 읽기 전용)
 ```
