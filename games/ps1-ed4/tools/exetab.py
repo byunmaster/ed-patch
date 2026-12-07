@@ -9,6 +9,7 @@ UI 문자열을 출력하는 함수(`0x80017334`)의 호출자 60곳은 대부�
    다음 문자열로 이어 읽는 순차 스캔 목록」이 빈 문자열을 목록 끝으로 읽어 줄이 잘린다(ED3 실측 09-26).
 """
 
+import hashlib
 import struct
 
 TERM_ZERO = 0x0000
@@ -116,11 +117,60 @@ def table_at(data, base, cm, min_n=4):
     return n if good >= n * 0.5 else None
 
 
+_SCAN_MEMO = {}
+_SELF_SHA = hashlib.sha1(open(__file__, "rb").read()).hexdigest()  # 이 파일 코드가 바뀌면 메모는 다른 입력이다(스캔 규격이 전부 이 파일 안에 있다)
+
+
+def _memo_path(key):
+    import os
+
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "work", "memo")
+    return os.path.join(root, "scan_tables-" + key.hex()[:40] + ".json")
+
+
 def scan_tables(data, cm, min_n=4):
     """실행파일 전체에서 규격에 맞는 표를 찾는다 — 구역 라벨에 기대지 않는다.
 
     ⚠ 짧은 표는 우연히 맞을 수 있어 `min_n` 아래는 안 본다.
+    게이트는 같은 원판 실행파일로 프로세스마다 이 스캔(~11초)을 되풀이하므로, 입력 지문(바이트 sha1 · 코드표 내용 · min_n · 이 파일 코드 sha1)이
+    같을 때만 결과를 재사용한다 — 프로세스 안 메모 + 워크트리 `work/memo/` 디스크 메모(지워도 된다 — 다시 계산한다). 호출마다 사본을 돌려준다.
     """
+    key = hashlib.sha1(
+        b"|".join(
+            [
+                hashlib.sha1(bytes(data)).digest(),
+                hashlib.sha1(repr(sorted(cm.items())).encode()).digest(),
+                str(min_n).encode(),
+                _SELF_SHA.encode(),
+            ]
+        )
+    ).digest()
+    if key not in _SCAN_MEMO:
+        import json
+        import os
+
+        path = _memo_path(key)
+        got = None
+        try:
+            with open(path, encoding="utf-8") as f:
+                got = json.load(f)
+        except (OSError, ValueError):
+            got = None
+        if got is None:
+            got = _scan_tables(data, cm, min_n)
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                tmp = f"{path}.{os.getpid()}.tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(got, f)
+                os.replace(tmp, path)
+            except OSError:
+                pass  # 메모는 덤이다 — 못 써도 결과는 같다
+        _SCAN_MEMO[key] = got
+    return [dict(t) for t in _SCAN_MEMO[key]]
+
+
+def _scan_tables(data, cm, min_n):
     out = []
     base = 0
     while base + 2 <= len(data):

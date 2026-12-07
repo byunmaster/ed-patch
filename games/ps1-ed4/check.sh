@@ -16,12 +16,15 @@ fail=0
 # ⚠ 파이프는 종료 코드를 먹는다 — 출력을 먼저 받고 종료 코드를 따로 본다.
 run() {
   _tail=$1; shift
+  _t0=$(date +%s)
   _out=$("$@" 2>&1) && _rc=0 || _rc=$?
+  _dt=$(( $(date +%s) - _t0 ))
   _n=$(printf '%s\n' "$_out" | wc -l)
   if [ "$_tail" -gt 0 ] && [ "$_n" -gt "$_tail" ]; then
     printf '%s\n' "$_out" | head -n $((_n - _tail)) | grep '🔴' | sed 's/^/   /' || true
     printf '%s\n' "$_out" | tail -"$_tail" | sed 's/^/   /'
   else printf '%s\n' "$_out" | sed 's/^/   /'; fi
+  printf '   ⏱ %ss\n' "$_dt"
   [ "$_rc" -eq 0 ] || fail=1
 }
 
@@ -51,10 +54,9 @@ run 0 "$PY" "$G/tools/check_determinism.py" --probe
 echo "  ── 쓰기 가드 (무변경 구간·선언 안 된 파일·없는 조각은 막히고 *.failed 가 남는다)"
 run 0 "$PY" "$G/tools/check_guard.py"
 
-echo "  ── 재삽입 시험 (같은 크기 · 길이 변경 — 되읽기·안 건드린 조각·글리프)"
-run 3 env ED_BUILD_TAG=test-gate-same "$PY" "$G/tools/probe.py" --mode same
+echo "  ── 재삽입 시험 (길이 변경 — 되읽기·안 건드린 조각·글리프. 같은 크기 모드는 위 결정성 --probe 가 두 번 굽는 그 빌드다 — 같은 입력을 또 굽지 않는다)"
 run 3 env ED_BUILD_TAG=test-gate-resize "$PY" "$G/tools/probe.py" --mode resize
-rm -rf "$G/work/build/test-gate-same" "$G/work/build/test-gate-resize"
+rm -rf "$G/work/build/test-gate-resize"
 
 echo "  ── 화면 일본어 잔존 (대본, 기준선 래칫)"
 run 0 "$PY" "$G/tools/check_jp_left.py"

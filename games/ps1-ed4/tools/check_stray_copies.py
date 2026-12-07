@@ -14,6 +14,8 @@
 
 import argparse
 import os
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
 import sys
 
 import numpy as np
@@ -103,6 +105,30 @@ def needles():
     return out, keep
 
 
+_SCAN = {}  # find() 가 fork 전에 채운다 — 자식 프로세스가 같은 memmap·표를 그대로 본다
+
+
+def _scan(sh):
+    """한 정렬(shift)의 후보를 센다 → [(바늘, 오프셋)]."""
+    data, tab, kset, by8 = _SCAN["data"], _SCAN["tab"], _SCAN["kset"], _SCAN["by8"]
+    mul, sh38 = _SCAN["mul"], _SCAN["sh38"]
+    n = len(data)
+    got = []
+    m = (n - sh) // 8
+    view = data[sh : sh + m * 8].view("<u8")
+    for lo in range(0, m, 1 << 24):
+        chunk = view[lo : lo + (1 << 24)]
+        cand = np.nonzero(tab[((chunk * mul) >> sh38).astype(np.int64)])[0]
+        for pos in cand:
+            if int(chunk[pos]) not in kset:
+                continue
+            at = sh + (lo + int(pos)) * 8
+            for b in by8[int(chunk[pos]).to_bytes(8, "little")]:
+                if bytes(data[at : at + len(b)]) == b:
+                    got.append((b, at))
+    return got
+
+
 def find(data, ndl):
     """데이터에서 바늘의 모든 출현 위치 {바이트: [오프셋]} — 앞 8B 를 u64 로 해시 표에 걸러 전체 비교로 확인(멤버 시작 바이트가 홀수일 수 있어 8정렬 전부)."""
     by8 = {}
@@ -114,21 +140,14 @@ def find(data, ndl):
     tab = np.zeros(1 << 26, dtype=bool)
     tab[((keys * mul) >> sh38).astype(np.int64)] = True
     kset = {int(k) for k in keys}
+    _SCAN.update(data=data, tab=tab, kset=kset, by8=by8, mul=mul, sh38=sh38)
     hits = {}
-    n = len(data)
-    for sh in range(8):
-        m = (n - sh) // 8
-        view = data[sh : sh + m * 8].view("<u8")
-        for lo in range(0, m, 1 << 24):
-            chunk = view[lo : lo + (1 << 24)]
-            cand = np.nonzero(tab[((chunk * mul) >> sh38).astype(np.int64)])[0]
-            for pos in cand:
-                if int(chunk[pos]) not in kset:
-                    continue
-                at = sh + (lo + int(pos)) * 8
-                for b in by8[int(chunk[pos]).to_bytes(8, "little")]:
-                    if bytes(data[at : at + len(b)]) == b:
-                        hits.setdefault(b, []).append(at)
+    with ProcessPoolExecutor(
+        max_workers=min(8, os.cpu_count() or 1), mp_context=multiprocessing.get_context("fork")
+    ) as ex:
+        for got in ex.map(_scan, range(8)):
+            for b, at in got:
+                hits.setdefault(b, []).append(at)
     return hits
 
 

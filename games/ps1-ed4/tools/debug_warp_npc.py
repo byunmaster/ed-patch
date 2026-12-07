@@ -39,9 +39,13 @@ def npcs(e, n=40):
     return out
 
 
-def teleport(e, x, y):
+def teleport(e, x, y, z=None):
     for a in PLAYER:
         e.poke(a, struct.pack("<hh", x, y))
+    if (
+        z is not None
+    ):  # 높이(z)가 다르면 말이 안 걸린다(11-27 — 전투 「공격」과 같은 규칙) — 영웅 z 를 NPC z 와 같게
+        e.poke(PLAYER[0] + 4, struct.pack("<h", z))
     e.run(90)
 
 
@@ -71,7 +75,7 @@ def main():
         ):
             e.load(here)
             e.run(1)
-            teleport(e, x + dx, y + dy)
+            teleport(e, x + dx, y + dy, struct.unpack("<h", e.peek(NPC0 + i * STRIDE + 4, 2))[0])
             e.press(mv, 12, 6)
             pre = f"{out}/pre.png"
             e.shot(pre)

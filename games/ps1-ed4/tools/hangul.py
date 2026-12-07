@@ -32,17 +32,39 @@ def half_codes():
     return [SPACE_CODE, *load_half().values()]
 
 
+_load_cache = {}
+
+
+def _sig():
+    """정본 파일 둘의 (경로·크기·mtime) — 파일이 바뀌면 캐시가 낡은 것으로 본다."""
+    out = []
+    for p in (MAP_PATH, HALF_PATH):
+        st = os.stat(p)
+        out.append((p, st.st_size, st.st_mtime_ns))
+    return tuple(out)
+
+
 def load():
-    """{글자: 코드} — 자리 정본(한글 + 반각). 폰트 밖·중복 코드면 실패."""
+    """{글자: 코드} — 자리 정본(한글 + 반각). 폰트 밖·중복 코드면 실패.
+
+    같은 프로세스에서 수만 번 불리므로(조각마다 `encode`) 검증한 결과를 파일 지문이 같을 때만 재사용한다 — 호출마다 새 dict 를 돌려준다.
+    """
+    sig = _sig()
+    hit = _load_cache.get("v")
+    if hit is not None and hit[0] == sig:
+        return dict(hit[1])
     with open(MAP_PATH, encoding="utf-8") as f:
         doc = json.load(f)
     half = load_half()
     chars, codes = doc["chars"] + list(half), doc["codes"] + list(half.values())
     if len(chars) != len(codes) or len(set(codes)) != len(codes) or len(set(chars)) != len(chars):
         raise ValueError("글리프 자리 정본이 어긋났다(길이·중복)")
-    if any(not 0 <= c < font.font_slots() for c in codes):
+    slots = font.font_slots()
+    if any(not 0 <= c < slots for c in codes):
         raise ValueError("글리프 자리 정본에 폰트 밖 코드가 있다")
-    return dict(zip(chars, codes, strict=True))
+    table = dict(zip(chars, codes, strict=True))
+    _load_cache["v"] = (sig, table)
+    return dict(table)
 
 
 # 번역 문안이 쓰는 글자 → 원본 코드표의 같은 글리프(규칙 1-2: 물결표는 전각 `～`)
@@ -50,10 +72,15 @@ ALIAS = {"～": "〜", "·": "・"}
 
 
 def reverse_charmap():
-    rev = {ch: c for c, ch in textenc.charmap().items()}
+    cm = textenc.charmap()
+    hit = _load_cache.get("r")
+    if hit is not None and hit[0] is cm and hit[1] == len(cm):
+        return dict(hit[2])
+    rev = {ch: c for c, ch in cm.items()}
     for ch, orig in ALIAS.items():
         rev.setdefault(ch, rev[orig])
-    return rev
+    _load_cache["r"] = (cm, len(cm), rev)
+    return dict(rev)
 
 
 def encode(text, table=None):
