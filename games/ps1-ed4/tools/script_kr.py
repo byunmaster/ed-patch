@@ -31,6 +31,7 @@ import common
 import josa_build
 import reinsert
 import rigidflow
+import sameline
 import textenc
 import typeset
 
@@ -176,6 +177,7 @@ def page_plan(mem, rows, *, table=None):
     """({조각 색인: 새 문안}, [사유…]) — 쪽 단위로 조판한 결과. 번역이 덜 된 쪽은 건너뛴다."""
     segs = reinsert.member_segments(mem)
     out, notes = {}, []
+    rigid = set()
     for mi, msg in enumerate(typeset.windows(mem)):
         for pi, pg in enumerate(msg):
             texts = []
@@ -188,11 +190,18 @@ def page_plan(mem, rows, *, table=None):
                 else:
                     ok = False
                     break
-            if not ok or not any(t.strip() for t in texts):
+            if not ok:
+                continue
+            if not any(t.strip() for t in texts):
+                # 공백만인 쪽 — 표지판 이어지는 줄 들여쓰기(원판 빈 칸 세 개)는 그대로 쓴다(빈 쪽은 건너뛴다)
+                for i, t in zip(pg, texts, strict=True):
+                    if t:
+                        out[i] = t
                 continue
             try:
                 if getattr(pg, "rigid", False) or any(rows.get(i, {}).get("fix") for i in pg):
                     new = typeset.rigid_segments(josa_build.rigid(texts))
+                    rigid.update(pg)
                 else:
                     flex = josa_build.flex(texts, lead=True)
                     rules = not typeset.is_listish(texts)
@@ -236,6 +245,8 @@ def page_plan(mem, rows, *, table=None):
     for i, row in rows.items():
         if row.get("pad") and i in out:
             out[i] = out[i] + " " * row["pad"]
+    # 🔴 같은 줄로 이어지는 조각(출력 사이 연산 없음)의 누적 폭 — 낱말 속 접힘·접힌 줄 머리 공백·앞 조각과 붙음을 공백으로 고친다(`sameline`, 12-05 정적 전수)
+    sameline.fix(mem, out, rigid)
     return out, notes
 
 
