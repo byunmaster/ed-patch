@@ -491,6 +491,7 @@ cnorm:
 FRONT_SITE = 0x80084C38  # 오브젝트 그리기의 깊이 읽기 `lh v1,0x1e($fp)`(정렬 표 칸 = 0x1f8 − 깊이, 다음 워드 `addiu a0,zero,0x1f8` 는 지연 칸에서 그대로 돈다)
 FRONT_STUB = KSTUB + 0x100
 FRONT_DEPTH = 0x80
+DESC_STUB = 0x8000CD00  # 디버그 아이템 목록 설명창 루틴(apply 안 DESC_SRC)
 HEAD_STUB = 0x8000FA00  # 주인공(t0)이 「벽 속 칸」에 서 있나 — 선 칸(x, 화면 줄 y)의 복셀 열에서 발 높이 바로 위 두 칸 중 하나라도 단단하면(머리 둘 자리가 없다 = 원판이 못 서는 칸) t4 에 1 을 더한다. t4~t9 만 쓴다(v0·v1 보존)
 HEAD_SRC = """
  lh t5,6(t0)
@@ -1297,7 +1298,7 @@ def _w(*ws):
     return b"".join(struct.pack("<I", w) for w in ws)
 
 
-def _clone(exe, base, n, xywh, str_addr, disp_addr, lr=None, scroll=None):
+def _clone(exe, base, n, xywh, str_addr, disp_addr, lr=None, scroll=None, frame=None, cancel=None):
     """원판 시스템 창 함수의 복사본(줄 수 n · 창 x y w · 문자열 목록 · 분배기 주소를 바꾼 것)."""
     sp = E._off(SYS_FN)
     code = bytearray(exe[sp : sp + SYS_LEN])
@@ -1359,6 +1360,12 @@ def _clone(exe, base, n, xywh, str_addr, disp_addr, lr=None, scroll=None):
         assert get(0x80033F30) == 0xA7C00016 and get(0x80033F48) == 0x24020000 + n - 1
         put(0x80033F30, [0x0C000000 | ((scroll[0] >> 2) & 0x3FFFFFF)])
         put(0x80033F48, [0x0C000000 | ((scroll[1] >> 2) & 0x3FFFFFF)])
+    if frame:  # 프레임 고리 끝(`j 고리 머리`) → 우리 루틴(끝에서 고리 머리로 돌아간다)
+        assert get(0x80033F50) >> 26 == 2
+        put(0x80033F50, [0x08000000 | ((frame >> 2) & 0x3FFFFFF)])
+    if cancel:  # ✕ 로 닫는 길의 효과음 호출 → 우리 루틴(설명창을 닫고 효과음으로 이어 간다)
+        assert get(0x80033DE4) == 0x0C000000 | ((0x80015798 >> 2) & 0x3FFFFFF)
+        put(0x80033DE4, [0x0C000000 | ((cancel >> 2) & 0x3FFFFFF)])
     return bytes(code)
 
 
@@ -1880,6 +1887,180 @@ xn:
     E.verify(words2, M2_ASM)
     asm2 = _w(*words2)
     assert len(asm2) <= M2_STR - M2_ASM, f"워프 창 분배기가 자리를 넘었다 {len(asm2)}B"
+    # ── 아이템 목록 설명창(마스터 12-07) — 커서 줄이 바뀐 프레임에 원판 도구 「보기」 그리기(0x80021A64)를 불러 아래 창에 이름·설명을 띄운다. 창 번호+1 = 0x8438 · 마지막 줄+1 = 0x843A · 아이템 번호 = 0x843C
+    # 책(사피·검사교본, 번호 108~119) 본문 = 원판 책 읽기(0x8002390C)가 쓰는 본문 그리기 0x80022C90(창, 본문, 표) — 본문 기준·표 주소는 **구운 실행파일의 명령에서** 읽는다(읽을거리 풀을 옮기면 달라진다)
+    def _la(a):
+        w1, w2 = struct.unpack_from("<2I", exe, E._off(a))
+        assert w1 >> 26 == 0x0F and w2 >> 26 == 0x09, f"책 본문 주소 명령이 다르다 {a:#x}"
+        return ((w1 & 0xFFFF) << 16) + ((w2 & 0xFFFF) ^ 0x8000) - 0x8000
+
+    _bk_txt, _bk_tab = _la(0x80023C28), _la(0x80023C40)
+    DESC_SRC = f"""
+ lui t0,0x8001
+ lw t1,{wb(IDX)}(t0)
+ lh t2,0x16(fp)
+ lui t3,0x8000
+ ori t3,t3,0x8438
+ addu t1,t1,t2
+ lh t4,2(t3)
+ addiu t5,t1,1
+ beq t4,t5,dout
+ nop
+ sh t5,2(t3)
+ sll t1,t1,1
+ lui t6,{M3_VALID >> 16:#x}
+ ori t6,t6,{M3_VALID & 0xFFFF:#x}
+ addu t6,t6,t1
+ lhu t6,0(t6)
+ lh t4,0(t3)
+ addiu t6,t6,1
+ sh t6,4(t3)
+ addiu sp,sp,-16
+ bne t4,zero,dhave
+ nop
+ addiu a0,zero,4
+ addiu a1,zero,0x9e
+ addiu a2,zero,0x18
+ jal 0x800174a0
+ addiu a3,zero,4
+ lui t3,0x8000
+ ori t3,t3,0x8438
+ addiu t4,v0,1
+ sh t4,0(t3)
+dhave:
+ addiu t4,t4,-1
+ sll t5,t4,1
+ addu t5,t5,t4
+ sll t7,t5,2
+ subu t7,t7,t4
+ sll t7,t7,1
+ lui a0,0x801d
+ addiu a0,a0,0x6498
+ addu a0,a0,t7
+ jal 0x80016a48
+ sw a0,0(sp)
+ lw a1,0(sp)
+ lui t3,0x8000
+ ori t3,t3,0x8438
+ sh zero,0x12(a1)
+ sh zero,0x14(a1)
+ ori t5,zero,1
+ sb t5,6(t3)
+ lhu a0,4(t3)
+ jal 0x80021a64
+ nop
+ lui t3,0x8000
+ ori t3,t3,0x8438
+ lhu t6,4(t3)
+ nop
+ addiu t7,t6,-108
+ sltiu t8,t7,12
+ beq t8,zero,dnb
+ nop
+ lui a1,{_bk_txt >> 16:#x}
+ ori a1,a1,{_bk_txt & 0xFFFF:#x}
+ addiu t8,t6,-116
+ sltiu t8,t8,3
+ bne t8,zero,dbk
+ nop
+ sll t7,t7,1
+ lui t8,0x8001
+ addiu t8,t8,0x218
+ addu t8,t8,t7
+ lhu t8,0(t8)
+ nop
+ sll t8,t8,1
+ addu a1,a1,t8
+dbk:
+ lw a0,0(sp)
+ lui a2,{_bk_tab >> 16:#x}
+ jal 0x80022c90
+ ori a2,a2,{_bk_tab & 0xFFFF:#x}
+dnb:
+ lui t3,0x8000
+ ori t3,t3,0x8438
+ sb zero,6(t3)
+ lui t0,0x801d
+ sw zero,-0x2dbc(t0)
+ sw zero,-0x2dc0(t0)
+ addiu sp,sp,16
+dout:
+ j {M3 + (0x80033D6C - SYS_FN):#x}
+ nop
+dclose:
+ lui t3,0x8000
+ ori t3,t3,0x8438
+ lh t4,0(t3)
+ sh zero,2(t3)
+ beq t4,zero,dc1
+ sh zero,0(t3)
+ addiu sp,sp,-8
+ sw ra,0(sp)
+ jal 0x800181dc
+ addiu a0,t4,-1
+ lw ra,0(sp)
+ nop
+ addiu sp,sp,8
+dc1:
+ addiu a0,zero,4
+ j 0x80015798
+ addiu a1,zero,1
+dwait:
+ lui t0,0x8000
+ ori t0,t0,0x8438
+ lbu t1,6(t0)
+ nop
+ bne t1,zero,dcut
+ nop
+ j 0x800184d0
+ nop
+dcut:
+ move sp,fp
+ lw ra,0xa8(sp)
+ lw s0,0xa0(sp)
+ lw fp,0xa4(sp)
+ nop
+ jr ra
+ addiu sp,sp,0xb0
+dwait2:
+ lui t0,0x8000
+ ori t0,t0,0x8438
+ lbu t1,6(t0)
+ nop
+ bne t1,zero,dcut2
+ nop
+ j 0x800184d0
+ nop
+dcut2:
+ move sp,fp
+ lw ra,0x2c(sp)
+ lw fp,0x28(sp)
+ nop
+ jr ra
+ addiu sp,sp,0x30
+dfr:
+ lui t0,0x8000
+ ori t0,t0,0x8438
+ lbu t1,6(t0)
+ nop
+ bne t1,zero,dfr1
+ nop
+ j 0x80085c24
+ nop
+dfr1:
+ jr ra
+ nop
+"""
+    _desc_words, _desc_lab = E.asm(DESC_SRC, DESC_STUB)
+    E.verify(_desc_words, DESC_STUB)
+    # 원판 설명 그리기(0x80021A64) 안의 「쪽 넘김 기다리기」 호출(0x80022A74) → 우리 판별(목록 설명창이 부른 중이면 거기서 함수를 끝낸다 = 쪽 넘김 앞에서 자름, 책은 첫 장만)
+    E._expect(exe, 0x80022A74, (0x0C000000 | ((0x800184D0 >> 2) & 0x3FFFFFF),), "설명 쪽 넘김 기다리기 호출")
+    struct.pack_into("<I", exe, E._off(0x80022A74), 0x0C000000 | ((_desc_lab["dwait"] >> 2) & 0x3FFFFFF))
+    E._expect(exe, 0x80022D98, (0x0C000000 | ((0x800184D0 >> 2) & 0x3FFFFFF),), "책 본문 쪽 넘김 기다리기 호출")
+    struct.pack_into("<I", exe, E._off(0x80022D98), 0x0C000000 | ((_desc_lab["dwait2"] >> 2) & 0x3FFFFFF))
+    for _a in (0x80022D7C, 0x80023120):  # 본문 그리기의 타자 지연(프레임 기다리기) — 목록이 부르는 중이면 건너뛰어 한 번에 그린다
+        E._expect(exe, _a, (0x0C000000 | ((0x80085C24 >> 2) & 0x3FFFFFF),), "책 본문 타자 지연 호출")
+        struct.pack_into("<I", exe, E._off(_a), 0x0C000000 | ((_desc_lab["dfr"] >> 2) & 0x3FFFFFF))
     # ── 복사본 둘
     clone1 = _clone(exe, M1, n1, M1_XYWH, M1_STR, M1_ASM)
     clone2 = _clone(exe, M2, n2, M2_XYWH, M2_STR, M2_ASM)
@@ -1892,6 +2073,8 @@ xn:
         M3_ASM,
         lr=(lab3["adjl"], lab3["adjr"]),
         scroll=(lab3["scru"], lab3["scrd"]),
+        frame=DESC_STUB,
+        cancel=_desc_lab["dclose"],
     )
 
     # ── 시스템 창(원판 함수) 5줄 + 진입
@@ -2074,6 +2257,8 @@ mh1:
     seg7 = _w(*words8)
     assert len(seg7) <= CHK_STUB - H_STUB, f"지형 높이 대리인이 단차 대리인 자리를 넘었다 {len(seg7)}B"
     seg7 = seg7.ljust(CHK_STUB - H_STUB, b"\0") + _w(*wordsv)
+    assert len(seg7) <= DESC_STUB - H_STUB
+    seg7 = seg7.ljust(DESC_STUB - H_STUB, b"\0") + _w(*_desc_words)
     assert len(seg7) <= M4_ASM - H_STUB, f"M2 뒤 빈 자리를 넘었다 {len(seg7)}B"
     seg8 = _w(*words11)
     assert len(seg8) <= SNAP_STUB - SAFE_STUB
