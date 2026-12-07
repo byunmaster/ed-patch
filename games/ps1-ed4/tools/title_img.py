@@ -94,6 +94,24 @@ def export(outdir):
     return lines
 
 
+def keep_stp(raw, new, t):
+    """원판 팔레트가 반투명 비트(STP, 비트 15)를 켠 그림이면 새 팔레트에도 켠다 — 타이틀 로고는 STP 켠 색을 반투명 합성으로 서서히 겹쳐 띄운다.
+    STP 가 꺼진 색은 불투명으로 그려져 「검게 잡힌 채」 나타났다(마스터 12-04). 값 0(투명)은 그대로 둔다."""
+    if t["clut"] is None:
+        return new
+    cs = t["start"] + 8 + 12
+    n = len(t["clut"]) // 2
+    old = [int.from_bytes(raw[cs + 2 * i : cs + 2 * i + 2], "little") for i in range(n)]
+    if sum(1 for c in old if c & 0x8000) * 2 < n:
+        return new
+    out = bytearray(new)
+    for i in range(n):
+        c = int.from_bytes(out[cs + 2 * i : cs + 2 * i + 2], "little")
+        if c:
+            out[cs + 2 * i : cs + 2 * i + 2] = (c | 0x8000).to_bytes(2, "little")
+    return bytes(out)
+
+
 def check(png, base, quiet=False, arc=ARC):
     """(통과?, 메시지, 새 멤버 바이트|None)."""
     _n, blk, raw, t = load(base, arc)
@@ -107,6 +125,7 @@ def check(png, base, quiet=False, arc=ARC):
     if len(colors) > n_pal:
         return False, f"색 {len(colors)}개 > {n_pal}(15비트 색으로 센 값 — 투명도 1색이다)", None
     new = tim.replace(raw, t, img)
+    new = keep_stp(raw, new, t)
     blk2 = min(tiz_fit.encode_plain(new), tiz_fit.encode_dict(new), key=len)
     assert tiz.decompress(blk2) == new
     ok = len(blk2) <= len(blk)
