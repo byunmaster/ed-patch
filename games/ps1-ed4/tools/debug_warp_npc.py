@@ -57,6 +57,8 @@ def main():
     base = out + "/base.state"
     e = D.make_state(cue, card, base)
     W.warp(e, name, int(d), bytes.fromhex(a), settle=200)
+    if os.environ.get("SPEED"):  # 디버그 고속 이동 켬 — 고속 켠 채 NPC 말걸기 회귀 확인용
+        e.poke(0x8005D5B6, b"\x01")
     here = out + "/warped.state"
     e.save(here)
     lst = npcs(e)[:cap]

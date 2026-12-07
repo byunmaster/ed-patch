@@ -168,7 +168,7 @@ def rows_for(ss):
 def kr_codes(kr, table=None):
     import josa_build
 
-    return hangul.encode(josa_build.flex([kr])[0], table)
+    return hangul.encode(josa_build.flex([kr], lead=True)[0], table)
 
 
 def plan(exe, table=None):

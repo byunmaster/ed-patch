@@ -26,10 +26,16 @@ def rigid(texts):
     return [_guard(josa_rt.convert(t)) for t in texts]
 
 
-def flex(texts):
-    """합쳐 조판하는 쪽 — 모든 병기를 앞 글자 받침으로 확정한다(첫 조각 앞에 글이 없으면 병기 그대로)."""
+def flex(texts, lead=False):
+    """합쳐 조판하는 쪽 — 모든 병기를 앞 글자 받침으로 확정한다(첫 조각 앞에 글이 없으면 병기 그대로).
+    `lead=True` 면 쪽 맨 앞 조각의 **첫머리 병기**(= 바로 앞에 엔진이 끼워 넣는 이름·아이템이 오는 자리, 「더글라스을(를) 일행에…」)를 런타임 표지로 바꾼다 — `rigid` 로 안 잡히는 쪽에서도 훅이 직전 글리프 받침으로 조사를 고른다(마스터 12-01)."""
     out, prefix = [], ""
     for t in texts:
+        if lead and not prefix and t:
+            m = josa_rt._TOKEN.match(t)
+            if m and not josa_rt._EU_RO.match(t):
+                head = josa_rt.MARKERS[josa_rt.PAIR_MARKER[josa_rt._PAIRS[m.group(0)]]][0]
+                t = head + t[m.end() :]
         res, last = [], 0
         for m in josa_rt._TOKEN.finditer(t):
             res.append(t[last : m.start()])

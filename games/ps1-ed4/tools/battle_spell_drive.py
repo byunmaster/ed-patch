@@ -44,8 +44,10 @@ def main():
     seq = ["right"] * 3 + ["down"] * 3 + ["right"] * 3 + ["up"] * 3
     for i in range(13):
         e.press(seq[i % 12], 45, 4)
+    if os.environ.get("SPEED"):  # 디버그 고속 이동 켬(ctl+30 = 0x8005D5B6) — 접근 걸음부터 켠 채 전투 진입 회귀 확인용
+        e.poke(0x8005D5B6, b"\x01")
     for _ in range(14):
-        e.press("down", 100, 4)
+        e.press("down", 100 if not os.environ.get("SPEED") else 50, 4)
         e.run(120)
         if units(e):
             break

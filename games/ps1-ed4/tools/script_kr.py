@@ -194,7 +194,7 @@ def page_plan(mem, rows, *, table=None):
                 if getattr(pg, "rigid", False) or any(rows.get(i, {}).get("fix") for i in pg):
                     new = typeset.rigid_segments(josa_build.rigid(texts))
                 else:
-                    flex = josa_build.flex(texts)
+                    flex = josa_build.flex(texts, lead=True)
                     rules = not typeset.is_listish(texts)
                     new = typeset.page_segments(flex, len(pg), rules=rules)
                     # 🔴 2-17: 원문이 둘 이상의 창이었는데 한국어가 짧아 한 창으로 합쳐졌으면 **창마다 따로 조판**한다(원문 창 내용을 창 사이로 옮기지 않는다)
@@ -220,7 +220,7 @@ def page_plan(mem, rows, *, table=None):
     for i, row in rows.items():
         if i in seen or row.get("kr") is None or i >= len(segs):
             continue
-        kr = josa_build.flex([row["kr"]])[0]
+        kr = josa_build.flex([row["kr"]], lead=True)[0]
         if len(kr) > max(
             len(segs[i]) + 4, 24
         ):  # 쪽 밖 조각은 어디 그려지는지 모른다 — 원문 길이 + 4 와 한 줄(24)

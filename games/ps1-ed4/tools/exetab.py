@@ -509,7 +509,7 @@ def _w(data, i):
 
 
 def find_base_refs(data, ram, window=16):
-    """[{lui, use, rt, rd, op, shared}] — `ram`(RAM 주소) 상수를 만드는 `lui+addiu/ori` 쌍. `shared` = 같은 `lui` 값을 **다른** 명령도 읽는다(`lui` 를 못 바꾼다)."""
+    """[{lui, use, rt, rd, op, shared}] — `ram`(RAM 주소) 상수를 만드는 `lui+addiu/ori` 쌍 · **`lui` 뒤 메모리 명령(`lhu 0x6774(t2)` 꼴 — 오프셋이 곧 기준 주소 하위)** 도 같이(12-01: 소드 길드 화자가 옛 자리 값을 읽어 「치브리 마을까지」가 떴다). `shared` = 같은 `lui` 값을 **다른** 명령도 읽는다(`lui` 를 못 바꾼다)."""
     hi = ((ram >> 16) + (1 if (ram & 0xFFFF) >= 0x8000 else 0)) & 0xFFFF
     lo = ram & 0xFFFF
     n = len(data) // 4
@@ -527,7 +527,7 @@ def find_base_refs(data, ram, window=16):
             v = _w(data, i + k)
             op, rs, rd_t = v >> 26, (v >> 21) & 31, (v >> 16) & 31
             reads = rs == rt or (op == 0 and ((v >> 16) & 31) == rt)
-            if op in (9, 0xD) and rs == rt and (v & 0xFFFF) == lo:
+            if op in (9, 0xD, 0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B) and rs == rt and (v & 0xFFFF) == lo:
                 # 🔴 같은 `lui` 뒤 **여러 번** 쓰일 수 있다 — 분기 앞뒤 두 길(`bne` 지연 슬롯의 `lui` + 두 `addiu`)이면 둘째를 놓쳐 옛 표를 읽는다(11-07 실측, 0x8004A0A0·0x8004A388)
                 uses.append({"lui": i, "use": i + k, "rt": rt, "rd": rd_t, "op": op})
                 continue  # 분기 뒤 길은 줄 순서로 이어지지 않는다 — rt 가 덮일 때까지 같은 상수 사용을 다 모은다
@@ -552,7 +552,7 @@ def patch_base_refs(data, refs, new_ram):
         lw = _w(out, r["lui"])
         uw = _w(out, r["use"])
         imm = new_ram - ((lw & 0xFFFF) << 16)
-        ok = (-0x8000 <= imm <= 0x7FFF) if r["op"] == 9 else (0 <= imm <= 0xFFFF)
+        ok = (0 <= imm <= 0xFFFF) if r["op"] == 0xD else (-0x8000 <= imm <= 0x7FFF)
         if not ok:
             raise ExeTextError(
                 f"기준 상수(코드 0x{0x80010000 + r['use'] * 4 - 0x800:08X}): 새 주소 0x{new_ram:08X} 가 `lui` 0x{(lw & 0xFFFF):04X} 의 16비트 범위 밖이다"
