@@ -128,7 +128,71 @@ def reflow_windows(mem, info, lines, disc):
     for ch, rows in zip(chains, typeset.reflow_member(texts, disc), strict=True):
         if rows is not None:
             out.update(zip(ch, rows))
+    _continuations(mem, info, chains, texts, out, disc)
     return out
+
+
+_GLUE = ""  # 이음 첫 줄 폭을 줄이는 자리표 — 첫 어절 앞에 붙여 재조판하고 떼어 낸다(폭 1칸, 공백·부호 아님)
+
+
+def continuation_pairs(mem, info, chains):
+    """[(앞 창, 이음 창)] 색인 — 앞 창 마지막 조각 바로 뒤가 `00 0F 90 <이음 창 첫 조각>`(같은 줄로 잇는 새 창)인 쌍."""
+    base = info["base"]
+    seg_at = {s: i for i, (s, _c) in enumerate(info["segments"])}
+    site = {}
+    for q, v in info["pointers"]:
+        t = base + (v & ~1)
+        if t in seg_at:
+            site.setdefault(seg_at[t], []).append(q)
+    head = {ch[0]: k for k, ch in enumerate(chains)}
+    pairs = []
+    for ka, ch in enumerate(chains):
+        qs = site.get(ch[-1], [])
+        if len(qs) != 1 or mem[qs[0] + 2 : qs[0] + 5] != bytes((0x00, 0x0F, scriptmap.PTR_OP)):
+            continue
+        qb = qs[0] + 5 + ((qs[0] + 5) & 1)
+        nxt = [i for i, ss in site.items() if qb in ss]
+        if nxt and nxt[0] in head:
+            pairs.append((ka, head[nxt[0]]))
+    return pairs
+
+
+def continuation_heads(mem, info):
+    """{조각 번호} — 앞 창 끝에 같은 줄로 이어 그려지는 창의 첫 조각(검사기가 줄 머리로 보지 않는다)."""
+    chains = scriptmap.window_pages(mem, info)
+    return {chains[kb][0] for _ka, kb in continuation_pairs(mem, info, chains)}
+
+
+def _continuations(mem, info, chains, texts, out, disc):
+    """같은 줄로 이어지는 창(`90 <앞> 00 0F 90 <이음>`)을 원판처럼 — 앞 창 마지막 조각(「역시」「그럼」 같은 머리말)은 그 줄에 혼자 두고,
+    이음 창 첫 줄은 그 조각의 글자 수 + 띄어쓰기 한 칸만큼 좁혀 다시 나누고 머리에 공백 한 칸을 둔다(마스터 12-05 「역시와 내 사이에 공백이 길어」). 엔진은 이음 글을 앞 조각 끝 칸에서
+    간격 없이 잇고 격자 24칸째에서 접으므로, 앞 조각을 윗줄 끝으로 끌어올리면 그 줄의 반 칸 공백만큼 틈이 벌어지고 넘친 이음은 낱말 가운데서 꺾인다.
+    문안은 안 바꾼다. 앞 창을 그 조각 없이 꽉 채우지 못하거나 이음을 좁힌 폭으로 못 나누면 건드리지 않는다."""
+    cols = typeset.COLS[disc] or 24
+    for ka, kb in continuation_pairs(mem, info, chains):
+        ch = chains[ka]
+        ta, tb = texts[ka], texts[kb]
+        if ta is None or tb is None or any(i not in out for i in ch + chains[kb]):
+            continue
+        last = ta[-1]
+        if len(ch) > 1:
+            sub = typeset.reflow(ta[:-1], disc)
+            if sub is None or "" in sub:
+                continue
+            rows_a = sub + [last]
+        else:
+            rows_a = [last]
+        g = len(last) + 1  # 이음 머리에 띄어쓰기 한 칸(엔진은 간격 없이 잇는다 — 「역시내」)
+        rows_b = [out[i] for i in chains[kb]]
+        if g + len(rows_b[0]) > cols:
+            alt = typeset.reflow([_GLUE * g + tb[0]] + tb[1:], disc)
+            if alt is None or not alt[0].startswith(_GLUE * g) or typeset.blank_page(alt):
+                continue
+            rows_b = [alt[0][g:]] + alt[1:]
+            rows_b += [""] * (len(chains[kb]) - len(rows_b))
+        rows_b[0] = " " + rows_b[0]
+        out.update(zip(ch, rows_a, strict=True))
+        out.update(zip(chains[kb], rows_b, strict=True))
 
 
 def encode_member(disc, path, nm, mem, lines, table, report):

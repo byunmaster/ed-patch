@@ -30,7 +30,12 @@ BASELINE = os.path.join(
 HALF = " .,?!()「」『』"
 SENT_END = re.compile(r"[.!?…~～][」』)]?$")
 COMMA_CLASSES = (
-    ("부사어", re.compile(r"^[가-힣A-Za-z0-9]+(에서는|에게는|에는|으로는|로는|에서|에게|으로|부터|까지|에|로|대로)$")),
+    (
+        "부사어",
+        re.compile(
+            r"^[가-힣A-Za-z0-9]+(에서는|에게는|에는|으로는|로는|에서|에게|으로|부터|까지|에|로|대로)$"
+        ),
+    ),
     ("주제", re.compile(r"^[가-힣]+(은|는)$")),
     ("연결", re.compile(r"^[가-힣]+(고|며|으며|면서)$")),
 )
@@ -63,7 +68,11 @@ def split_fit_sentences(rows, cols=24):
                 buf, idx = "", []
     if buf:
         sents.append((buf, idx))
-    return [(s, [rows[i] for i in ix]) for s, ix in sents if len(ix) > 1 and typeset._fits(s, "ed3", cols)]
+    return [
+        (s, [rows[i] for i in ix])
+        for s, ix in sents
+        if len(ix) > 1 and typeset._fits(s, "ed3", cols)
+    ]
 
 
 def comma_candidates(text):
@@ -82,7 +91,9 @@ def comma_candidates(text):
 
 def row_end_commas(rows):
     """[줄] — 쉼표로 끝나고 다음 줄이 같은 쪽에서 문장을 잇는 줄(줄바꿈이 이미 쉼을 준다)."""
-    return [r for r, n in zip(rows, rows[1:], strict=False) if r.rstrip().endswith(",") and n.strip()]
+    return [
+        r for r, n in zip(rows, rows[1:], strict=False) if r.rstrip().endswith(",") and n.strip()
+    ]
 
 
 def scan(disc="ed3"):
@@ -90,14 +101,21 @@ def scan(disc="ed3"):
     for member, ids, pre, pieces, _src in bl.windows(disc):
         if any(4 <= o <= 7 for ops in pre for o in ops):
             continue
+        cont = ids[0] in bl.CONT.get(
+            member, ()
+        )  # 이음 창 — 첫 줄이 앞 조각 뒤에서 시작해 좁다(한 줄 문장 자는 줄 머리 기준)
         for rows in pages(pieces, pre):
-            for sent, rs in split_fit_sentences(rows):
+            for sent, rs in [] if cont else split_fit_sentences(rows):
                 found["2-10 머리" if pre[0] else "2-10 줄 모자람"].append((member, ids[0], rs))
             for r in row_end_commas(rows):
                 found["2-13 줄 끝"].append((member, ids[0], [r]))
     canon, _ = script_canon.load_effective(disc)
     for (path, nm), lines in sorted(canon.items()):
-        key = os.path.basename(path).split(".")[0] + "_" + nm.replace("\\", "/").split("/")[-1].split(".")[0]
+        key = (
+            os.path.basename(path).split(".")[0]
+            + "_"
+            + nm.replace("\\", "/").split("/")[-1].split(".")[0]
+        )
         for i, row in sorted(lines.items()):
             for cls, w in comma_candidates(row["kr"]):
                 found[f"2-13 {cls}"].append((key, i, [w + ","]))
