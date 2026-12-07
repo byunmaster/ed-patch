@@ -38,6 +38,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import textenc
 
+TERM_CONT = 0x8000  # 줄바꿈으로 끝나는 문자열 — 다음 문자열이 이어서 그려진다
 TERM_ZERO = 0x0000
 TERM_FFFF = 0xFFFF
 # ED3 아이템 표(0x96F36)의 「이름+0+접미」 한 문자열 13개 — 사피 제1~9권(#107~114·118) · 검사교본 1~3(#115~117). 원판 문자열 시작(파일 오프셋)
@@ -614,9 +615,12 @@ def rebuild(data, tbl, base, n, new_codes, cm=None, pad_code=None):
             raise ExeTextError(f"같은 자리(0x{base + x:X})에 서로 다른 문안이 왔다")
         want[x], terms[x] = codes, t
 
+    adj_last = set()
     out = bytearray(data)
     remap, slack, tail_pad = {}, 0, {}
-    for lo_ext, hi, starts in chunks(data, tbl, base, n):
+    left_adj = False
+    chunk_list = list(chunks(data, tbl, base, n))
+    for ci, (lo_ext, hi, starts) in enumerate(chunk_list):
         tail_shared = False
         pool = bytearray()
         rel = {}
@@ -641,6 +645,25 @@ def rebuild(data, tbl, base, n, new_codes, cm=None, pad_code=None):
             if lo + len(pool) > hi:
                 raise ExeTextError(f"예산 초과: 칸 0x{lo:X} 에 {len(pool)}B (자리는 {hi - lo}B)")
         extra_words = (hi - lo - len(pool)) // 2
+        right_adj = False
+        if starts and terms[starts[-1] - base] == TERM_CONT and pad_code is None and hi + 2 <= len(data):
+            c_last, _t = raw_string(data, starts[-1])
+            flush = starts[-1] + 2 * len(c_last) + 2 == hi  # 원판에서 줄바꿈 문자열이 칸 끝에 딱 붙어 있다
+            right_adj = flush and struct.unpack_from("<H", data, hi)[0] not in (TERM_ZERO, TERM_FFFF)  # 그 바로 뒤가 이어 읽을 문자열이다
+        if right_adj:
+            adj_last.add(starts[-1] - base)
+        if right_adj and extra_words and not tail_shared:
+            # 🔴 종결이 0x8000(줄바꿈 — 다음 문자열이 이어서 그려진다)인 문자열이 칸 끝이고 **다음 칸 첫 문자열과 맞붙어 있으면**(원판 배치) 그 붙음을 지킨다 —
+            #    칸 끝에 채움(0xFFFF)이 끼면 줄바꿈 뒤를 채움으로 읽어 설명창이 멈춘다(주문 「소생」 설명 프리징, 마스터 12-07). 채움은 앞 칸과도 붙어야 하는 첫 문자열 뒤로 둔다.
+            cut = (len(want[starts[0] - base]) + 1) * 2 if left_adj else 0
+            pool = pool[:cut] + struct.pack(f"<{extra_words}H", *([TERM_FFFF] * extra_words)) + pool[cut:]
+            for off in starts:
+                x = off - base
+                if rel[x] >= cut:
+                    rel[x] += extra_words * 2
+                remap[x] = lo - base + rel[x]
+            extra_words = 0
+        left_adj = False
         if pad_code is not None and extra_words and starts and not tail_shared:
             last_x = starts[-1] - base
             term_bytes = pool[-2:]
@@ -665,6 +688,9 @@ def rebuild(data, tbl, base, n, new_codes, cm=None, pad_code=None):
         want_codes = list(new_codes[i]) + [pad_code] * tail_pad.get(ents[i], 0)
         if codes != want_codes or term != terms[ents[i]]:
             raise ExeTextError(f"되읽은 {i}번이 넣은 것과 다르다")
+        at = base + x + 2 * len(codes) + 2
+        if ents[i] in adj_last and at + 2 <= len(out) and struct.unpack_from("<H", bytes(out), at)[0] == TERM_FFFF:
+            raise ExeTextError(f"{i}번이 줄바꿈(0x8000)으로 끝나는데 바로 뒤가 채움(0xFFFF)이다 — 이어 읽을 문자열이 없다(설명창 프리징)")
     return bytes(out), slack
 
 
